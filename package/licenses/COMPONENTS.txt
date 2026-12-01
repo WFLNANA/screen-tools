@@ -1,0 +1,7 @@
+ScreenDesk uses Qt 6.8.3 (Qt Base, LGPL v3 option). Qt DLLs are dynamically linked.
+Qt source and build instructions: https://download.qt.io/archive/qt/6.8/6.8.3/submodules/qtbase-everywhere-src-6.8.3.tar.xz
+FFmpeg 7.1 essentials build by Gyan Doshi, including libx264 (GPL v3 build).
+Corresponding releases and build information: https://www.gyan.dev/ffmpeg/builds/
+FFmpeg source: https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+See GPL-3.0.txt and LGPL-3.0.txt. Microsoft Visual C++ Runtime components are distributed with the Windows release.
+

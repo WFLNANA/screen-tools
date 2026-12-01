@@ -1,14 +1,24 @@
 #pragma once
 #include <QtCore>
-class Eyes {
-    QString file,session; QJsonObject records;
+class Eyes
+{
+    QSet<QString> yielded;
+    QString file, session;
+    QJsonObject records;
     void save();
-    QString restore(bool gamma,bool color);
-public:
+    QString restore(bool gamma, bool color);
+
+  public:
     Eyes();
     QString gamma(int strength);
     QString green(bool enabled);
-    QString reset(){return restore(true,true);}
+    QString reset()
+    {
+        return restore(true, true);
+    }
     bool hasGamma() const;
-    bool hasGreen() const{return records.contains("window");}
+    bool hasGreen() const
+    {
+        return records.contains("window");
+    }
 };
