@@ -107,8 +107,17 @@ std::optional<QPoint> outsidePosition(const QRect &area, const QRect &bar)
 }
 } // namespace
 
-RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
+RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
+    pointerBadge(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+                              Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus)
 {
+    pointerBadge.setObjectName("recordPointerBadge");
+    pointerBadge.setAttribute(Qt::WA_ShowWithoutActivating);
+    pointerBadge.setFixedSize(14, 14);
+    pointerBadge.setAlignment(Qt::AlignCenter);
+    pointerBadge.setMask(QRegion(pointerBadge.rect(), QRegion::Ellipse));
+    followPointer.setInterval(16);
+    connect(&followPointer, &QTimer::timeout, this, &RecordHud::positionPointerBadge);
     setAttribute(Qt::WA_TranslucentBackground);
     auto colors = palette();
     colors.setColor(QPalette::Window, QColor("#202536"));
@@ -184,6 +193,11 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
         }
         countdown.stop();
         stage = Stage::Recording;
+        if (!badgeExcluded)
+        {
+            followPointer.stop();
+            pointerBadge.hide();
+        }
         showControls(false);
         mode->setText("准备中");
         displayTime();
@@ -226,17 +240,23 @@ void RecordHud::showControls(bool preparation)
     adjustSize();
 }
 void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::function<void(bool, bool)> callback,
-                        std::function<void()> onCancel)
+                        std::function<void()> onCancel, QSize outputSize)
 {
     if (stage != Stage::Idle)
         return;
     stage = Stage::Prepare;
+    pointerBadge.setText({});
+    pointerBadge.setStyleSheet("background:#ce8c17;border:2px solid white;border-radius:7px");
+    badgeExcluded = excludeFromCapture(reinterpret_cast<HWND>(pointerBadge.winId()));
+    positionPointerBadge();
+    followPointer.start();
     recordedArea = region;
     begin = std::move(callback);
     cancelled = std::move(onCancel);
     speaker->setChecked(sys);
     mic->setChecked(microphone);
-    mode->setText("录屏 · MP4");
+    mode->setText(outputSize.isEmpty() ? QStringLiteral("录屏 · MP4") :
+                  QStringLiteral("MP4 · %1 × %2").arg(outputSize.width()).arg(outputSize.height()));
     dot->setStyleSheet("background:#ff646e;border-radius:4px");
     showControls(true);
     speaker->setIcon(hudIcon(HudIcon::Sound, sys));
@@ -257,7 +277,7 @@ void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::fun
         SetWindowPos(handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         if (!exclusionVerified && !outsidePosition(region, QRect(x, y, w, h)))
         {
-            mode->setText("录制时隐藏控制条 · 从托盘停止");
+            mode->setText(mode->text() + "\n录制时隐藏控制条 · 从托盘停止");
             adjustSize();
         }
     }
@@ -311,6 +331,29 @@ void RecordHud::beginCountdown()
     adjustSize();
     countdown.start();
 }
+void RecordHud::positionPointerBadge()
+{
+    CURSORINFO cursor{sizeof(cursor)};
+    if (!GetCursorInfo(&cursor) || !(cursor.flags & CURSOR_SHOWING))
+    {
+        pointerBadge.hide();
+        return;
+    }
+    const QPoint pos = QCursor::pos();
+    auto *screen = QGuiApplication::screenAt(pos);
+    if (!screen)
+    {
+        pointerBadge.hide();
+        return;
+    }
+    const QRect bounds = screen->geometry();
+    const int x = pos.x() + 16 + pointerBadge.width() <= bounds.right() + 1 ? pos.x() + 16 : pos.x() - 19;
+    const int y = pos.y() + 14 + pointerBadge.height() <= bounds.bottom() + 1 ? pos.y() + 14 : pos.y() - 17;
+    if (pointerBadge.pos() != QPoint(x, y))
+        pointerBadge.move(x, y);
+    if (!pointerBadge.isVisible())
+        pointerBadge.show();
+}
 bool RecordHud::preparing() const
 {
     return stage == Stage::Prepare || stage == Stage::Countdown;
@@ -338,6 +381,19 @@ void RecordHud::updateRecording(bool ready, bool paused, bool canStop, const QSt
     if (stage != Stage::Recording)
         return;
     const bool ticking = ready && !paused;
+    pointerBadge.setText(paused ? QStringLiteral("Ⅱ") : QString());
+    pointerBadge.setStyleSheet(ticking ? "background:#db3043;border:2px solid white;border-radius:7px" :
+                               "background:#ce8c17;color:white;border:1px solid white;border-radius:7px;font:bold 10px Arial");
+    if (!canStop)
+    {
+        followPointer.stop();
+        pointerBadge.hide();
+    }
+    else if (badgeExcluded && !followPointer.isActive())
+    {
+        positionPointerBadge();
+        followPointer.start();
+    }
     if (ticking && !interval.isValid())
         interval.start();
     if (!ticking && interval.isValid())
@@ -364,6 +420,8 @@ void RecordHud::updateRecording(bool ready, bool paused, bool canStop, const QSt
 void RecordHud::finish()
 {
     stage = Stage::Idle;
+    followPointer.stop();
+    pointerBadge.hide();
     refresh.stop();
     countdown.stop();
     accumulated = 0;

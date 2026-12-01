@@ -113,6 +113,22 @@ int main(int argc, char **argv)
     check(PanelStyle::motionEnabled() ? intermediateFrames > 2 : intermediateFrames == 0, "chart motion preference");
     const auto cards = page->findChildren<QFrame *>("whiteCard");
     check(cards.size() == 3, "overview, history and network cards");
+    auto checkNetworkLayout = [&] {
+        const auto labels = cards[2]->findChildren<QLabel *>("speedValue");
+        check(labels.size() == 2, "two network readings");
+        for (auto *value : labels)
+        {
+            const QString direction = value->accessibleName().left(2);
+            QWidget *chart = nullptr;
+            for (auto *child : cards[2]->findChildren<QWidget *>())
+                if (child->accessibleName() == direction + "最近一分钟速度趋势")
+                    chart = child;
+            check(chart && chart->y() > value->geometry().bottom() &&
+                      chart->width() == cards[2]->layout()->contentsRect().width(),
+                  "full-width network chart below its reading");
+        }
+    };
+    checkNetworkLayout();
     auto values = page->findChildren<QLabel *>("metricValue");
     check(values.size() == 3, "three resource readings");
     for (auto *value : values)
@@ -183,6 +199,7 @@ int main(int argc, char **argv)
     window.setStyleSheet(PanelStyle::stylesheet());
     waitFor(150);
     check(cards[1]->x() == cards[2]->x() && cards[2]->y() > cards[1]->y(), "narrow layout");
+    checkNetworkLayout();
     check(page->verticalScrollBar()->maximum() > 0, "narrow layout scrolls");
     if (argc > 1)
         window.grab().save(QString::fromLocal8Bit(argv[1]) + "-dark.png");

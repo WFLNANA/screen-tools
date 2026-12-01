@@ -72,25 +72,55 @@ int main(int argc, char **argv)
     QObject::connect(&refresh, &QTimer::timeout, [&] { metrics.setSample(sample); });
     refresh.start(1000);
     metrics.setSample(sample);
+    if (!metrics.accessibleDescription().contains("2.0 kb/s"))
+        return fail("Expected lowercase kb/s for 2048 bytes per second");
     wait(1400);
     HWND bar = FindWindowW(L"Shell_TrayWnd", nullptr);
     HWND strip = reinterpret_cast<HWND>(metrics.winId());
     HWND normal = reinterpret_cast<HWND>(other.winId());
     POINT outside{20, 20};
     ClientToScreen(normal, &outside);
+    const QList<TaskMetric> pair{TaskMetric::Download, TaskMetric::Cpu};
+    int singleWidth = 0;
+    LONG defaultRight = 0;
+    constexpr TaskbarPosition positions[]{TaskbarPosition::Default, TaskbarPosition::Left, TaskbarPosition::Right};
     for (int cycle = 0; cycle < 3; ++cycle)
     {
+        metrics.setMetrics(pair, cycle == 1 ? TaskbarRows::Double : TaskbarRows::Single, positions[cycle]);
+        wait(450);
         if (!click(outside, normal))
             return fail("Test window unavailable");
         wait(200);
         RECT rect{};
         if (!metrics.isVisible() || !GetWindowRect(strip, &rect))
             return fail("No visible taskbar space");
+        const int width = rect.right - rect.left;
+        if (cycle == 0)
+            defaultRight = rect.right;
+        else if ((cycle == 1 && rect.right > defaultRight) || (cycle == 2 && rect.right != defaultRight))
+            return fail("Unexpected placement relative to the default free region");
+        printf("Placement %d: x=%ld..%ld\n", cycle, rect.left, rect.right);
+        if (cycle == 0)
+            singleWidth = width;
+        else if ((cycle == 1 && width >= singleWidth) || (cycle == 2 && width != singleWidth))
+            return fail("Row switch did not reflow the same two metrics");
         const auto image = metrics.grab().toImage();
-        const int y = (rect.bottom - rect.top) / 2;
-        POINT probe{rect.left + 3, rect.top + y};
-        const auto fill = image.pixelColor(3, image.height() / 2);
-        const auto expected = RGB(fill.red(), fill.green(), fill.blue());
+        for (int y = 0; y < image.height(); ++y)
+            if (image.pixelColor(2, y).alpha() || image.pixelColor(image.width() - 3, y).alpha())
+                return fail("Taskbar strip has a painted background");
+        QPoint glyph(-1, -1);
+        for (int y = 0; y < image.height() && glyph.x() < 0; ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (image.pixelColor(x, y).alpha() == 255)
+                {
+                    glyph = QPoint(x, y);
+                    break;
+                }
+        if (glyph.x() < 0)
+            return fail("No opaque metric pixel to verify on screen");
+        POINT probe{rect.left + glyph.x(), rect.top + glyph.y()};
+        const auto ink = image.pixelColor(glyph);
+        const auto expected = RGB(ink.red(), ink.green(), ink.blue());
         if (screenPixel(probe) != expected)
             return fail("Metrics already covered before click");
         if (!click(probe, bar))

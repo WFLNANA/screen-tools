@@ -1,5 +1,6 @@
 #include "capture.h"
 #include "panelstyle.h"
+#include "recordhud.h"
 #include "scrollstitch.h"
 #include <cstdio>
 #include <cstdlib>
@@ -183,6 +184,68 @@ int main(int argc, char **argv)
     QPoint docStart = region.topLeft() - QPoint(client.x, client.y);
     const QPoint originalMouse = QCursor::pos();
     auto restoreMouse = qScopeGuard([&] { QCursor::setPos(originalMouse); });
+    QCursor::setPos(a);
+    wait(80);
+    auto selectionCursor = [&](bool recording) {
+        QCursor observed;
+        QTimer::singleShot(100, [&] {
+            auto *overlay = QApplication::widgetAt(a);
+            check(overlay && overlay->window()->objectName() == "captureOverlay", "selector under stationary pointer");
+            observed = overlay->cursor();
+            CURSORINFO native{sizeof(native)};
+            check(GetCursorInfo(&native) && (native.flags & CURSOR_SHOWING) &&
+                      native.hCursor != LoadCursorW(nullptr, IDC_ARROW) && native.hCursor != LoadCursorW(nullptr, IDC_CROSS),
+                  "Windows shows mode cursor with stationary pointer");
+            QKeyEvent cancel(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(overlay, &cancel);
+        });
+        if (recording)
+            pickRegion(frame);
+        else
+            captureScreenshot(frame, temp.path());
+        wait(60);
+        CURSORINFO restored{sizeof(restored)};
+        check(GetCursorInfo(&restored) && restored.hCursor == LoadCursorW(nullptr, IDC_ARROW),
+              "leaving selection restores the underlying window cursor");
+        return observed.pixmap().toImage();
+    };
+    const auto shotCursor = selectionCursor(false);
+    const auto recordCursor = selectionCursor(true);
+    check(!shotCursor.isNull() && !recordCursor.isNull() && shotCursor != recordCursor,
+          "screenshot and recording show distinct mode cursors before the first mouse move");
+    {
+        RecordHud hud;
+        hud.prepare(region, false, false, [](bool, bool) {}, [] {});
+        wait(80);
+        auto *badge = surface("recordPointerBadge");
+        check(badge && badge->windowFlags().testFlag(Qt::WindowTransparentForInput), "recording pointer in preparation");
+        auto startPos = badge->pos();
+        QCursor::setPos(b);
+        wait(80);
+        check(badge->pos() != startPos && (badge->pos() - b).manhattanLength() < 60, "badge follows pointer");
+        button(&hud, "开始录制")->click();
+        wait(3200);
+        hud.updateRecording(true, false, true, {});
+        DWORD affinity = 0;
+        if (GetWindowDisplayAffinity(reinterpret_cast<HWND>(badge->winId()), &affinity) && affinity == 0x11)
+        {
+            check(badge->isVisible(), "recording pointer is visible and excluded from capture");
+            fprintf(stderr, "recording pointer visible with capture exclusion\n");
+            hud.updateRecording(false, true, true, {});
+            check(badge->isVisible() && !static_cast<QLabel *>(badge)->text().isEmpty(), "pause indicator");
+        }
+        else
+        {
+            check(!badge->isVisible(), "unsupported exclusion hides badge during recording");
+            fprintf(stderr, "recording pointer using capture-exclusion fallback\n");
+        }
+        hud.finish();
+        check(!badge->isVisible(), "stop removes recording pointer");
+        hud.prepare(frame.bounds, false, false, [](bool, bool) {}, [] {});
+        check(badge->isVisible(), "fullscreen recording pointer");
+        hud.cancelPreparation();
+        check(!badge->isVisible(), "cancel removes recording pointer");
+    }
     auto select = [&](bool nativeDrag) {
         auto *w = surface("captureOverlay");
         for (auto *top : QApplication::topLevelWidgets())

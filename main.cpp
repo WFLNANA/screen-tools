@@ -3,6 +3,7 @@
 #include "panelstyle.h"
 #include "preview.h"
 #include "recordhud.h"
+#include "recordresolution.h"
 #include "settingspage.h"
 #include "systeminfopage.h"
 using PanelStyle::Glyph;
@@ -80,6 +81,7 @@ class Panel final : public QWidget
               *blue = PanelStyle::toggle("防蓝光模式"), *green = PanelStyle::toggle("豆沙绿护眼"),
               *fullPause = PanelStyle::toggle("全屏暂停护眼");
     QComboBox *mode = PanelStyle::choiceBox();
+    QComboBox *resolution = PanelStyle::choiceBox();
     QTimeEdit *from = new QTimeEdit, *until = new QTimeEdit;
     QFrame *timeRow = new QFrame;
     QLabel *docSample = new QLabel;
@@ -197,6 +199,7 @@ class Panel final : public QWidget
         bool busy = rec.busy();
         startArea->setEnabled(!busy);
         startFull->setEnabled(!busy);
+        resolution->setEnabled(!busy && !hud.preparing());
         stop->setEnabled(rec.capturing());
         stop->setVisible(busy);
         stopAction->setEnabled(rec.capturing());
@@ -247,23 +250,24 @@ class Panel final : public QWidget
         if (!selected)
             return;
         const QRect region = *selected;
+        const QString preset = resolution->currentData().toString();
         DwmFlush();
         hud.prepare(
             region, speaker->isChecked(), mic->isChecked(),
-            [this, region](bool system, bool microphone) {
-                guard([this, region, system, microphone] {
+            [this, region, preset](bool system, bool microphone) {
+                guard([this, region, system, microphone, preset] {
                     speaker->setChecked(system);
                     mic->setChecked(microphone);
                     pausedTime = 0;
                     counting = false;
-                    rec.start(region, system, microphone, output);
+                    rec.start(region, system, microphone, output, preset);
                     recordingUI();
                 });
             },
             [this, reopen] {
                 if (reopen)
                     showPanel();
-            });
+            }, recordResolution(preset).encodedSize(region.size()));
     }
     bool inPeriod() const
     {
@@ -554,6 +558,35 @@ class Panel final : public QWidget
         modes->addWidget(startFull);
         connect(startArea, &QPushButton::clicked, this, [this] { guard([this] { capture(true, false); }); });
         connect(startFull, &QPushButton::clicked, this, [this] { guard([this] { capture(true, true); }); });
+        auto *video = card(v);
+        auto *format = row(video);
+        auto *labels = new QVBoxLayout;
+        labels->setSpacing(3);
+        auto *resolutionLabel = text("录制分辨率", "section");
+        resolutionLabel->setBuddy(resolution);
+        labels->addWidget(resolutionLabel);
+        auto *resolutionHint = text({});
+        labels->addWidget(resolutionHint);
+        format->addLayout(labels, 1);
+        resolution->setAccessibleName("录制分辨率");
+        resolution->setMinimumWidth(150);
+        for (const auto &option : recordResolutions)
+            resolution->addItem(QString::fromUtf8(option.label), QString::fromLatin1(option.key));
+        const auto &saved = recordResolution(cfg.value("record/resolution").toString());
+        resolution->setCurrentIndex(resolution->findData(QString::fromLatin1(saved.key)));
+        auto describe = [this, resolutionHint] {
+            const auto bounds = recordResolution(resolution->currentData().toString()).limit;
+            const auto hint = bounds.isEmpty() ? QStringLiteral("按录制区域的实际像素输出")
+                : QStringLiteral("最高 %1 × %2，较小选区保留原尺寸").arg(bounds.width()).arg(bounds.height());
+            resolutionHint->setText(hint);
+            resolution->setAccessibleDescription(hint);
+        };
+        describe();
+        connect(resolution, &QComboBox::currentIndexChanged, this, [this, describe] {
+            cfg.setValue("record/resolution", resolution->currentData());
+            describe();
+        });
+        format->addWidget(resolution);
         auto *details = row(v);
         auto *audio = card(details);
         audio->addWidget(text("音频来源", "section"));
@@ -716,11 +749,12 @@ class Panel final : public QWidget
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
-        preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items) {
+        preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
+                                                        TaskbarPosition position) {
             if (!enabled && tabs->currentWidget() == systemInfo)
                 go(0);
             navigation->button(4)->setVisible(enabled);
-            taskbarMetrics.setMetrics(enabled ? items : QList<TaskMetric>{});
+            taskbarMetrics.setMetrics(enabled ? items : QList<TaskMetric>{}, rows, position);
             systemInfo->setSamplingEnabled(enabled);
         };
         auto *notice = new QHBoxLayout;
@@ -881,7 +915,7 @@ class Panel final : public QWidget
         if (m->message == WM_HOTKEY)
         {
             int id = preferences ? preferences->actionForRegistration(int(m->wParam)) : 0;
-            if (!id || preferences->editingShortcut())
+            if (!id || preferences->captureRegisteredShortcut(id))
             {
                 *result = 0;
                 return true;
