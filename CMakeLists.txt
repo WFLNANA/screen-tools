@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.20)
+project(ScreenDesk LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+add_compile_options(/utf-8 /EHsc)
+qt_add_executable(ScreenDesk main.cpp capture.cpp eyes.cpp audio.cpp recorder.cpp)
+target_link_libraries(ScreenDesk PRIVATE Qt6::Widgets dwmapi ole32 uuid ksuser gdi32 user32 advapi32 )
+
+set_target_properties(ScreenDesk PROPERTIES WIN32_EXECUTABLE TRUE)
