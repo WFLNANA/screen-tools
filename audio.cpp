@@ -51,6 +51,7 @@ static AudioFormat describe(const WAVEFORMATEX *w)
 }
 AudioFormat AudioTrack::start(bool loopback, QString path, qint64 origin)
 {
+    playback = loopback;
     std::promise<AudioFormat> ready;
     auto result = ready.get_future();
     worker = std::thread([this, loopback, path, origin, ready = std::move(ready)]() mutable {
@@ -119,7 +120,7 @@ AudioFormat AudioTrack::start(bool loopback, QString path, qint64 origin)
                     silence(gap);
                 UINT32 skip = UINT32(qMin<qint64>(count, qMax<qint64>(0, -gap)));
                 qint64 n = count - skip;
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT)
+                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) || muted.load())
                     silence(n);
                 else if (n)
                 {

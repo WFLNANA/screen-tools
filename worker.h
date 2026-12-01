@@ -6,7 +6,7 @@ class RecordingClient : public QObject
 {
     QProcess worker;
     QByteArray buffered;
-    bool live = false, canStop = false, hasFrame = false;
+    bool live = false, canStop = false, hasFrame = false, holding = false, stopSent = false;
     void begin(QJsonObject command);
     void consume();
 
@@ -17,6 +17,12 @@ class RecordingClient : public QObject
     RecordingClient();
     void start(QRect r, bool speaker, bool mic, const QString &output);
     void stop();
+    void setPaused(bool pause);
+    void setSources(bool speaker, bool microphone);
+    bool paused() const
+    {
+        return live && holding;
+    }
     void recover(QString session);
     bool busy() const
     {

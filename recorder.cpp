@@ -101,23 +101,39 @@ void Recorder::start(QRect r, bool speaker, bool mic, const QString &output)
         throw std::runtime_error("选区过小。");
     QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss_zzz") + "_" +
                     QUuid::createUuid().toString(QUuid::Id128).left(6);
-    dir = QDir(output).absoluteFilePath(".desk-recordings/" + stamp);
+    sessionRoot = QDir(output).absoluteFilePath(".desk-recordings/" + stamp);
+    outputName = "录屏_" + stamp + ".mp4";
+    region = r;
+    useSpeaker = speaker;
+    useMic = mic;
+    speakerMuted = micMuted = includeAudio = false;
+    warnings.clear();
+    segments.clear();
+    pauseRequested = resumePending = recovering = joining = stopping = false;
+    startSegment();
+}
+void Recorder::startSegment()
+{
+    segmentIndex = segments.size();
+    dir = segmentIndex == 0 ? sessionRoot : sessionRoot + QString("/take-%1").arg(segmentIndex, 6, 10, QChar('0'));
     if (!QDir().mkpath(dir))
         throw std::runtime_error("无法创建录像目录，请选择可写位置。");
-    warnings.clear();
+    segments.append(dir);
+    const QRect r = region;
     tracks.clear();
     firstFrame = false;
-    stopping = finishing = false;
+    closingSegment = finishing = false;
     qint64 origin = clock100ns();
     double utc = unixNow();
-    info = {{"version", 1}, {"origin", utc}, {"videoOffset", 0}, {"output", "录屏_" + stamp + ".mp4"}};
+    info = {{"version", 1}, {"origin", utc}, {"videoOffset", 0}, {"output", outputName}};
     QJsonArray audio;
     for (int i = 0; i < 2; i++)
     {
-        if ((i == 0 && !speaker) || (i == 1 && !mic))
+        if ((i == 0 && !useSpeaker) || (i == 1 && !useMic))
             continue;
         QString file = i ? "mic.pcm" : "speaker.pcm";
         auto t = std::make_unique<AudioTrack>();
+        t->setMuted(i ? micMuted : speakerMuted);
         AudioFormat f = t->start(!i, dir + "/" + file, origin);
         if (!f.error.isEmpty())
         {
@@ -128,6 +144,13 @@ void Recorder::start(QRect r, bool speaker, bool mic, const QString &output)
         tracks.push_back(std::move(t));
     }
     info["audio"] = audio;
+    if (segmentIndex == 0)
+    {
+        includeAudio = !audio.isEmpty();
+        if (!includeAudio)
+            useSpeaker = useMic = false;
+    }
+    info["includeAudio"] = includeAudio;
     info["videoOffset"] = unixNow() - utc;
     try
     {
@@ -219,9 +242,9 @@ void Recorder::readLog()
             warnings << "无法更新首帧时间";
         }
         firstFrame = true;
-        if (!stopping)
+        if (!closingSegment)
             deadline.stop();
-        if (status)
+        if (status && !closingSegment)
             status("录制中" + (warnings.isEmpty() ? QString() : " · " + warnings.join("；")));
     }
     if (lines.size() > 10000)
@@ -232,10 +255,52 @@ void Recorder::stop()
     if (!capturing())
         return;
     stopping = true;
+    resumePending = false;
     if (status)
         status("正在保存录屏…");
+    if (!closingSegment)
+        closeSegment();
+    else if (!finishing && proc.state() == QProcess::NotRunning)
+        joinSegments();
+}
+void Recorder::closeSegment()
+{
+    closingSegment = true;
     proc.write("q\n");
     deadline.start(10000);
+}
+void Recorder::setPaused(bool pause)
+{
+    if (!capturing())
+        return;
+    if (pause && ready())
+    {
+        pauseRequested = true;
+        closeSegment();
+        if (status)
+            status("已暂停");
+    }
+    else if (!pause && pauseRequested && !resumePending)
+    {
+        if (finishing || proc.state() != QProcess::NotRunning)
+        {
+            resumePending = true;
+            if (status)
+                status("正在继续…");
+        }
+        else
+        {
+            pauseRequested = false;
+            startSegment();
+        }
+    }
+}
+void Recorder::setSources(bool speaker, bool microphone)
+{
+    speakerMuted = !speaker;
+    micMuted = !microphone;
+    for (const auto &track : tracks)
+        track->setMuted(track->systemAudio() ? speakerMuted : micMuted);
 }
 void Recorder::finished(int code, QProcess::ExitStatus how)
 {
@@ -243,21 +308,21 @@ void Recorder::finished(int code, QProcess::ExitStatus how)
     readLog();
     if (!live)
         return;
+    if (joining)
+    {
+        if (code || how != QProcess::NormalExit)
+            end({}, "合并录像失败，已保留恢复文件。\n" + QString::fromUtf8(tail));
+        else
+            publish(sessionRoot + "/joined.mp4");
+        return;
+    }
     if (finishing)
     {
-        QString out = QFileInfo(dir).dir().absolutePath() + "/../" + info["output"].toString();
-        QString tmp = dir + "/export.mp4";
-        if (code || how != QProcess::NormalExit || !QFileInfo(tmp).size() || !QFile::rename(tmp, out))
-        {
+        if (code || how != QProcess::NormalExit || !QFileInfo(dir + "/export.mp4").size() ||
+            !QFile::rename(dir + "/export.mp4", dir + "/clip.mp4"))
             end({}, "导出失败，已保留恢复文件。\n" + QString::fromUtf8(tail));
-            return;
-        }
-        QString final = QFileInfo(out).absoluteFilePath();
-        // Delete only known session files after publication.
-        for (QString n : QStringList{"session.json", "mic.pcm", "speaker.pcm", "video.mkv"})
-            QFile::remove(dir + "/" + n);
-        QDir().rmdir(dir);
-        end(final, warnings.join("；"));
+        else
+            completeSegment();
         return;
     }
     for (auto &t : tracks)
@@ -286,15 +351,124 @@ void Recorder::recover(QString session)
     if (info["version"] != 1 || name != QFileInfo(name).fileName() || !name.endsWith(".mp4") ||
         !QFileInfo(session + "/video.mkv").size())
         throw std::runtime_error("录制数据不完整。");
-    dir = session;
+    sessionRoot = QDir(session).absolutePath();
+    outputName = name;
+    segments = {sessionRoot};
+    for (const QString &sub : QDir(sessionRoot).entryList({"take-*"}, QDir::Dirs | QDir::NoSymLinks, QDir::Name))
+        if (QRegularExpression("^take-[0-9]{6}$").match(sub).hasMatch())
+            segments.append(sessionRoot + "/" + sub);
+    segmentIndex = 0;
+    joining = finishing = stopping = pauseRequested = resumePending = false;
+    recovering = true;
     live = true;
     warnings.clear();
-    mux();
+    recoverNext();
+}
+void Recorder::recoverNext()
+{
+    while (segmentIndex < segments.size())
+    {
+        dir = segments[segmentIndex];
+        if (QFileInfo(dir + "/clip.mp4").size() > 0)
+        {
+            ++segmentIndex;
+            continue;
+        }
+        if (QFileInfo(dir + "/video.mkv").size() == 0 && segmentIndex == segments.size() - 1 && segmentIndex > 0)
+        {
+            // A crash immediately after Resume can leave an empty final take.
+            segments.removeLast();
+            break;
+        }
+        QFile meta(dir + "/session.json");
+        if (!meta.open(QIODevice::ReadOnly))
+        {
+            end({}, "分段恢复信息不可读。");
+            return;
+        }
+        info = QJsonDocument::fromJson(meta.readAll()).object();
+        if (info["version"] != 1 || info["output"].toString() != outputName)
+        {
+            end({}, "分段恢复信息不匹配。");
+            return;
+        }
+        mux();
+        return;
+    }
+    joinSegments();
+}
+void Recorder::completeSegment()
+{
+    finishing = false;
+    if (recovering)
+    {
+        ++segmentIndex;
+        recoverNext();
+        return;
+    }
+    if (stopping || !pauseRequested)
+    {
+        joinSegments();
+        return;
+    }
+    if (resumePending)
+    {
+        resumePending = pauseRequested = false;
+        try
+        {
+            startSegment();
+        }
+        catch (const std::exception &e)
+        {
+            end({}, QString::fromUtf8(e.what()) + "，可从面板恢复录像。");
+        }
+    }
+    else if (status)
+        status("已暂停");
+}
+void Recorder::joinSegments()
+{
+    joining = true;
+    if (status)
+        status("正在保存录屏…");
+    if (segments.size() == 1)
+    {
+        publish(sessionRoot + "/clip.mp4");
+        return;
+    }
+    dir = sessionRoot;
+    QSaveFile manifest(sessionRoot + "/clips.txt");
+    QByteArray list;
+    for (const auto &part : segments)
+        list += "file '" + QDir(sessionRoot).relativeFilePath(part + "/clip.mp4").toUtf8() + "'\n";
+    if (!manifest.open(QIODevice::WriteOnly) || manifest.write(list) != list.size() || !manifest.commit())
+    {
+        end({}, "无法写入合并列表，可从面板恢复录像。");
+        return;
+    }
+    launch({"-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", "clips.txt", "-c", "copy",
+            "-movflags", "+faststart", "joined.mp4"});
+}
+void Recorder::publish(QString file)
+{
+    const QString output = QDir(sessionRoot + "/../..").absoluteFilePath(outputName);
+    if (!QFileInfo(file).size() || !QFile::rename(file, output))
+    {
+        end({}, "无法发布 MP4，分段仍可恢复。");
+        return;
+    }
+    for (auto i = segments.crbegin(); i != segments.crend(); ++i)
+    {
+        for (auto n : {"session.json", "mic.pcm", "speaker.pcm", "video.mkv", "clip.mp4", "clips.txt"})
+            QFile::remove(*i + "/" + n);
+        QDir().rmdir(*i);
+    }
+    end(QDir::cleanPath(output), warnings.join("；"));
 }
 void Recorder::mux()
 {
     finishing = true;
-    if (status)
+    if (status && !pauseRequested)
         status("正在生成 MP4…");
     // Read the video packet timestamps, including from unfinalized MKV clusters.
     QProcess probe;
@@ -310,7 +484,8 @@ void Recorder::mux()
     for (auto line : probe.readAllStandardOutput().split('\n'))
         if (line.startsWith("out_time_us="))
             lastUs = qMax(lastUs, line.mid(12).trimmed().toLongLong());
-    double seconds = qMax<qint64>(1, lastUs) / 1000000. + 1.0 / 30;
+    // FFmpeg's copy progress reports the end of the last packet, including its duration.
+    double seconds = qMax<qint64>(1, lastUs) / 1000000.;
     QStringList a = {"-hide_banner", "-loglevel", "error", "-y", "-i", "video.mkv"};
     int inputs = 0;
     for (auto value : info["audio"].toArray())
@@ -334,6 +509,12 @@ void Recorder::mux()
         filter += "apad=whole_dur=" + duration + ",atrim=duration=" + duration + "[a]";
         a << "-filter_complex" << filter << "-map" << "0:v:0" << "-map" << "[a]" << "-c:a" << "aac" << "-b:a" << "160k";
     }
+    else if (info["includeAudio"].toBool())
+    {
+        // Keep the same stream layout after a device disappears between takes.
+        a << "-f" << "lavfi" << "-i" << "anullsrc=r=48000:cl=stereo" << "-t" << QString::number(seconds, 'f', 6)
+          << "-map" << "0:v:0" << "-map" << "1:a" << "-c:a" << "aac" << "-b:a" << "160k";
+    }
     else
         a << "-map" << "0:v:0" << "-an";
     a << "-c:v" << "copy" << "-movflags" << "+faststart" << "export.mp4";
@@ -345,7 +526,8 @@ void Recorder::end(QString path, QString msg)
     for (auto &t : tracks)
         t->stop();
     tracks.clear();
-    live = firstFrame = finishing = stopping = false;
+    live = firstFrame = finishing = stopping = closingSegment = pauseRequested = resumePending = joining = recovering =
+        false;
     if (done)
         done(path, msg);
 }

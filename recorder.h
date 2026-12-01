@@ -9,6 +9,13 @@ class Recorder : public QObject
     QTimer deadline;
     void *job = nullptr;
     QString dir, ffmpeg;
+    QString sessionRoot, outputName;
+    QStringList segments;
+    int segmentIndex = 0;
+    QRect region;
+    bool useSpeaker = false, useMic = false, pauseRequested = false, resumePending = false;
+    bool speakerMuted = false, micMuted = false, includeAudio = false;
+    bool closingSegment = false, joining = false, recovering = false;
     QJsonObject info;
     QByteArray lines, tail;
     std::vector<std::unique_ptr<AudioTrack>> tracks;
@@ -19,6 +26,12 @@ class Recorder : public QObject
     void mux();
     void end(QString path, QString message);
     void launch(QStringList args);
+    void startSegment();
+    void closeSegment();
+    void completeSegment();
+    void joinSegments();
+    void publish(QString file);
+    void recoverNext();
 
   public:
     QStringList warnings;
@@ -28,6 +41,12 @@ class Recorder : public QObject
     ~Recorder();
     void start(QRect region, bool speaker, bool mic, const QString &output);
     void stop();
+    void setPaused(bool pause);
+    void setSources(bool speaker, bool microphone);
+    bool paused() const
+    {
+        return pauseRequested;
+    }
     void recover(QString session);
     bool busy() const
     {
@@ -35,10 +54,10 @@ class Recorder : public QObject
     }
     bool capturing() const
     {
-        return live && !finishing && !stopping;
+        return live && !stopping && !recovering && !joining;
     }
     bool ready() const
     {
-        return firstFrame && capturing();
+        return firstFrame && capturing() && !closingSegment && !finishing && !pauseRequested;
     }
 };

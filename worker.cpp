@@ -1,5 +1,5 @@
-#include "worker.h"
 #include "recorder.h"
+#include "worker.h"
 #include <windows.h>
 
 static QByteArray message(QJsonObject o)
@@ -19,7 +19,11 @@ int recordingWorker(QCoreApplication &app)
     QByteArray buffer;
     bool started = false;
     engine.status = [&](QString text) {
-        reply({{"type", "status"}, {"message", text}, {"ready", engine.ready()}, {"stop", engine.capturing()}});
+        reply({{"type", "status"},
+               {"message", text},
+               {"ready", engine.ready()},
+               {"stop", engine.capturing()},
+               {"paused", engine.paused()}});
     };
     engine.done = [&](QString path, QString note) {
         reply({{"type", "done"}, {"path", path}, {"message", note}});
@@ -54,6 +58,16 @@ int recordingWorker(QCoreApplication &app)
                 if (cmd["op"] == "stop")
                 {
                     engine.stop();
+                    continue;
+                }
+                if (cmd["op"] == "pause" || cmd["op"] == "resume")
+                {
+                    engine.setPaused(cmd["op"] == "pause");
+                    continue;
+                }
+                if (cmd["op"] == "sources")
+                {
+                    engine.setSources(cmd["speaker"].toBool(), cmd["mic"].toBool());
                     continue;
                 }
                 if (started)
@@ -102,7 +116,7 @@ void RecordingClient::begin(QJsonObject cmd)
     if (worker.state() != QProcess::NotRunning)
         worker.waitForFinished(1000);
     live = true;
-    hasFrame = false;
+    hasFrame = holding = stopSent = false;
     canStop = cmd["op"] == "start";
     buffered.clear();
     warnings.clear();
@@ -131,9 +145,21 @@ void RecordingClient::stop()
     if (!capturing())
         return;
     canStop = false;
+    stopSent = true;
     worker.write(message({{"op", "stop"}}));
     if (status)
         status("正在保存录屏…");
+}
+void RecordingClient::setPaused(bool pause)
+{
+    if (!capturing() || (pause ? !ready() : !paused()))
+        return;
+    worker.write(message({{"op", pause ? "pause" : "resume"}}));
+}
+void RecordingClient::setSources(bool speaker, bool microphone)
+{
+    if (capturing())
+        worker.write(message({{"op", "sources"}, {"speaker", speaker}, {"mic", microphone}}));
 }
 void RecordingClient::consume()
 {
@@ -153,7 +179,10 @@ void RecordingClient::consume()
         }
         else if (o["type"] == "status")
         {
+            if (stopSent)
+                continue;
             hasFrame = o["ready"].toBool();
+            holding = o["paused"].toBool();
             canStop = o["stop"].toBool();
             if (status)
                 status(msg);
