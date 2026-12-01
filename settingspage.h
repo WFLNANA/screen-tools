@@ -12,7 +12,7 @@ class SettingsPage final : public QObject
     std::array<QKeySequence, 2> sequences;
     std::array<QPushButton *, 2> editors{};
     int listening = -1;
-    QComboBox *theme, *repeat;
+    QComboBox *theme, *repeat, *shutdownMode;
     QCheckBox *startup;
     QCheckBox *monitor;
     QComboBox *taskbarRows;
@@ -39,7 +39,7 @@ class SettingsPage final : public QObject
     void report(QString text);
 
   public:
-    SettingsPage(QVBoxLayout *layout, QSettings &settings, WId handle, QObject *parent,
+    SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSettings &settings, WId handle, QObject *parent,
                  std::function<void()> themeChanged, std::function<void()> keysChanged, std::function<bool()> recording,
                  std::function<void(QString)> notification, QString startupKey = {});
     ~SettingsPage();

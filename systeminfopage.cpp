@@ -9,6 +9,7 @@ namespace
 constexpr int resourceHistorySeconds = 30;
 constexpr int networkHistorySeconds = 60;
 constexpr int intervalMs = 1000;
+constexpr int maxContinuousGapMs = intervalMs * 5 / 2;
 enum Signal { Memory, Cpu, Gpu, Download, Upload };
 const std::array<QString, 3> resourceNames = {"内存", "CPU", "GPU"};
 
@@ -102,9 +103,16 @@ class Sparkline final : public QWidget
     void setProgress(double fraction) { progress = fraction; update(); }
     void append(double value, qint64 now)
     {
-        while (!samples.isEmpty() && samples.first().x() < now - historyMs)
-            samples.removeFirst();
+        // The first animation frame still ends at the previous sample. Keep
+        // the point just before that frame's left edge to draw the crossing segment.
+        const bool scrolling = !samples.isEmpty() && now - samples.last().x() <= maxContinuousGapMs;
+        const double left = (scrolling ? samples.last().x() : now) - historyMs;
         samples.append(QPointF(now, value));
+        while (samples.size() > 1 && samples[1].x() <= left)
+            samples.removeFirst();
+        if (samples.size() > 1 && samples.first().x() < left &&
+            samples[1].x() - samples.first().x() > maxContinuousGapMs)
+            samples.removeFirst();
         previousScale = scale;
         if (signal >= Download)
         {
@@ -126,10 +134,10 @@ class Sparkline final : public QWidget
         p.drawLine(plot.bottomLeft(), plot.bottomRight());
         if (samples.isEmpty())
             return;
-        p.setClipRect(plot.adjusted(-2,-2,2,2));
+        p.setClipRect(plot.adjusted(0,-2,2,2));
         const auto latest = samples.last();
         const auto prior = samples.value(samples.size() - 2, latest);
-        const bool continuous = latest.x() - prior.x() < intervalMs * 2.5;
+        const bool continuous = latest.x() - prior.x() <= maxContinuousGapMs;
         const double fraction = continuous ? progress : 1.;
         const double right = prior.x() + (latest.x() - prior.x()) * fraction;
         const double ceiling = previousScale + (scale - previousScale) * fraction;
@@ -153,7 +161,7 @@ class Sparkline final : public QWidget
         for (int i = 0; i < samples.size(); ++i)
         {
             auto point = samples[i];
-            if (i && point.x() - samples[i-1].x() > intervalMs * 2.5)
+            if (i && point.x() - samples[i-1].x() > maxContinuousGapMs)
                 draw();
             if (point.y() < 0) { draw(); continue; }
             if (i == samples.size() - 1 && prior.y() >= 0)

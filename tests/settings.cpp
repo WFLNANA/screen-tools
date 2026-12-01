@@ -153,12 +153,17 @@ int main(int argc, char **argv)
     for (int pass = 0; pass < 2; ++pass)
     {
         QWidget host;
-        auto *layout = new QVBoxLayout(&host);
+        auto *pages = new QStackedLayout(&host);
+        auto *settings = new QWidget;
+        auto *health = new QWidget;
+        pages->addWidget(settings);
+        pages->addWidget(health);
         auto handle = host.winId();
         bool busy = false;
         int requests = 0;
         SettingsPage prefs(
-            layout, cfg, handle, &host, [&] { host.setStyleSheet(PanelStyle::stylesheet()); }, [] {},
+            new QVBoxLayout(settings), new QVBoxLayout(health), cfg, handle, &host,
+            [&] { host.setStyleSheet(PanelStyle::stylesheet()); }, [] {},
             [&] { return busy; }, [](QString) {}, path);
         prefs.setPowerAction([&] { ++requests; });
         TaskbarRows appliedRows = TaskbarRows::Automatic;
@@ -177,8 +182,10 @@ int main(int argc, char **argv)
         auto *gpu = button(host, "任务栏显示GPU");
         auto *rows = named<QComboBox>(host, "任务栏行数");
         auto *position = named<QComboBox>(host, "任务栏位置");
+        auto *shutdownMode = named<QComboBox>(*health, "关机方式");
         if (pass)
         {
+            check(shutdownMode->currentText() == "直接关闭", "saved shutdown mode restored");
             check(!monitor->isChecked() && !gpu->isEnabled() && gpu->isChecked(), "monitor preferences restored");
             check(rows->currentText() == "双行" && appliedRows == TaskbarRows::Double && !rows->isEnabled(),
                   "row preference restored while monitoring is off");
@@ -246,7 +253,10 @@ int main(int argc, char **argv)
         button(host, "清除区域截图快捷键")->click();
         check(prefs.shortcutText(1).isEmpty(), "cleared key");
         assign("Ctrl+Alt+F23");
-        auto *date = named<QDateTimeEdit>(host, "关机时间");
+        pages->setCurrentWidget(health);
+        app.processEvents();
+        check(shutdownMode->currentText() == "提醒关闭", "existing settings default to countdown");
+        auto *date = named<QDateTimeEdit>(*health, "关机时间");
         auto selectTime = [&](int hour, int minute, bool commit) {
             host.activateWindow();
             app.processEvents();
@@ -314,6 +324,7 @@ int main(int argc, char **argv)
             return cfg.value("power/next").toDateTime();
         };
         auto due = arm();
+        shutdownMode->setCurrentText("直接关闭");
         prefs.tick(due);
         auto *box = qobject_cast<QMessageBox *>(QApplication::activeWindow());
         for (auto *w : QApplication::topLevelWidgets())
@@ -323,17 +334,34 @@ int main(int argc, char **argv)
         box->button(QMessageBox::Cancel)->click();
         prefs.tick(due.addSecs(61));
         check(requests == 0, "countdown cancelled");
+        shutdownMode->setCurrentText("提醒关闭");
         due = arm();
         prefs.tick(due);
         prefs.tick(due.addSecs(60));
         check(requests == 1 && !cfg.value("power/enabled").toBool(), "one-time fires once");
+        shutdownMode->setCurrentText("直接关闭");
+        due = arm();
+        prefs.tick(due.addSecs(-1));
+        check(requests == 1, "direct waits until scheduled time");
+        prefs.tick(due);
+        prefs.tick(due);
+        check(requests == 2 && !cfg.value("power/enabled").toBool(), "one-time direct fires immediately and once");
         named<QComboBox>(host, "关机频率")->setCurrentIndex(1);
         selectTime(11, 50, false);
         due = arm();
         busy = true;
         prefs.tick(due);
-        check(cfg.value("power/next").toDateTime().date() == due.date().addDays(1) && requests == 1,
+        check(cfg.value("power/next").toDateTime().date() == due.date().addDays(1) && requests == 2,
               "daily advances when recording");
+        busy = false;
+        due = cfg.value("power/next").toDateTime();
+        prefs.tick(due.addSecs(60));
+        check(requests == 2, "missed direct shutdown skipped");
+        due = cfg.value("power/next").toDateTime();
+        prefs.tick(due);
+        prefs.tick(due);
+        check(requests == 3 && cfg.value("power/next").toDateTime().date() == due.date().addDays(1),
+              "daily direct fires once and advances");
         button(host, "取消计划")->click();
         check(!cfg.value("power/enabled").toBool(), "schedule cancelled");
         cfg.sync();
