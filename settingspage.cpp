@@ -48,7 +48,7 @@ QKeySequence defaultKey(int i)
     return QKeySequence(i ? "Ctrl+Alt+R" : "Ctrl+Alt+A");
 }
 } // namespace
-SettingsPage::SettingsPage(QVBoxLayout *layout, QSettings &settings, WId handle, QObject *parent,
+SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSettings &settings, WId handle, QObject *parent,
                            std::function<void()> themeChanged, std::function<void()> keysChanged,
                            std::function<bool()> recording, std::function<void(QString)> notification,
                            QString startupKey)
@@ -147,15 +147,22 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QSettings &settings, WId handle,
     keyStatus = statusLabel(keys);
     keyStatus->setText("点击快捷键即可修改。");
     keys->addStretch();
-    auto *power = section(layout, "定时关机");
-    layout->setStretchFactor(power->parentWidget(), 2);
-    power->addStretch();
+    auto *power = section(healthLayout, "定时关机");
+    healthLayout->setStretchFactor(power->parentWidget(), 0);
     auto *controls = line(power);
     repeat = PanelStyle::choiceBox();
     repeat->setAccessibleName("关机频率");
     repeat->setMinimumWidth(104);
     repeat->addItems({"仅一次", "每天"});
     controls->addWidget(repeat);
+    shutdownMode = PanelStyle::choiceBox();
+    shutdownMode->setAccessibleName("关机方式");
+    shutdownMode->setMinimumWidth(112);
+    shutdownMode->addItem("直接关闭", true);
+    shutdownMode->addItem("提醒关闭", false);
+    shutdownMode->setCurrentIndex(shutdownMode->findData(cfg.value("power/direct", false).toBool()));
+    shutdownMode->setToolTip("直接关闭会在到点时关机；提醒关闭会先显示可取消的 60 秒倒计时。");
+    controls->addWidget(shutdownMode);
     when = new QDateTimeEdit;
     when->setAccessibleName("关机时间");
     PanelStyle::styleTimeEditor(when);
@@ -446,6 +453,7 @@ void SettingsPage::armSchedule()
     dismissCountdown();
     cfg.setValue("power/next", due);
     cfg.setValue("power/daily", daily);
+    cfg.setValue("power/direct", shutdownMode->currentData().toBool());
     cfg.setValue("power/time", time);
     cfg.setValue("power/enabled", true);
     scheduleMessage.clear();
@@ -456,12 +464,13 @@ void SettingsPage::updateScheduleView()
     bool on = cfg.value("power/enabled", false).toBool();
     arm->setText(on ? "更新计划" : "启用计划");
     cancel->setEnabled(on || warning);
-    QString next = on ? QString("%1 · 下次 %2")
+    QString next = on ? QString("%1 · %2 · 下次 %3")
                             .arg(cfg.value("power/daily").toBool() ? "每天" : "仅一次",
+                                 cfg.value("power/direct", false).toBool() ? "直接关闭" : "提醒关闭",
                                  cfg.value("power/next").toDateTime().toString("yyyy-MM-dd HH:mm"))
                       : "计划未启用";
     powerStatus->setText((scheduleMessage.isEmpty() ? QString() : scheduleMessage + "\n") + next +
-                         "。工具在托盘运行时生效，关机前可取消。");
+                         "。工具在托盘运行时生效。");
 }
 void SettingsPage::report(QString text)
 {
@@ -513,6 +522,12 @@ void SettingsPage::tick(QDateTime now)
     if (busy() || due.secsTo(now) >= 60)
     {
         report(busy() ? "录制或截图进行中，已跳过本次关机" : "关机时间已过，已跳过本次");
+        return;
+    }
+    if (cfg.value("power/direct", false).toBool())
+    {
+        updateScheduleView();
+        powerOff();
         return;
     }
     warningEnds = now.addSecs(60);

@@ -1,5 +1,6 @@
 #include "capture.h"
 #include "eyes.h"
+#include "networkpage.h"
 #include "panelstyle.h"
 #include "preview.h"
 #include "recordhud.h"
@@ -472,14 +473,15 @@ class Panel final : public QWidget
             b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setCheckable(true);
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            b->setFixedHeight(65);
+            b->setFixedHeight(56);
             navigation->addButton(b, index);
             nav->addWidget(b);
         };
         navItem(0, Glyph::Toolbox, "工具箱");
         navItem(1, Glyph::Video, "录屏");
-        navItem(2, Glyph::Eye, "护眼模式");
+        navItem(2, Glyph::Eye, "健康助手");
         navItem(4, Glyph::Activity, "系统信息");
+        navItem(5, Glyph::Network, "网络");
         nav->addStretch();
         navItem(3, Glyph::Settings, "设置");
         QPushButton *folderShortcut = button(nav, "打开保存目录", [this] {
@@ -525,7 +527,7 @@ class Panel final : public QWidget
         tile(3, Glyph::LongShot, "长截图", "框选后上下滚动，自动拼接", [this] { capture(false, false, true); });
         tile(1, Glyph::Video, "录屏", "录制选区画面与声音", [this] { capture(true, false); });
         tile(4, Glyph::EntireRecord, "全屏录制", "直接录制整个桌面", [this] { capture(true, true); });
-        tile(5, Glyph::Eye, "护眼模式", "防蓝光与豆沙绿护眼", [this] { go(2); });
+        tile(5, Glyph::Eye, "健康助手", "护眼与定时关机", [this] { go(2); });
 
         auto *saveBox = card(home);
         auto *path = row(saveBox);
@@ -617,9 +619,9 @@ class Panel final : public QWidget
         actions->addStretch();
         v->setStretchFactor(modes, 3);
         v->setStretchFactor(details, 2);
-        auto *e = page("护眼模式");
-        auto *outer = row(e);
-        e->setStretchFactor(outer, 1);
+        auto *healthLayout = page("健康助手");
+        auto *outer = row(healthLayout);
+        healthLayout->setStretchFactor(outer, 1);
         auto *filter = card(outer);
         toggleRow(filter, "防蓝光模式", blue);
 
@@ -713,7 +715,7 @@ class Panel final : public QWidget
             connect(w, &QTimeEdit::timeChanged, this, [this] { guard([this] { saveSchedule(); }); });
         auto *settingsLayout = page("设置");
         preferences = new SettingsPage(
-            settingsLayout, cfg, winId(), this,
+            settingsLayout, healthLayout, cfg, winId(), this,
             [this, folderShortcut] {
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
@@ -748,6 +750,7 @@ class Panel final : public QWidget
             });
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
+        tabs->addWidget(new NetworkPage(tabs));
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
         preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
                                                         TaskbarPosition position) {
@@ -785,7 +788,7 @@ class Panel final : public QWidget
             trayAction(Glyph::EntireRecord, "全屏录制", this, [this] { guard([this] { capture(true, true); }); });
         pauseAction = trayAction(Glyph::Pause, "暂停录制", this, [this] { rec.setPaused(!rec.paused()); });
         stopAction = trayAction(Glyph::Stop, "停止并保存", this, [this] { rec.stop(); });
-        trayAction(Glyph::Eye, "护眼设置", this, [this] {
+        trayAction(Glyph::Eye, "健康助手", this, [this] {
             go(2);
             showPanel();
         });

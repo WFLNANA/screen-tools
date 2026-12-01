@@ -6,6 +6,7 @@
 #include <iphlpapi.h>
 #include <cstdio>
 #include <cstdlib>
+#include "../systeminfopage.cpp"
 
 static void check(bool condition, const char *message)
 {
@@ -21,6 +22,35 @@ static void waitFor(int ms)
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+}
+
+// A constant reading must stay painted at the left edge when the history rolls
+// over, even if the new sample arrives slightly later than the nominal tick.
+static void checkScrollingEdge()
+{
+    for (Signal signal : {Memory, Cpu, Gpu})
+    {
+        Sparkline chart(signal);
+        chart.resize(305, 64);
+        for (int second = 0; second <= 30; ++second)
+            chart.append(50, second * 1000);
+        const QRect edge(3, 4, 12, 56);
+        const auto reference = chart.grab(edge).toImage();
+        qint64 now = 30000;
+        for (int step : {1000, 1017, 984, 2350})
+        {
+            now += step;
+            chart.append(50, now);
+            for (double progress : {0., .25, .5, .75, 1.})
+            {
+                chart.setProgress(progress);
+                check(chart.grab(edge).toImage() == reference, "constant trend flashed at rolling left edge");
+            }
+        }
+        chart.append(50, now + 35000);
+        chart.setProgress(1);
+        check(chart.grab(edge).toImage() != reference, "stale history reappeared after a sampling gap");
+    }
 }
 
 // Bracket the OS observations with app samples so traffic in either direction
@@ -75,6 +105,7 @@ static void expectSampler(SystemInfoPage *page, bool expected)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    checkScrollingEdge();
     checkNetworkSampling();
     app.setStyle("Fusion");
     QStackedWidget window;
