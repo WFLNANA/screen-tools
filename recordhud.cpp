@@ -109,9 +109,9 @@ std::optional<QPoint> outsidePosition(const QRect &area, const QRect &bar)
 
 RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
-    setAutoFillBackground(true);
+    setAttribute(Qt::WA_TranslucentBackground);
     auto colors = palette();
-    colors.setColor(QPalette::Window, QColor("#2a2d39"));
+    colors.setColor(QPalette::Window, QColor("#202536"));
     setPalette(colors);
     setWindowTitle("录屏控制条");
     auto *outer = new QHBoxLayout(this);
@@ -120,7 +120,7 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
     surface->setObjectName("recordingSurface");
     outer->addWidget(surface);
     auto *row = new QHBoxLayout(surface);
-    row->setContentsMargins(12, 5, 7, 5);
+    row->setContentsMargins(13, 7, 8, 7);
     row->setSpacing(5);
     // The left grip and clock remain draggable even when buttons fill the rest of the bar.
     auto *grip = new QLabel("⠿");
@@ -132,7 +132,7 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
     row->addWidget(dot);
     mode = new QLabel("录屏");
     time = new QLabel("00:00");
-    time->setStyleSheet("color:#45da8b;font-family:Consolas;font-weight:600");
+    time->setStyleSheet("color:#c6d5ff;font-family:Consolas;font-size:15px;font-weight:600");
     row->addWidget(mode);
     row->addWidget(time);
     auto button = [&](QString label, auto callback) {
@@ -167,12 +167,13 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
     stop->setObjectName("stopRecording");
     stop->setIcon(hudIcon(HudIcon::Stop));
     pause->setIcon(hudIcon(HudIcon::Pause));
-    setStyleSheet("QFrame#recordingSurface{background:#2a2d39;border:1px solid #4b5061;border-radius:6px}"
+    setStyleSheet("QFrame#recordingSurface{background:#202536;border:1px solid #4b536b;border-radius:12px}"
                   "QLabel{color:#fff;background:transparent;font-size:13px}"
-                  "QPushButton{background:transparent;color:#e5e7ed;border:0;border-radius:4px;padding:6px 9px}"
-                  "QPushButton:hover{background:#434857} QPushButton:checked{color:#66e5a3;background:#304b40}"
-                  "QPushButton#startRecording{background:#0e774a;color:white}"
-                  "QPushButton#stopRecording{color:#ffadb1} QPushButton:disabled{color:#9da2af}");
+                  "QPushButton{background:transparent;color:#e5e7ed;border:0;border-radius:7px;padding:7px 10px}"
+                  "QPushButton:focus{border:1px solid #a5bafa} "
+                  "QPushButton:checked{color:#dce6ff;background:#38476f}"
+                  "QPushButton#startRecording{background:#385ecb;color:white}"
+                  "QPushButton#stopRecording{background:#493242;color:#ffc1c5} QPushButton:disabled{color:#9da2af}");
     countdown.setInterval(1000);
     countdown.setTimerType(Qt::PreciseTimer);
     connect(&countdown, &QTimer::timeout, this, [this] {

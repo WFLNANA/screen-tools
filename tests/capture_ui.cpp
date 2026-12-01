@@ -1,0 +1,348 @@
+#include "capture.h"
+#include "panelstyle.h"
+#include "scrollstitch.h"
+#include <cstdio>
+#include <cstdlib>
+#include <dwmapi.h>
+#include <windows.h>
+
+static void check(bool ok, const char *reason)
+{
+    if (!ok)
+    {
+        fprintf(stderr, "FAIL: %s\n", reason);
+        std::exit(1);
+    }
+}
+static void wait(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+class Paper final : public QWidget
+{
+  public:
+    QImage doc{1800, 2200, QImage::Format_RGB32};
+    int offset = 0;
+    int maxOffset = 180;
+    int lastPainted = 0;
+    int baseHeight = 0;
+    QElapsedTimer sincePaint;
+    QVector<qint64> previewDelays;
+    Paper() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
+    {
+        QRandomGenerator rng(142);
+        for (int y = 0; y < doc.height(); ++y)
+        {
+            auto *row = reinterpret_cast<QRgb *>(doc.scanLine(y));
+            unsigned v = rng.generate() & 255;
+            for (int x = 0; x < doc.width(); ++x)
+                row[x] = qRgb((v + x) % 256, (v + x / 5) % 256, (v + x * 2) % 256);
+        }
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.scale(1 / devicePixelRatioF(), 1 / devicePixelRatioF());
+        p.drawImage(0, -offset, doc);
+        if (offset != lastPainted)
+        {
+            lastPainted = offset;
+            sincePaint.start();
+        }
+    }
+    bool eventFilter(QObject *watched, QEvent *e) override
+    {
+        if (e->type() == QEvent::Paint && sincePaint.isValid())
+        {
+            const auto suffix = QString(" × %1 px").arg(baseHeight + offset);
+            for (auto *label : static_cast<QWidget *>(watched)->window()->findChildren<QLabel *>())
+                if (label->text().endsWith(suffix))
+                {
+                    previewDelays.append(sincePaint.elapsed());
+                    sincePaint.invalidate();
+                    break;
+                }
+        }
+        return QWidget::eventFilter(watched, e);
+    }
+    void wheelEvent(QWheelEvent *e) override
+    {
+        if (e->angleDelta().y())
+        {
+            offset = qBound(0, offset + (e->angleDelta().y() < 0 ? 60 : -60), maxOffset);
+            update();
+        }
+        e->accept();
+    }
+};
+static QWidget *surface(QString name)
+{
+    for (auto *w : QApplication::topLevelWidgets())
+        if (w->isVisible() && (w->objectName() == name || w->windowTitle() == name))
+            return w;
+    return nullptr;
+}
+static QAbstractButton *button(QWidget *parent, QString name)
+{
+    for (auto *b : parent->findChildren<QAbstractButton *>())
+        if (b->isVisible() && (b->accessibleName() == name || b->text() == name))
+            return b;
+    check(false, "expected action missing");
+    return nullptr;
+}
+static void mouse(QWidget *w, QEvent::Type type, QPoint where)
+{
+    QMouseEvent e(type, QPointF(w->mapFromGlobal(where)), QPointF(where),
+                  type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                  type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, {});
+    QApplication::sendEvent(w, &e);
+}
+static void saveDialog(QString path)
+{
+    QTimer::singleShot(150, [path] {
+        auto *d = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+        check(d != nullptr, "save dialog");
+        auto *name = d->findChild<QLineEdit *>("fileNameEdit");
+        check(name, "file name editor");
+        name->setText(QDir::toNativeSeparators(path));
+        QMetaObject::invokeMethod(d, "accept", Qt::QueuedConnection);
+    });
+}
+static void checkDocumentStitching()
+{
+    QImage document(1280, 2500, QImage::Format_RGB32);
+    document.fill(Qt::white);
+    {
+        QPainter p(&document);
+        p.setFont(QFont("Segoe UI", 12));
+        for (int y = 28; y < document.height(); y += 29)
+        {
+            p.setPen(QColor("#293647"));
+            p.drawText(22, y, QString("Project %1   ·   Weekly activity   /   Record %2").arg(y / 29).arg(y * 17));
+            p.fillRect(460, y - 11, 30 + y % 189, 7, QColor("#649ac3"));
+        }
+    }
+    auto frame = [&](int top, int h) {
+        auto image = document.copy(0, top, document.width(), h);
+        QPainter p(&image);
+        p.fillRect(0, 0, image.width(), 32, QColor("#bad1e1"));
+        p.fillRect(0, h - 29, image.width(), 29, QColor("#cdd4dd"));
+        return image;
+    };
+    const auto initial = frame(420, 720);
+    ScrollMatcher matcher(initial);
+    StitchedImage stitched(initial);
+    int low = 420, high = low;
+    for (const auto top : {468, 536, 575, 500, 440, 388, 323, 255, 400, 560, 610, 698})
+    {
+        const auto img = frame(top, 720);
+        check(matcher.append(stitched, img) == (top < low || top > high ? Match::Added : Match::Revisited),
+              "signed displacement on text with sticky header and footer");
+        low = qMin(low, top);
+        high = qMax(high, top);
+        check(matcher.append(stitched, img) == Match::Unchanged, "stationary frame deduplicated");
+        check(stitched.height() == high + 720 - low, "revisiting retains document extent");
+    }
+    check(stitched.result() == frame(low, high + 720 - low), "text page matches original with a single header and footer");
+}
+int main(int argc, char **argv)
+{
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    app.setStyle("Fusion");
+    PanelStyle::setTheme(false);
+    checkDocumentStitching();
+    QTemporaryDir temp;
+    check(temp.isValid(), "temp dir");
+    Paper paper;
+    paper.resize(420, 320);
+    paper.move(QGuiApplication::primaryScreen()->availableGeometry().topLeft() + QPoint(65, 85));
+    paper.show();
+    paper.raise();
+    wait(320);
+    DwmFlush();
+    auto frame = freezeDesktop();
+    const auto tile = *std::find_if(frame.monitors.cbegin(), frame.monitors.cend(),
+                                    [&](auto t) { return t.screen == paper.screen(); });
+    const QPoint origin = paper.mapToGlobal(QPoint());
+    QPoint a = origin + QPoint(20, 20), b = origin + QPoint(350, 265);
+    const QRect lg = tile.screen->geometry();
+    auto physical = [&](QPoint pos) {
+        return tile.physical.topLeft() +
+               QPoint(qFloor((pos.x() - lg.x()) * double(tile.physical.width()) / lg.width()),
+                      qFloor((pos.y() - lg.y()) * double(tile.physical.height()) / lg.height()));
+    };
+    QRect region(physical(a), physical(b));
+    paper.baseHeight = region.height();
+    POINT client{};
+    ClientToScreen(reinterpret_cast<HWND>(paper.winId()), &client);
+    QPoint docStart = region.topLeft() - QPoint(client.x, client.y);
+    const QPoint originalMouse = QCursor::pos();
+    auto restoreMouse = qScopeGuard([&] { QCursor::setPos(originalMouse); });
+    auto select = [&](bool nativeDrag) {
+        auto *w = surface("captureOverlay");
+        for (auto *top : QApplication::topLevelWidgets())
+            if (top->isVisible() && top->objectName() == "captureOverlay" && top->screen() == paper.screen())
+                w = top;
+        check(w != nullptr, "selector");
+        if (nativeDrag)
+        {
+            // Queue the entire drag before Qt dispatches the press. Each event
+            // must retain its original position even though the cursor has moved.
+            const auto first = physical(a), last = physical(b);
+            SetCursorPos(first.x(), first.y());
+            INPUT input{};
+            input.type = INPUT_MOUSE;
+            input.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+            check(SendInput(1, &input, sizeof(input)) == 1, "native press");
+            SetCursorPos(last.x(), last.y());
+            input.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+            check(SendInput(1, &input, sizeof(input)) == 1, "native release");
+        }
+        else
+        {
+            mouse(w, QEvent::MouseButtonPress, a);
+            mouse(w, QEvent::MouseMove, b);
+            mouse(w, QEvent::MouseButtonRelease, b);
+        }
+        return w;
+    };
+    auto run = [&](bool longImage, bool direct = false, bool reverse = false) {
+        paper.raise();
+        paper.activateWindow();
+        wait(120);
+        DwmFlush();
+        frame = freezeDesktop();
+        fprintf(stderr, "test: %s\n", direct ? "long shortcut" : longImage ? "long toolbar" : "brush");
+        QImage initialPreview;
+        auto path = temp.filePath(longImage ? "long.png" : "mosaic.png");
+        QTimer::singleShot(180, [&] {
+            auto *w = select(direct);
+            if (longImage)
+            {
+                QTimer::singleShot(260, [&] {
+                    auto *bar = surface("滚动长截图");
+                    check(bar != nullptr, "long shot controls");
+                    int edgeCount = 0;
+                    for (auto *edge : QApplication::topLevelWidgets())
+                        if (edge->objectName() == "longShotEdge" && edge->isVisible())
+                        {
+                            RECT r{};
+                            GetWindowRect(reinterpret_cast<HWND>(edge->winId()), &r);
+                            check(!region.intersects(QRect(r.left, r.top, r.right-r.left, r.bottom-r.top)),
+                                  "outline outside capture pixels");
+                            ++edgeCount;
+                        }
+                    check(edgeCount == 4, "selection remains marked while scrolling");
+                    auto *preview = bar->findChild<QAbstractScrollArea *>("longPreview");
+                    check(preview && preview->isVisible(), "initial live preview");
+                    initialPreview = preview->viewport()->grab().toImage();
+                    paper.sincePaint.invalidate();
+                    preview->viewport()->installEventFilter(&paper);
+                    if (reverse)
+                    {
+                        auto *direction = bar->findChild<QComboBox *>();
+                        check(direction && direction->accessibleName() == "自动滚动方向", "auto scroll direction");
+                        direction->setCurrentIndex(1);
+                    }
+                    button(bar, "自动滚动")->click();
+                });
+                if (reverse)
+                    QTimer::singleShot(1450, [&] {
+                        auto *bar = surface("滚动长截图");
+                        auto *preview = bar ? bar->findChild<QAbstractScrollArea *>("longPreview") : nullptr;
+                        check(preview && paper.offset == 0, "auto scroll upwards");
+                        check(preview->verticalScrollBar()->maximum() > 0 && preview->verticalScrollBar()->value() == 0,
+                              "upwards preview follows top");
+                        button(bar, "停止滚动")->click();
+                        const auto hwnd = reinterpret_cast<HWND>(paper.winId());
+                        // Reverse manually, crossing the starting viewport and extending the other end.
+                        for (int i = 0; i < 5; ++i)
+                            QTimer::singleShot(i * 150, [&paper, hwnd] {
+                                POINT pt{60,60};
+                                ClientToScreen(hwnd, &pt);
+                                PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, -WHEEL_DELTA), MAKELPARAM(pt.x,pt.y));
+                            });
+                    });
+                QTimer::singleShot(3150, [&] {
+                    auto *bar = surface("滚动长截图");
+                    if (bar && paper.offset != paper.maxOffset)
+                    {
+                        for (auto *l : bar->findChildren<QLabel *>())
+                            fprintf(stderr, "%s\n", l->text().toUtf8().constData());
+                        fprintf(stderr, "scroll offset %d\n", paper.offset);
+                    }
+                    check(bar && paper.offset == paper.maxOffset, "scrolling reached target");
+                    auto *preview = bar->findChild<QAbstractScrollArea *>("longPreview");
+                    auto *scroll = preview->verticalScrollBar();
+                    check(scroll->maximum() > 0 && scroll->value() == scroll->maximum(), "preview follows new rows");
+                    check(preview->viewport()->grab().toImage() != initialPreview, "preview changed as pages joined");
+                    button(bar, "查看全图")->click();
+                    check(scroll->maximum() == 0, "whole image fits in preview");
+                    button(bar, "跟随拼接")->click();
+                    check(scroll->maximum() > 0 && scroll->value() == scroll->maximum(), "resumed following");
+                    saveDialog(path);
+                    button(bar, "保存 PNG")->click();
+                });
+                if (!direct)
+                    button(w, "滚动长截图")->click();
+            }
+            else
+            {
+                button(w, "马赛克")->click();
+                mouse(w, QEvent::MouseButtonPress, a + QPoint(34, 38));
+                mouse(w, QEvent::MouseMove, a + QPoint(190, 38));
+                mouse(w, QEvent::MouseButtonRelease, a + QPoint(190, 170));
+                saveDialog(path);
+                button(w, "保存 PNG (Ctrl+S)")->click();
+            }
+        });
+        captureScreenshot(frame, temp.path(), false, direct);
+        QImage out(path);
+        check(!out.isNull(), "PNG written");
+        int added = longImage ? paper.maxOffset : 0;
+        check(out.size() == region.size() + QSize(0, added), "export dimensions");
+        if (longImage)
+        {
+            // Every pixel across all three joins, including the final viewport, must match the source.
+            for (int y = 0; y < out.height(); ++y)
+                for (int x = 0; x < out.width(); ++x)
+                    check(out.pixelColor(x, y).rgb() == paper.doc.pixelColor(docStart + QPoint(x, y)).rgb(),
+                          "scroll seam or source content");
+        }
+        else
+        {
+            auto original = frame.image.copy(region.translated(-frame.bounds.topLeft()));
+            auto at = [&](int x, int y) { return physical(a + QPoint(x, y)) - region.topLeft(); };
+            for (QPoint blank : {at(95, 97), at(80, 78), at(20, 178)})
+                check(out.pixelColor(blank) == original.pixelColor(blank), "outside brush changed");
+            for (QPoint ink : {at(100, 38), at(190, 140)})
+                check(out.pixelColor(ink) != original.pixelColor(ink), "missing brush segment");
+        }
+    };
+    QTimer::singleShot(18000, [] { check(false, "capture UI timeout"); });
+    run(false);
+    run(true);
+    paper.offset = 0;
+    paper.raise();
+    paper.repaint();
+    wait(150);
+    DwmFlush();
+    QFile::remove(temp.filePath("long.png"));
+    run(true, true);
+    fprintf(stderr, "preview repaint delays (ms):");
+    for (auto ms : paper.previewDelays)
+        fprintf(stderr, " %lld", ms);
+    fprintf(stderr, "\n");
+    paper.offset = 120;
+    paper.maxOffset = 300;
+    paper.repaint();
+    wait(150);
+    QFile::remove(temp.filePath("long.png"));
+    run(true, true, true);
+    puts("Freehand mosaic and real scrolling PNG pixel checks passed.");
+}

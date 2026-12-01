@@ -14,4 +14,5 @@ struct DesktopFrame
 };
 DesktopFrame freezeDesktop();
 std::optional<QRect> pickRegion(const DesktopFrame &frame);
-void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen = false);
+void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen = false,
+                       bool scrolling = false);

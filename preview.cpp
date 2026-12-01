@@ -1,4 +1,5 @@
 #include "preview.h"
+#include "panelstyle.h"
 #include <mfapi.h>
 #include <mfplay.h>
 #include <windows.h>
@@ -44,9 +45,14 @@ void previewRecording(const QString &path, QWidget *parent)
     }
     QDialog dlg(parent);
     dlg.setWindowTitle("录制预览");
-    dlg.resize(710, 470);
+    dlg.resize(728, 482);
+    dlg.setStyleSheet(PanelStyle::stylesheet());
     auto *col = new QVBoxLayout(&dlg);
+    col->setContentsMargins(18, 14, 18, 14);
+    col->setSpacing(12);
     auto *title = new QLabel(QFileInfo(path).fileName());
+    title->setObjectName("section");
+    title->setWordWrap(true);
     title->setTextInteractionFlags(Qt::TextSelectableByMouse);
     col->addWidget(title);
     auto *surface = new VideoSurface;
@@ -54,20 +60,26 @@ void previewRecording(const QString &path, QWidget *parent)
     auto *controls = new QHBoxLayout;
     col->addLayout(controls);
     auto *play = new QPushButton("播放");
+    play->setObjectName("accent");
+    play->setMinimumWidth(54);
     controls->addWidget(play);
     auto *seek = new QSlider(Qt::Horizontal);
     seek->setRange(0, 1000);
     seek->setAccessibleName("播放进度");
     controls->addWidget(seek, 1);
     auto *time = new QLabel("0:00");
+    time->setObjectName("muted");
     controls->addWidget(time);
     auto *folder = new QPushButton("打开目录");
-    controls->addWidget(folder);
+    auto *tools = new QHBoxLayout;
+    col->addLayout(tools);
+    tools->addStretch();
+    tools->addWidget(folder);
     QObject::connect(folder, &QPushButton::clicked, &dlg,
                      [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath())); });
     auto openExternal = [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); };
     auto *system = new QPushButton("系统播放器");
-    controls->addWidget(system);
+    tools->addWidget(system);
     QObject::connect(system, &QPushButton::clicked, &dlg, openExternal);
     dlg.show();
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

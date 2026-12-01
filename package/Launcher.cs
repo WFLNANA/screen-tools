@@ -11,7 +11,7 @@ internal static class Launcher {
         using (SHA256 sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(s)).Replace("-", "").ToLowerInvariant();
     }
     [STAThread]
-    private static int Main() {
+    private static int Main(string[] args) {
         try {
             var app = Assembly.GetExecutingAssembly();
             string manifest; using(var r=new StreamReader(app.GetManifestResourceStream("manifest"))) manifest=r.ReadToEnd();
@@ -40,6 +40,8 @@ internal static class Launcher {
             }
             var start=new ProcessStartInfo(Path.Combine(root,"ScreenDesk.exe"));start.UseShellExecute=false;start.WorkingDirectory=root;
             start.EnvironmentVariables.Remove("QT_QPA_PLATFORM");start.EnvironmentVariables.Remove("QT_PLUGIN_PATH");start.EnvironmentVariables.Remove("QT_QPA_PLATFORM_PLUGIN_PATH");
+            start.EnvironmentVariables["DESKTOOLS_LAUNCHER_PATH"]=app.Location;
+            if(Array.IndexOf(args,"--startup")>=0)start.Arguments="--startup";
             Process.Start(start);return 0;
         }catch(Exception e){MessageBox.Show("无法启动屏幕工具。\n"+e.Message,"屏幕工具",MessageBoxButtons.OK,MessageBoxIcon.Error);return 1;}
     }
