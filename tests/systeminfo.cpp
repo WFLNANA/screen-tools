@@ -1,0 +1,198 @@
+#include "panelstyle.h"
+#include "systeminfopage.h"
+#include "systemsampler.h"
+#include <winsock2.h>
+#include <ws2ipdef.h>
+#include <iphlpapi.h>
+#include <cstdio>
+#include <cstdlib>
+
+static void check(bool condition, const char *message)
+{
+    if (!condition)
+    {
+        fprintf(stderr, "FAIL %s\n", message);
+        std::exit(1);
+    }
+}
+
+static void waitFor(int ms)
+{
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+}
+
+// Bracket the OS observations with app samples so traffic in either direction
+// must be visible to the sampler. Quiet and disconnected machines are valid.
+static void checkNetworkSampling()
+{
+    SystemSampler sampler;
+    const auto initial = sampler.read();
+    check(initial.download < 0 && initial.upload < 0, "first network sample needs a baseline");
+    MIB_IF_TABLE2 *before = nullptr;
+    if (GetIfTable2(&before) != NO_ERROR)
+        return;
+    QThread::msleep(1000);
+    bool received = false, sent = false;
+    for (ULONG i = 0; i < before->NumEntries; ++i)
+    {
+        const auto &old = before->Table[i];
+        if (old.OperStatus != IfOperStatusUp || !old.InterfaceAndOperStatusFlags.HardwareInterface ||
+            old.InterfaceAndOperStatusFlags.FilterInterface)
+            continue;
+        MIB_IF_ROW2 current{};
+        current.InterfaceLuid = old.InterfaceLuid;
+        if (GetIfEntry2(&current) != NO_ERROR || current.OperStatus != IfOperStatusUp ||
+            current.InOctets < old.InOctets || current.OutOctets < old.OutOctets)
+            continue;
+        received |= current.InOctets > old.InOctets;
+        sent |= current.OutOctets > old.OutOctets;
+    }
+    FreeMibTable(before);
+    const auto sample = sampler.read();
+    check(!received || sample.download > 0, "Windows received bytes must yield nonzero download");
+    check(!sent || sample.upload > 0, "Windows sent bytes must yield nonzero upload");
+}
+
+static bool running(SystemInfoPage *page)
+{
+    for (auto *thread : page->findChildren<QThread *>())
+        if (thread->isRunning())
+            return true;
+    return false;
+}
+
+static void expectSampler(SystemInfoPage *page, bool expected)
+{
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (running(page) != expected && elapsed.elapsed() < 10000)
+        waitFor(40);
+    check(running(page) == expected, "sampling thread lifecycle");
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    checkNetworkSampling();
+    app.setStyle("Fusion");
+    QStackedWidget window;
+    window.setObjectName("panel");
+    PanelStyle::roundWindow(window, 19);
+    constexpr int margin = PanelStyle::panelShadowMargin;
+    window.setContentsMargins(margin, margin, margin, margin);
+    window.resize(760, 460);
+    auto *home = new QWidget;
+    window.addWidget(home);
+    auto *page = new SystemInfoPage(&window);
+    window.addWidget(page);
+    PanelStyle::setTheme(false);
+    window.setStyleSheet(PanelStyle::stylesheet());
+    window.show();
+    expectSampler(page, false);
+    QList<qint64> deliveries;
+    QElapsedTimer cadence;
+    cadence.start();
+    page->sampleReady = [&](const SystemSample &) { deliveries.append(cadence.elapsed()); };
+    page->setSamplingEnabled(true);
+    expectSampler(page, true);
+    window.setCurrentWidget(page);
+    expectSampler(page, true);
+    auto *chartAnimation = page->findChild<QVariantAnimation *>(QString(), Qt::FindDirectChildrenOnly);
+    check(chartAnimation, "shared chart animation");
+    int intermediateFrames = 0;
+    QObject::connect(chartAnimation, &QVariantAnimation::valueChanged, page, [&](const QVariant &v) {
+        if (v.toDouble() > 0 && v.toDouble() < 1)
+            ++intermediateFrames;
+    });
+    waitFor(6500);
+    check(deliveries.size() >= 4, "one-second samples delivered");
+    const auto mean = (deliveries.last() - deliveries.first()) / double(deliveries.size() - 1);
+    check(mean > 790 && mean < 1240, "one-second average interval");
+    check(PanelStyle::motionEnabled() ? intermediateFrames > 2 : intermediateFrames == 0, "chart motion preference");
+    const auto cards = page->findChildren<QFrame *>("whiteCard");
+    check(cards.size() == 3, "overview, history and network cards");
+    auto values = page->findChildren<QLabel *>("metricValue");
+    check(values.size() == 3, "three resource readings");
+    for (auto *value : values)
+    {
+        qInfo().noquote() << value->accessibleName() << value->accessibleDescription();
+        check(value->accessibleDescription().endsWith('%') ||
+                  (value->accessibleName() == "GPU占用" && value->accessibleDescription() == "暂不可用"),
+              "real sample or explicit missing GPU counter");
+    }
+    check(cards[1]->y() == cards[2]->y() && cards[1]->y() > cards[0]->y(), "wide layout");
+    auto *body = page->widget();
+    check(body->height() - cards[1]->geometry().bottom() - 1 == body->layout()->contentsMargins().bottom(),
+          "trend cards reach the bottom page margin");
+    auto *card = cards.front();
+    const QRect resting = card->geometry();
+    QEvent leave(QEvent::Leave);
+    QApplication::sendEvent(card, &leave);
+    waitFor(200);
+    const QRect strip(resting.x() + 25, resting.bottom() + 1, 40, 5);
+    const auto idleShadow = body->grab(strip).toImage();
+    QEnterEvent enter(QPointF(12, 12), QPointF(12, 12), card->mapToGlobal(QPointF(12, 12)));
+    QApplication::sendEvent(card, &enter);
+    waitFor(50);
+    auto movingShadow = body->grab(strip).toImage();
+    waitFor(220);
+    const auto hoverShadow = body->grab(strip).toImage();
+    check(card->geometry() == resting && idleShadow != hoverShadow, "hover changes shadow without shifting card");
+    if (PanelStyle::motionEnabled())
+        check(movingShadow != idleShadow && movingShadow != hoverShadow, "hover has an intermediate frame");
+    QApplication::sendEvent(card, &leave);
+    auto surface = window.grab().toImage();
+    const int mid = surface.width() / 2;
+    const int shadow = surface.pixelColor(mid, qRound(9 * surface.devicePixelRatio())).alpha();
+    const int tint = surface.pixelColor(mid, qRound(15 * surface.devicePixelRatio())).alpha();
+    check(shadow > 0 && shadow < tint && tint < 255, "window has exterior shadow and translucent body");
+    const QPoint sample = card->mapTo(&window, QPoint(card->width() - 28, card->height() - 8));
+    const int cardAlpha = surface.pixelColor(sample * surface.devicePixelRatio()).alpha();
+    check(cardAlpha > tint && cardAlpha <= 252, "card lets the desktop show through its fill");
+    if (argc > 1)
+        surface.save(QString::fromLocal8Bit(argv[1]) + "-light.png");
+    check(!page->findChild<QPushButton *>(), "no pause button");
+    auto *session = page->findChild<QThread *>();
+    const QString cached = values[0]->text();
+    window.setCurrentWidget(home);
+    window.setCurrentWidget(page);
+    check(values[0]->text() == cached && page->findChild<QThread *>() == session && session->isRunning(),
+          "navigation preserves the readings and the sampling session");
+    page->setSamplingEnabled(false);
+    expectSampler(page, false);
+    const auto stoppedCount = deliveries.size();
+    waitFor(1150);
+    check(stoppedCount == deliveries.size(), "no deliveries while disabled");
+    window.setCurrentWidget(home);
+    window.setCurrentWidget(page);
+    expectSampler(page, false);
+    page->setSamplingEnabled(true);
+    expectSampler(page, true);
+    window.showMinimized();
+    expectSampler(page, true);
+    window.showNormal();
+    expectSampler(page, true);
+    window.hide();
+    expectSampler(page, true);
+    window.show();
+    expectSampler(page, true);
+    window.resize(510, 400);
+    PanelStyle::setTheme(true);
+    window.setStyleSheet(PanelStyle::stylesheet());
+    waitFor(150);
+    check(cards[1]->x() == cards[2]->x() && cards[2]->y() > cards[1]->y(), "narrow layout");
+    check(page->verticalScrollBar()->maximum() > 0, "narrow layout scrolls");
+    if (argc > 1)
+        window.grab().save(QString::fromLocal8Bit(argv[1]) + "-dark.png");
+    for (int i = 0; i < 10; ++i)
+    {
+        window.setCurrentWidget(home);
+        window.setCurrentWidget(page);
+    }
+    window.setCurrentWidget(home);
+    expectSampler(page, true);
+    qInfo("SystemInfoTests passed");
+}
+

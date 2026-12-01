@@ -1,0 +1,311 @@
+#include "panelstyle.h"
+#include "settingspage.h"
+#include <cstdio>
+#include <cstdlib>
+#include <windows.h>
+static void check(bool ok, const char *msg)
+{
+    if (!ok)
+    {
+        fprintf(stderr, "FAIL %s\n", msg);
+        std::exit(1);
+    }
+}
+static QAbstractButton *button(QWidget &w, QString text)
+{
+    for (auto *b : w.findChildren<QAbstractButton *>())
+        if (b->accessibleName() == text)
+            return b;
+    for (auto *b : w.findChildren<QAbstractButton *>())
+        if (b->text() == text || b->accessibleName() == text)
+            return b;
+    check(false, "button");
+    return nullptr;
+}
+template <class W> static W *named(QWidget &w, QString name)
+{
+    for (auto *c : w.findChildren<W *>())
+        if (c->accessibleName() == name)
+            return c;
+    check(false, "named control");
+    return nullptr;
+}
+static void clickAt(QWidget &widget, QPoint position)
+{
+    const QPoint global = widget.mapToGlobal(position);
+    QWidget *hit = QApplication::widgetAt(global);
+    check(hit == &widget || widget.isAncestorOf(hit), "visible pointer target at control center");
+    for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
+    {
+        QMouseEvent event(type, hit->mapFromGlobal(global), global, Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(hit, &event);
+    }
+}
+static void clickButton(QWidget &host, QString name)
+{
+    auto *target = button(host, name);
+    clickAt(*target, target->rect().center());
+}
+class PopupTrace final : public QObject
+{
+  public:
+    QRect initial;
+    bool shifted = false;
+    bool eventFilter(QObject *obj, QEvent *ev) override
+    {
+        auto *w = static_cast<QWidget *>(obj);
+        if (ev->type() == QEvent::Show && initial.isNull())
+            initial = w->geometry();
+        if (!initial.isNull() && (ev->type() == QEvent::Move || ev->type() == QEvent::Resize))
+        {
+            const QRect actual = w->geometry();
+            if ((actual.topLeft() - initial.topLeft()).manhattanLength() > 2 ||
+                qAbs(actual.width() - initial.width()) > 2 || qAbs(actual.height() - initial.height()) > 2)
+                shifted = true;
+        }
+        return false;
+    }
+};
+
+static void checkDesktopPopup(QWidget *popup, const QWidget &anchor, const QRect &work, bool upwards)
+{
+    check(popup && popup->isVisible(), "popup visible");
+    const QRect bounds = popup->frameGeometry();
+    const QRect field(anchor.mapToGlobal(QPoint()), anchor.size());
+    const HWND hwnd = reinterpret_cast<HWND>(popup->winId());
+    const bool squareShadow = (GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW) != 0;
+    check(work.contains(bounds), "popup stays in monitor work area");
+    check(upwards ? bounds.bottom() < field.top() : bounds.top() > field.bottom(), "popup opens on available side");
+    check(!squareShadow, "no rectangular Windows class shadow on rounded popup");
+    const auto img = popup->grab().toImage();
+    for (const QPoint p : {QPoint(0,0), QPoint(img.width()-1,0), QPoint(0,img.height()-1),
+                           QPoint(img.width()-1,img.height()-1)})
+        check(img.pixelColor(p).alpha() == 0, "popup corner is transparent");
+}
+
+static void checkScreenEdges(QApplication &app)
+{
+    QWidget host(nullptr, Qt::FramelessWindowHint | Qt::Window);
+    auto *row = new QHBoxLayout(&host);
+    auto *time = new QDateTimeEdit;
+    time->setDisplayFormat("yyyy-MM-dd HH:mm");
+    PanelStyle::styleTimeEditor(time);
+    row->addWidget(time);
+    auto *choice = PanelStyle::choiceBox();
+    choice->setMinimumWidth(112);
+    choice->addItems({"仅一次", "每天"});
+    row->addWidget(choice);
+    host.setStyleSheet(PanelStyle::stylesheet());
+    for (auto *screen : app.screens())
+    {
+        host.setScreen(screen);
+        const auto work = screen->availableGeometry();
+        for (const bool bottom : {false, true})
+        {
+            host.adjustSize();
+            host.move(work.right() - host.width(), bottom ? work.bottom() - host.height() : work.top() + 2);
+            host.show();
+            app.processEvents();
+            choice->showPopup();
+            app.processEvents();
+            checkDesktopPopup(choice->view()->window(), *choice, work, bottom);
+            choice->hidePopup();
+            app.processEvents();
+            button(*time, "选择时间")->click();
+            app.processEvents();
+            auto *picker = QApplication::activePopupWidget();
+            checkDesktopPopup(picker, *time, work, bottom);
+            auto *confirm = button(*picker, "确定");
+            check(picker->rect().contains(QRect(confirm->mapTo(picker, QPoint()), confirm->size())), "confirm entirely visible");
+            button(*picker, "取消")->click();
+            app.processEvents();
+        }
+        host.move(work.center() - host.rect().center());
+        app.processEvents();
+        button(*time, "选择时间")->click();
+        app.processEvents();
+        auto *picker = QApplication::activePopupWidget();
+        check(picker && work.contains(picker->frameGeometry()), "center popup fits short work area");
+        auto *scroll = picker->findChild<QScrollArea *>();
+        check(scroll && scroll->horizontalScrollBar()->maximum() == 0, "calendar columns fit available width");
+        if (work.height() < 570)
+            check(scroll->verticalScrollBar()->maximum() > 0, "short work area scrolls calendar above actions");
+        button(*picker, "取消")->click();
+        app.processEvents();
+    }
+}
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    app.setStyle("Fusion");
+    PanelStyle::setTheme(false);
+    checkScreenEdges(app);
+    QTemporaryDir files;
+    check(files.isValid(), "temporary settings");
+    QSettings cfg(files.filePath("settings.ini"), QSettings::IniFormat);
+    cfg.setValue("keys/capture", "Ctrl+Alt+F21");
+    cfg.setValue("keys/record", "Ctrl+Alt+F22");
+    const QString branch = "Software\\DeskTools.Test." + QUuid::createUuid().toString(QUuid::Id128);
+    const QString path = "HKEY_CURRENT_USER\\" + branch;
+    QSettings startup(path, QSettings::NativeFormat);
+    auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(branch.utf16())); });
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        QWidget host;
+        auto *layout = new QVBoxLayout(&host);
+        auto handle = host.winId();
+        bool busy = false;
+        int requests = 0;
+        SettingsPage prefs(
+            layout, cfg, handle, &host, [&] { host.setStyleSheet(PanelStyle::stylesheet()); }, [] {},
+            [&] { return busy; }, [](QString) {}, path);
+        prefs.setPowerAction([&] { ++requests; });
+        prefs.restore();
+        host.show();
+        app.processEvents();
+        auto *theme = named<QComboBox>(host, "主题");
+        auto *on = button(host, "开机自启动");
+        auto *edit = named<QKeySequenceEdit>(host, "区域截图快捷键");
+        auto *monitor = button(host, "启用系统信息");
+        auto *gpu = button(host, "任务栏显示GPU");
+        if (pass)
+        {
+            check(!monitor->isChecked() && !gpu->isEnabled() && gpu->isChecked(), "monitor preferences restored");
+            monitor->click();
+            check(gpu->isEnabled() && gpu->isChecked(), "reenabling preserves metric selection");
+            check(theme->currentIndex() == 1 && on->isChecked() && prefs.shortcutText(1) == "Ctrl+Alt+F23",
+                  "persisted options");
+            on->click();
+            startup.sync();
+            check(!startup.contains("DeskTools.ScreenDesk"), "startup disabled");
+            break;
+        }
+        check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
+        check(monitor->isChecked() && !gpu->isChecked(), "monitor defaults");
+        gpu->click();
+        monitor->click();
+        theme->setCurrentIndex(1);
+        check(PanelStyle::darkTheme(), "theme change");
+        PopupTrace trace;
+        theme->view()->window()->installEventFilter(&trace);
+        theme->showPopup();
+        app.processEvents();
+        auto *popup = theme->view()->window();
+        const QRect opened = popup->geometry();
+        QEventLoop loop;
+        QTimer::singleShot(180, &loop, &QEventLoop::quit);
+        loop.exec();
+        check(popup->geometry() == opened && !trace.initial.isNull() && !trace.shifted, "stable popup bounds");
+        theme->hidePopup();
+        on->click();
+        startup.sync();
+        check(startup.value("DeskTools.ScreenDesk").toString().endsWith("\" --startup"), "quoted startup command");
+        auto assign = [&](QString key) {
+            edit->setKeySequence(QKeySequence(key));
+            QMetaObject::invokeMethod(edit, "editingFinished", Qt::DirectConnection);
+        };
+        assign("Ctrl+Alt+F23");
+        check(prefs.shortcutText(1) == "Ctrl+Alt+F23", "global hotkey changed");
+        assign("Ctrl+Alt+F22");
+        check(prefs.shortcutText(1) == "Ctrl+Alt+F23" && edit->keySequence().toString() == "Ctrl+Alt+F23",
+              "conflict preserves old hotkey");
+        check(RegisterHotKey(reinterpret_cast<HWND>(handle), 81, MOD_CONTROL | MOD_ALT, VK_F21), "old key released");
+        UnregisterHotKey(reinterpret_cast<HWND>(handle), 81);
+        assign("");
+        check(prefs.shortcutText(1).isEmpty(), "cleared key");
+        assign("Ctrl+Alt+F23");
+        auto *date = named<QDateTimeEdit>(host, "关机时间");
+        auto selectTime = [&](int hour, int minute, bool commit) {
+            host.activateWindow();
+            app.processEvents();
+            button(*date, "选择时间")->click();
+            app.processEvents();
+            auto *popup = QApplication::activePopupWidget();
+            check(popup && popup->objectName() == "timePopup", "time picker opens");
+            QWidget *calendar = nullptr;
+            for (auto *child : popup->findChildren<QWidget *>())
+                if (child->accessibleName() == "日期")
+                    calendar = child;
+            check(bool(calendar) == date->displayedSections().testFlag(QDateTimeEdit::DaySection), "calendar follows mode");
+            if (calendar)
+            {
+                const auto target = date->date().addDays(1);
+                clickButton(*calendar, "选择年份");
+                if (date->date().year() != target.year() && date->date().year() % 12 == 0)
+                    clickButton(*calendar, "下一页");
+                clickButton(*calendar, QString::number(target.year()) + " 年");
+                clickButton(*calendar, QString::number(target.month()) + " 月");
+                clickButton(*calendar, target.toString(Qt::ISODate));
+                check(button(*calendar, target.toString(Qt::ISODate))->isChecked(), "date shows pointer selection");
+            }
+            auto pickRow = [&](QString title, int row) {
+                auto *list = named<QListWidget>(*popup, title);
+                auto *vp = list->viewport();
+                const QPoint original = QCursor::pos();
+                auto restorePointer = qScopeGuard([&] { QCursor::setPos(original); });
+                auto settle = [] {
+                    QEventLoop loop;
+                    QTimer::singleShot(210, &loop, &QEventLoop::quit);
+                    loop.exec();
+                };
+                QCursor::setPos(vp->mapToGlobal(vp->rect().center()));
+                settle();
+                list->scrollToBottom();
+                list->scrollToItem(list->item(row), QAbstractItemView::PositionAtCenter);
+                app.processEvents();
+                const auto nearby = list->visualItemRect(list->item(row + 1)).intersected(vp->rect());
+                QCursor::setPos(popup->mapToGlobal(QPoint(12,12)));
+                settle();
+                const auto idle = vp->grab(nearby).toImage();
+                QCursor::setPos(vp->mapToGlobal(nearby.center()));
+                settle();
+                check(!nearby.isEmpty() && vp->grab(nearby).toImage() != idle, "visible row hover after scroll");
+                QPoint at = list->visualItemRect(list->item(row)).center();
+                clickAt(*list->viewport(), at);
+                check(list->currentRow() == row, "time row selected after scroll");
+            };
+            pickRow("时", hour);
+            pickRow("分", minute);
+            button(*popup, commit ? "确定" : "取消")->click();
+            app.processEvents();
+        };
+        const auto originalTime = date->dateTime();
+        selectTime(17, 35, false);
+        check(originalTime == date->dateTime(), "picker cancel preserves date and time");
+        selectTime(17, 35, true);
+        check(date->date() == originalTime.date().addDays(1) && date->time() == QTime(17,35), "picker commits date and time");
+        auto future = QDateTime::currentDateTime().addSecs(600);
+        date->setDateTime(future);
+        auto arm = [&] {
+            button(host, "启用计划")->click();
+            check(cfg.value("power/enabled").toBool(), "schedule armed");
+            return cfg.value("power/next").toDateTime();
+        };
+        auto due = arm();
+        prefs.tick(due);
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeWindow());
+        for (auto *w : QApplication::topLevelWidgets())
+            if (auto *m = qobject_cast<QMessageBox *>(w); m && m->isVisible())
+                box = m;
+        check(box && requests == 0, "countdown shown");
+        box->button(QMessageBox::Cancel)->click();
+        prefs.tick(due.addSecs(61));
+        check(requests == 0, "countdown cancelled");
+        due = arm();
+        prefs.tick(due);
+        prefs.tick(due.addSecs(60));
+        check(requests == 1 && !cfg.value("power/enabled").toBool(), "one-time fires once");
+        named<QComboBox>(host, "关机频率")->setCurrentIndex(1);
+        selectTime(11, 50, false);
+        due = arm();
+        busy = true;
+        prefs.tick(due);
+        check(cfg.value("power/next").toDateTime().date() == due.date().addDays(1) && requests == 1,
+              "daily advances when recording");
+        button(host, "取消计划")->click();
+        check(!cfg.value("power/enabled").toBool(), "schedule cancelled");
+        cfg.sync();
+    }
+    puts("Theme, startup registration, hotkey replacement, popup geometry and shutdown scheduling passed.");
+}
