@@ -111,23 +111,41 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QSettings &settings, WId handle,
     {
         QString label = i ? "开始 / 停止录屏" : "区域截图";
         keys->addWidget(new QLabel(label));
-        auto *edit = new QKeySequenceEdit;
+        auto *row = line(keys);
+        auto *edit = new QPushButton;
         editors[i] = edit;
-        edit->setMaximumSequenceLength(1);
-        edit->setClearButtonEnabled(true);
-        if (auto *field = edit->findChild<QLineEdit *>())
-            field->setPlaceholderText("未设置");
+        edit->setCheckable(true);
+        edit->setCursor(Qt::PointingHandCursor);
         edit->setAccessibleName(label + "快捷键");
-        keys->addWidget(edit);
+        edit->setToolTip("点击后按下新的组合键");
+        edit->installEventFilter(this);
+        row->addWidget(edit, 1);
+        auto *clear = new QPushButton("清除");
+        clear->setAccessibleName("清除" + label + "快捷键");
+        clear->setCursor(Qt::PointingHandCursor);
+        row->addWidget(clear);
         sequences[i] = QKeySequence::fromString(
             cfg.value(shortcutKey(i), defaultKey(i).toString(QKeySequence::PortableText)).toString(),
             QKeySequence::PortableText);
-        edit->setKeySequence(sequences[i]);
-        connect(edit, &QKeySequenceEdit::editingFinished, this,
-                [this, i] { applyShortcut(i, editors[i]->keySequence(), true); });
+        showShortcut(i);
+        connect(edit, &QPushButton::clicked, this, [this, i](bool checked) {
+            finishShortcutEdit();
+            if (checked)
+            {
+                listening = i;
+                editors[i]->setChecked(true);
+                editors[i]->setFocus();
+                editors[i]->setText("请按组合键…");
+                keyStatus->setText("按下组合键即可保存，Esc 取消。");
+            }
+        });
+        connect(clear, &QPushButton::clicked, this, [this, i] {
+            finishShortcutEdit();
+            applyShortcut(i, {}, true);
+        });
     }
     keyStatus = statusLabel(keys);
-    keyStatus->setText("按下新的组合键即可修改，清空可停用。");
+    keyStatus->setText("点击快捷键即可修改。");
     keys->addStretch();
     auto *power = section(layout, "定时关机");
     layout->setStretchFactor(power->parentWidget(), 2);
@@ -191,10 +209,34 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QSettings &settings, WId handle,
     auto *monitorBox = section(layout, "系统信息");
     auto *monitorRow = line(monitorBox);
     monitorRow->addWidget(new QLabel("启用系统信息"));
-    monitorRow->addStretch();
     monitor = PanelStyle::toggle("启用系统信息");
     monitorRow->addWidget(monitor);
     monitor->setChecked(cfg.value("monitor/enabled", true).toBool());
+    monitorRow->addStretch();
+    auto addChoice = [this, monitorRow](const QString &title, const QString &key,
+                                        std::initializer_list<std::pair<QString, int>> options) {
+        auto *label = new QLabel(title);
+        auto *choice = PanelStyle::choiceBox();
+        label->setBuddy(choice);
+        choice->setAccessibleName(title);
+        for (const auto &[text, value] : options)
+            choice->addItem(text, value);
+        choice->setMinimumWidth(96);
+        choice->setCurrentIndex(qMax(0, choice->findData(cfg.value(key, 0).toInt())));
+        monitorRow->addWidget(label);
+        monitorRow->addWidget(choice);
+        connect(choice, &QComboBox::currentIndexChanged, this, [this, choice, key] {
+            cfg.setValue(key, choice->currentData());
+            applyMonitorSettings();
+        });
+        return choice;
+    };
+    taskbarRows = addChoice("任务栏行数", "monitor/taskbar/rows",
+                            {{"自动", int(TaskbarRows::Automatic)}, {"单行", int(TaskbarRows::Single)},
+                             {"双行", int(TaskbarRows::Double)}});
+    taskbarPosition = addChoice("任务栏位置", "monitor/taskbar/position",
+                                {{"默认", int(TaskbarPosition::Default)}, {"最左侧", int(TaskbarPosition::Left)},
+                                 {"最右侧", int(TaskbarPosition::Right)}});
     auto *items = line(monitorBox);
     items->addWidget(new QLabel("任务栏显示"));
     for (const auto &option : taskMetricOptions)
@@ -221,6 +263,8 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QSettings &settings, WId handle,
 void SettingsPage::applyMonitorSettings()
 {
     QList<TaskMetric> selected;
+    taskbarRows->setEnabled(monitor->isChecked());
+    taskbarPosition->setEnabled(monitor->isChecked());
     for (qsizetype i = 0; i < metricButtons.size(); ++i)
     {
         metricButtons[i]->setEnabled(monitor->isChecked());
@@ -228,7 +272,8 @@ void SettingsPage::applyMonitorSettings()
             selected.append(taskMetricOptions[i].id);
     }
     if (monitorChanged)
-        monitorChanged(monitor->isChecked(), selected);
+        monitorChanged(monitor->isChecked(), selected, TaskbarRows(taskbarRows->currentData().toInt()),
+                       TaskbarPosition(taskbarPosition->currentData().toInt()));
 }
 void SettingsPage::restore()
 {
@@ -287,7 +332,7 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
     }
     if (!error.isEmpty())
     {
-        editors[i]->setKeySequence(sequences[i]);
+        showShortcut(i);
         keyStatus->setText(error);
         return;
     }
@@ -295,6 +340,7 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
         UnregisterHotKey(h, old);
     registrations[i] = next;
     sequences[i] = candidate;
+    showShortcut(i);
     if (save)
     {
         cfg.setValue(shortcutKey(i), candidate.toString(QKeySequence::PortableText));
@@ -313,13 +359,69 @@ int SettingsPage::actionForRegistration(int id) const
             return i + 1;
     return 0;
 }
-bool SettingsPage::editingShortcut() const
+void SettingsPage::showShortcut(int i)
 {
-    auto *w = QApplication::focusWidget();
-    for (auto *e : editors)
-        if (e->isVisible() && (e == w || e->isAncestorOf(w)))
-            return true;
-    return false;
+    editors[i]->setText(sequences[i].isEmpty() ? QStringLiteral("设置快捷键") :
+                        sequences[i].toString(QKeySequence::NativeText));
+}
+void SettingsPage::finishShortcutEdit()
+{
+    if (listening < 0)
+        return;
+    editors[listening]->setChecked(false);
+    showShortcut(listening);
+    listening = -1;
+    keyStatus->setText("点击快捷键即可修改。");
+}
+bool SettingsPage::captureRegisteredShortcut(int action)
+{
+    if (listening < 0)
+        return false;
+    int i = listening;
+    finishShortcutEdit();
+    applyShortcut(i, sequences.at(action - 1), true);
+    return true;
+}
+bool SettingsPage::eventFilter(QObject *target, QEvent *event)
+{
+    if (listening < 0 || target != editors[listening])
+        return false;
+    if (event->type() == QEvent::FocusOut || event->type() == QEvent::Hide)
+        finishShortcutEdit();
+    if (event->type() == QEvent::ShortcutOverride)
+    {
+        event->accept();
+        return true;
+    }
+    if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease)
+        return false;
+    auto *key = static_cast<QKeyEvent *>(event);
+    if (key->key() >= Qt::Key_Shift && key->key() <= Qt::Key_Alt)
+    {
+        const auto mods = QGuiApplication::keyboardModifiers();
+        QStringList parts;
+        if (mods & Qt::ControlModifier)
+            parts << "Ctrl";
+        if (mods & Qt::AltModifier)
+            parts << "Alt";
+        if (mods & Qt::ShiftModifier)
+            parts << "Shift";
+        if (mods & Qt::MetaModifier)
+            parts << "Win";
+        editors[listening]->setText(parts.isEmpty() ? QStringLiteral("请按组合键…") : parts.join('+') + "+…");
+        return true;
+    }
+    if (event->type() == QEvent::KeyRelease)
+        return false;
+    if (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab)
+        return false;
+    if (key->isAutoRepeat() || key->key() == Qt::Key_unknown)
+        return true;
+    int i = listening;
+    finishShortcutEdit();
+    if (key->key() != Qt::Key_Escape)
+        applyShortcut(i, QKeySequence(key->keyCombination()), true);
+    return true;
 }
 QDateTime SettingsPage::nextDaily(const QDateTime &now, QTime time)
 {

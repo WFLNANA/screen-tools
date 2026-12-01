@@ -359,10 +359,40 @@ class PinnedImage final : public QWidget
     }
 };
 
+QCursor selectionCursor(bool recording, qreal scale)
+{
+    QPixmap image(qRound(34 * scale), qRound(34 * scale));
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QLineF cross[] = {{2, 12, 9, 12}, {15, 12, 22, 12}, {12, 2, 12, 9}, {12, 15, 12, 22}};
+    for (auto pen : {QPen(Qt::black, 3.5), QPen(Qt::white, 1.5)})
+    {
+        p.setPen(pen);
+        p.drawLines(cross, 4);
+    }
+    p.setPen(QPen(Qt::white, 1.5));
+    if (recording)
+    {
+        p.setBrush(QColor("#dc3446"));
+        p.drawEllipse(QRectF(19, 19, 12, 12));
+    }
+    else
+    {
+        p.setBrush(QColor("#176ab9"));
+        p.drawRoundedRect(QRectF(17, 19, 15, 11), 2, 2);
+        p.drawEllipse(QPointF(24.5, 24.5), 2.8, 2.8);
+    }
+    p.end();
+    return QCursor(image, 12, 12);
+}
+
 class Overlay final : public QWidget
 {
     Session &s;
     const MonitorTile tile;
+    QCursor selector;
     QFrame *bar = nullptr;
     QGridLayout *barLayout = nullptr;
     QToolButton *undoButton = nullptr;
@@ -644,12 +674,13 @@ class Overlay final : public QWidget
 
   public:
     Overlay(Session &state, MonitorTile monitor)
-        : QWidget(nullptr, Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint), s(state), tile(monitor)
+        : QWidget(nullptr, Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint), s(state), tile(monitor),
+          selector(selectionCursor(!state.editing && !state.scrolling, monitor.screen->devicePixelRatio()))
     {
         setObjectName("captureOverlay");
         setScreen(tile.screen);
         setGeometry(tile.screen->geometry());
-        setCursor(Qt::CrossCursor);
+        setCursor(selector);
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
         setAttribute(Qt::WA_OpaquePaintEvent);
@@ -920,7 +951,7 @@ class Overlay final : public QWidget
             else if (s.selection.contains(pt))
                 cursor = Qt::SizeAllCursor;
         }
-        setCursor(cursor);
+        setCursor(cursor == Qt::CrossCursor ? selector : QCursor(cursor));
     }
     void mouseReleaseEvent(QMouseEvent *e) override
     {

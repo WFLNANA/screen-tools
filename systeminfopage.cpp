@@ -6,7 +6,8 @@
 
 namespace
 {
-constexpr int historyMs = 60000;
+constexpr int resourceHistorySeconds = 30;
+constexpr int networkHistorySeconds = 60;
 constexpr int intervalMs = 1000;
 enum Signal { Memory, Cpu, Gpu, Download, Upload };
 const std::array<QString, 3> resourceNames = {"内存", "CPU", "GPU"};
@@ -61,7 +62,8 @@ QString rate(double speed)
         return QStringLiteral("—");
     if (speed < 1024)
         return QString::number(qRound64(speed)) + " B/s";
-    return QLocale::c().formattedDataSize(qRound64(speed), 1, QLocale::DataSizeIecFormat) + "/s";
+    return QLocale::c().formattedDataSize(qRound64(speed), 1, QLocale::DataSizeIecFormat)
+               .replace(QStringLiteral("KiB"), QStringLiteral("kb")) + "/s";
 }
 }
 
@@ -86,11 +88,12 @@ class LevelMeter final : public QWidget
 class Sparkline final : public QWidget
 {
     Signal signal;
+    const int historyMs;
     QList<QPointF> samples; // monotonic milliseconds and measured value
     double previousScale = 100, scale = 100;
     double progress = 1;
   public:
-    explicit Sparkline(Signal s) : signal(s)
+    explicit Sparkline(Signal s) : signal(s), historyMs((s >= Download ? networkHistorySeconds : resourceHistorySeconds) * 1000)
     {
         setMinimumWidth(44);
         setMinimumHeight(s >= Download ? 32 : 24);
@@ -99,7 +102,7 @@ class Sparkline final : public QWidget
     void setProgress(double fraction) { progress = fraction; update(); }
     void append(double value, qint64 now)
     {
-        while (samples.size() > 1 && samples[1].x() < now - historyMs - intervalMs)
+        while (!samples.isEmpty() && samples.first().x() < now - historyMs)
             samples.removeFirst();
         samples.append(QPointF(now, value));
         previousScale = scale;
@@ -227,37 +230,41 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
         name->setFixedWidth(36);
         row->addWidget(name);
         charts[s] = new Sparkline(s);
-        charts[s]->setAccessibleName(resourceNames[s] + "最近一分钟使用率，范围 0 到 100%");
+        charts[s]->setAccessibleName(QString("%1最近 %2 秒使用率，范围 0 到 100%").arg(resourceNames[s]).arg(resourceHistorySeconds));
         row->addWidget(charts[s]);
         history->addLayout(row, 1);
     }
     auto *axis = new QHBoxLayout;
     axis->addSpacing(42);
-    axis->addWidget(label("1 分钟前", "metricDetail"));
+    axis->addWidget(label(QString("%1 秒前").arg(resourceHistorySeconds), "metricDetail"));
     axis->addStretch();
     axis->addWidget(label("现在", "metricDetail"));
     history->addLayout(axis);
-    auto *network = cardContent(lower, "当前网速", PanelStyle::Glyph::Network);
+    auto *networkHeader = new QHBoxLayout;
+    networkDetail = label("等待采样", "metricDetail");
+    networkHeader->addWidget(networkDetail);
+    auto *network = cardContent(lower, "当前网速", PanelStyle::Glyph::Network, networkHeader);
     lower->setStretch(0, 6);
     lower->setStretch(1, 5);
     for (Signal s : {Download, Upload})
     {
+        auto *section = new QVBoxLayout;
+        section->setSpacing(3);
         auto *row = new QHBoxLayout;
         const QString name = s == Download ? "下载" : "上传";
         row->addWidget(label(s == Download ? "↓ 下载" : "↑ 上传", "muted"));
+        row->addStretch();
         auto *value = label("—", "speedValue");
         speeds[s - Download] = value;
         value->setAccessibleName(name + "速率");
         row->addWidget(value);
-        row->addSpacing(4);
+        section->addLayout(row);
         charts[s] = new Sparkline(s);
         charts[s]->setAccessibleName(name + "最近一分钟速度趋势");
         charts[s]->setAccessibleDescription("按该方向峰值缩放");
-        row->addWidget(charts[s], 1);
-        network->addLayout(row, 1);
+        section->addWidget(charts[s], 1);
+        network->addLayout(section, 1);
     }
-    networkDetail = label("等待采样", "metricDetail");
-    network->addWidget(networkDetail);
     layout->addLayout(lower, 1);
     setWidget(body);
     body->setAutoFillBackground(false);

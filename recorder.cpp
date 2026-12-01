@@ -1,4 +1,5 @@
 #include "recorder.h"
+#include "recordresolution.h"
 #include <stdexcept>
 #include <windows.h>
 
@@ -91,7 +92,7 @@ void Recorder::launch(QStringList args)
     proc.setWorkingDirectory(dir);
     proc.start();
 }
-void Recorder::start(QRect r, bool speaker, bool mic, const QString &output)
+void Recorder::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution)
 {
     if (live)
         return;
@@ -104,6 +105,7 @@ void Recorder::start(QRect r, bool speaker, bool mic, const QString &output)
     sessionRoot = QDir(output).absoluteFilePath(".desk-recordings/" + stamp);
     outputName = "录屏_" + stamp + ".mp4";
     region = r;
+    resolutionFilter = recordResolution(resolution).encoderFilter(r.size());
     useSpeaker = speaker;
     useMic = mic;
     speakerMuted = micMuted = includeAudio = false;
@@ -163,9 +165,9 @@ void Recorder::startSegment()
     }
     live = true;
     // Keep the first input wall-clock timestamp in the log to align WASAPI tracks.
-    QString filters =
-        "[0:v]split=2[main][clock];[clock]select='eq(n,0)',showinfo,nullsink;[main]setpts=PTS-STARTPTS,scale=w='min("
-        "1920,iw)':h='min(1080,ih)':force_original_aspect_ratio=decrease,pad=ceil(iw/2)*2:ceil(ih/2)*2,setsar=1[v]";
+    const QString filters = QStringLiteral(
+        "[0:v]split=2[main][clock];[clock]select='eq(n,0)',showinfo,nullsink;[main]setpts=PTS-STARTPTS,"
+        "%1[v]").arg(resolutionFilter);
     QStringList a = {"-hide_banner",
                      "-loglevel",
                      "info",

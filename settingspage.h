@@ -10,10 +10,13 @@ class SettingsPage final : public QObject
     WId window;
     std::array<int, 2> registrations{};
     std::array<QKeySequence, 2> sequences;
-    std::array<QKeySequenceEdit *, 2> editors{};
+    std::array<QPushButton *, 2> editors{};
+    int listening = -1;
     QComboBox *theme, *repeat;
     QCheckBox *startup;
     QCheckBox *monitor;
+    QComboBox *taskbarRows;
+    QComboBox *taskbarPosition;
     QList<QPushButton *> metricButtons;
     void applyMonitorSettings();
     QDateTimeEdit *when;
@@ -27,6 +30,9 @@ class SettingsPage final : public QObject
     std::function<void(QString)> notify;
     std::function<void()> powerOff;
     void applyShortcut(int index, const QKeySequence &sequence, bool save);
+    void finishShortcutEdit();
+    void showShortcut(int index);
+    bool eventFilter(QObject *target, QEvent *event) override;
     void armSchedule();
     void updateScheduleView();
     void dismissCountdown();
@@ -38,10 +44,10 @@ class SettingsPage final : public QObject
                  std::function<void(QString)> notification, QString startupKey = {});
     ~SettingsPage();
     void restore();
-    std::function<void(bool, QList<TaskMetric>)> monitorChanged;
+    std::function<void(bool, QList<TaskMetric>, TaskbarRows, TaskbarPosition)> monitorChanged;
     QString shortcutText(int action) const;
     int actionForRegistration(int id) const;
-    bool editingShortcut() const;
+    bool captureRegisteredShortcut(int action);
     void updateTheme();
     void tick(QDateTime now);
     static QDateTime nextDaily(const QDateTime &now, QTime time);

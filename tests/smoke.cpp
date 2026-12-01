@@ -1,5 +1,6 @@
 #include "capture.h"
 #include "recorder.h"
+#include "recordresolution.h"
 #include <cmath>
 #include <cstdio>
 #include <dwmapi.h>
@@ -23,6 +24,13 @@ int main(int argc, char **argv)
     app.setQuitOnLastWindowClosed(false);
     try
     {
+        const QSize source4kPlus(4096, 2304);
+        for (const auto &preset : recordResolutions)
+            require(preset.encodedSize(source4kPlus) == (preset.limit.isEmpty() ? source4kPlus : preset.limit),
+                    "resolution preset bounds");
+        require(recordResolution("unknown").encodedSize(source4kPlus) == QSize(1920, 1080), "legacy resolution");
+        require(recordResolution("720p").encodedSize({1001, 601}) == QSize(1002, 602), "pad odd native dimensions");
+        require(recordResolution("720p").encodedSize({900, 1600}) == QSize(406, 720), "portrait aspect ratio");
         QString dir = QString::fromLocal8Bit(argv[1]);
         QDir().mkpath(dir);
         QWidget chart(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::Tool);

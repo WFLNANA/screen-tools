@@ -161,18 +161,31 @@ int main(int argc, char **argv)
             layout, cfg, handle, &host, [&] { host.setStyleSheet(PanelStyle::stylesheet()); }, [] {},
             [&] { return busy; }, [](QString) {}, path);
         prefs.setPowerAction([&] { ++requests; });
+        TaskbarRows appliedRows = TaskbarRows::Automatic;
+        TaskbarPosition appliedPosition = TaskbarPosition::Default;
+        prefs.monitorChanged = [&](bool, QList<TaskMetric>, TaskbarRows rows, TaskbarPosition position) {
+            appliedRows = rows;
+            appliedPosition = position;
+        };
         prefs.restore();
         host.show();
         app.processEvents();
         auto *theme = named<QComboBox>(host, "主题");
         auto *on = button(host, "开机自启动");
-        auto *edit = named<QKeySequenceEdit>(host, "区域截图快捷键");
+        auto *edit = button(host, "区域截图快捷键");
         auto *monitor = button(host, "启用系统信息");
         auto *gpu = button(host, "任务栏显示GPU");
+        auto *rows = named<QComboBox>(host, "任务栏行数");
+        auto *position = named<QComboBox>(host, "任务栏位置");
         if (pass)
         {
             check(!monitor->isChecked() && !gpu->isEnabled() && gpu->isChecked(), "monitor preferences restored");
+            check(rows->currentText() == "双行" && appliedRows == TaskbarRows::Double && !rows->isEnabled(),
+                  "row preference restored while monitoring is off");
+            check(position->currentText() == "最左侧" && appliedPosition == TaskbarPosition::Left && !position->isEnabled(),
+                  "position restored when monitoring is off");
             monitor->click();
+            check(rows->isEnabled() && appliedRows == TaskbarRows::Double, "row preference survives reenabling");
             check(gpu->isEnabled() && gpu->isChecked(), "reenabling preserves metric selection");
             check(theme->currentIndex() == 1 && on->isChecked() && prefs.shortcutText(1) == "Ctrl+Alt+F23",
                   "persisted options");
@@ -183,6 +196,16 @@ int main(int argc, char **argv)
         }
         check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
         check(monitor->isChecked() && !gpu->isChecked(), "monitor defaults");
+        check(rows->currentText() == "自动" && appliedRows == TaskbarRows::Automatic, "legacy automatic layout");
+        check(position->currentText() == "默认" && appliedPosition == TaskbarPosition::Default, "legacy taskbar position");
+        position->setCurrentText("最右侧");
+        check(appliedPosition == TaskbarPosition::Right, "switch to right immediately");
+        position->setCurrentText("最左侧");
+        check(appliedPosition == TaskbarPosition::Left, "switch to left immediately");
+        rows->setCurrentText("单行");
+        check(appliedRows == TaskbarRows::Single, "single row applied immediately");
+        rows->setCurrentText("双行");
+        check(appliedRows == TaskbarRows::Double, "double row applied immediately");
         gpu->click();
         monitor->click();
         theme->setCurrentIndex(1);
@@ -201,18 +224,26 @@ int main(int argc, char **argv)
         on->click();
         startup.sync();
         check(startup.value("DeskTools.ScreenDesk").toString().endsWith("\" --startup"), "quoted startup command");
-        auto assign = [&](QString key) {
-            edit->setKeySequence(QKeySequence(key));
-            QMetaObject::invokeMethod(edit, "editingFinished", Qt::DirectConnection);
+        auto assign = [&](QString shortcut) {
+            edit->click();
+            check(edit->isChecked(), "listening after explicit activation");
+            auto chord = QKeySequence(shortcut)[0];
+            QKeyEvent key(QEvent::KeyPress, chord.key(), chord.keyboardModifiers());
+            QApplication::sendEvent(edit, &key);
+            check(!edit->isChecked(), "listening ends after chord");
         };
+        assign("Esc");
+        assign("A");
+        check(prefs.shortcutText(1) == "Ctrl+Alt+F21", "cancel and invalid keys preserve shortcut");
         assign("Ctrl+Alt+F23");
         check(prefs.shortcutText(1) == "Ctrl+Alt+F23", "global hotkey changed");
-        assign("Ctrl+Alt+F22");
-        check(prefs.shortcutText(1) == "Ctrl+Alt+F23" && edit->keySequence().toString() == "Ctrl+Alt+F23",
+        edit->click();
+        check(prefs.captureRegisteredShortcut(2) && !prefs.captureRegisteredShortcut(2), "hotkey only consumed while listening");
+        check(prefs.shortcutText(1) == "Ctrl+Alt+F23" && edit->text() == "Ctrl+Alt+F23",
               "conflict preserves old hotkey");
         check(RegisterHotKey(reinterpret_cast<HWND>(handle), 81, MOD_CONTROL | MOD_ALT, VK_F21), "old key released");
         UnregisterHotKey(reinterpret_cast<HWND>(handle), 81);
-        assign("");
+        button(host, "清除区域截图快捷键")->click();
         check(prefs.shortcutText(1).isEmpty(), "cleared key");
         assign("Ctrl+Alt+F23");
         auto *date = named<QDateTimeEdit>(host, "关机时间");

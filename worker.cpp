@@ -77,7 +77,8 @@ int recordingWorker(QCoreApplication &app)
                     engine.recover(cmd["path"].toString());
                 else
                     engine.start(QRect(cmd["x"].toInt(), cmd["y"].toInt(), cmd["w"].toInt(), cmd["h"].toInt()),
-                                 cmd["speaker"].toBool(), cmd["mic"].toBool(), cmd["path"].toString());
+                                 cmd["speaker"].toBool(), cmd["mic"].toBool(), cmd["path"].toString(),
+                                 cmd["resolution"].toString());
             }
             catch (const std::exception &e)
             {
@@ -125,7 +126,7 @@ void RecordingClient::begin(QJsonObject cmd)
     if (status)
         status("正在准备录屏…");
 }
-void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &output)
+void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution)
 {
     begin({{"op", "start"},
            {"x", r.x()},
@@ -134,6 +135,7 @@ void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &outp
            {"h", r.height()},
            {"speaker", speaker},
            {"mic", mic},
+           {"resolution", resolution},
            {"path", output}});
 }
 void RecordingClient::recover(QString path)

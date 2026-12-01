@@ -13,6 +13,7 @@ class Recorder : public QObject
     QStringList segments;
     int segmentIndex = 0;
     QRect region;
+    QString resolutionFilter;
     bool useSpeaker = false, useMic = false, pauseRequested = false, resumePending = false;
     bool speakerMuted = false, micMuted = false, includeAudio = false;
     bool closingSegment = false, joining = false, recovering = false;
@@ -39,7 +40,7 @@ class Recorder : public QObject
     std::function<void(QString, QString)> done;
     explicit Recorder(QObject *parent = nullptr);
     ~Recorder();
-    void start(QRect region, bool speaker, bool mic, const QString &output);
+    void start(QRect region, bool speaker, bool mic, const QString &output, const QString &resolution = {});
     void stop();
     void setPaused(bool pause);
     void setSources(bool speaker, bool microphone);

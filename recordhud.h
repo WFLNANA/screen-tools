@@ -9,7 +9,7 @@ class RecordHud final : public QWidget
   public:
     RecordHud();
     void prepare(const QRect &physicalRegion, bool speaker, bool microphone, std::function<void(bool, bool)> start,
-                 std::function<void()> cancel);
+                 std::function<void()> cancel, QSize outputSize = {});
     void cancelPreparation();
     bool preparing() const;
     void updateRecording(bool ready, bool paused, bool canStop, const QString &message);
@@ -36,6 +36,10 @@ class RecordHud final : public QWidget
     QLabel *dot, *time, *mode;
     QPushButton *speaker, *mic, *start, *cancel, *pause, *stop;
     QTimer countdown, refresh;
+    QLabel pointerBadge;
+    QTimer followPointer;
+    void positionPointerBadge();
+    bool badgeExcluded = false;
     QElapsedTimer interval;
     qint64 accumulated = 0;
     int secondsLeft = 0;
