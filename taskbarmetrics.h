@@ -1,8 +1,10 @@
 #pragma once
 #include "systemsampler.h"
 #include <QThreadPool>
+#include <QTimer>
 #include <QWidget>
 #include <array>
+#include <windows.h>
 
 enum class TaskMetric { Download, Upload, Cpu, Memory, Gpu };
 enum class TaskbarRows { Automatic = 0, Single = 1, Double = 2 };
@@ -34,11 +36,23 @@ class TaskbarMetrics final : public QWidget
     void paintEvent(QPaintEvent *) override;
 
   private:
+    static void CALLBACK taskbarEvent(HWINEVENTHOOK hook, DWORD event, HWND window, LONG object, LONG child,
+                                      DWORD thread, DWORD time);
+    void watchTaskbar(HWND window);
+    bool readTaskbarFrame();
     void positionOnTaskbar();
+    void applyLayout(QList<QRect> occupied);
     QThreadPool locator;
+    QTimer layoutRefresh, layoutChanged;
+    HWND taskbar = nullptr;
+    HWINEVENTHOOK taskbarHook = nullptr;
+    QRect taskbarArea;
+    UINT taskbarDpi = 0;
+    quint64 layoutGeneration = 0;
     QList<TaskMetric> metrics;
     SystemSample sample;
     bool locating = false;
+    bool locateAgain = false;
     bool allowMeters = true;
     TaskbarRows rowPreference = TaskbarRows::Automatic;
     TaskbarPosition positionPreference = TaskbarPosition::Default;

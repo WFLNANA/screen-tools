@@ -1370,12 +1370,14 @@ void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory
     run(session);
     if (session.scrolling && session.accepted)
     {
-        runLongShot(frame, session.selection, outputDirectory, [&](QPainter &p) {
-            p.setClipRect(QRect(QPoint(), session.selection.size()));
-            p.translate(-session.selection.topLeft());
-            p.setRenderHint(QPainter::Antialiasing);
-            for (const auto &stroke : session.strokes)
-                paintStroke(p, stroke, frame, session.mosaicLevels);
-        });
+        runLongShot(frame, session.selection, outputDirectory,
+                    [&frame, selection = session.selection, strokes = session.strokes,
+                     levels = session.mosaicLevels](QPainter &p) mutable {
+                        p.setClipRect(QRect(QPoint(), selection.size()));
+                        p.translate(-selection.topLeft());
+                        p.setRenderHint(QPainter::Antialiasing);
+                        for (const auto &stroke : strokes)
+                            paintStroke(p, stroke, frame, levels);
+                    });
     }
 }

@@ -2,6 +2,8 @@
 #include "panelstyle.h"
 #include "recordhud.h"
 #include "scrollstitch.h"
+#include <QColorSpace>
+#include <QSaveFile>
 #include <cstdio>
 #include <cstdlib>
 #include <dwmapi.h>
@@ -20,6 +22,12 @@ static void wait(int ms)
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+}
+static bool samePixels(QImage actual, const QImage &expected)
+{
+    // WIC tags the PNG as sRGB. Retag the loaded image for a raw pixel comparison.
+    actual.setColorSpace(expected.colorSpace());
+    return actual == expected;
 }
 class Paper final : public QWidget
 {
@@ -227,7 +235,7 @@ static void checkWindowSelection(Paper &paper, const QString &directory)
         });
     });
     captureScreenshot(frame, directory, false, true);
-    check(QImage(longPath) == expected, "long shot opens the hovered window and saves its exact pixels");
+    check(samePixels(QImage(longPath), expected), "long shot opens the hovered window and saves its exact pixels");
     upper.hide();
 }
 static void checkDocumentStitching()
@@ -265,7 +273,27 @@ static void checkDocumentStitching()
         check(matcher.append(stitched, img) == Match::Unchanged, "stationary frame deduplicated");
         check(stitched.height() == high + 720 - low, "revisiting retains document extent");
     }
-    check(stitched.result() == frame(low, high + 720 - low), "text page matches original with a single header and footer");
+    auto expected = stitched.result();
+    check(expected == frame(low, high + 720 - low), "text page matches original with a single header and footer");
+
+    const auto annotate = [](QPainter &p) {
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(190, 45, 64, 185), 15, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(QPoint(65, 12), QPoint(105, 585));
+    };
+    {
+        QPainter p(&expected);
+        p.translate(0, -stitched.firstRow());
+        annotate(p);
+    }
+    QTemporaryDir output;
+    check(output.isValid(), "create strip export directory");
+    QSaveFile png(output.filePath("annotated.png"));
+    const std::atomic_bool canceled{false};
+    check(png.open(QIODevice::WriteOnly) && stitched.writePng(png, annotate, canceled) && png.commit(),
+          "save the annotated stitch in strips");
+    check(samePixels(QImage(png.fileName()), expected),
+          "strip boundaries and the original viewport preserve annotation pixels");
 }
 int main(int argc, char **argv)
 {

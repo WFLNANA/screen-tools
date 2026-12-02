@@ -1,6 +1,7 @@
 #include "longshot.h"
 #include "scrollstitch.h"
 #include "panelstyle.h"
+#include <atomic>
 #include <dwmapi.h>
 #include <limits>
 #include <memory>
@@ -410,6 +411,8 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     POINT scrollPoint = middle;
     int unchanged = 0;
     quint64 generation = 0;
+    bool saving = false;
+    std::atomic_bool cancelExport{false};
     QThread captureThread;
     auto *worker = new CaptureWorker(region, stitch, first);
     worker->moveToThread(&captureThread);
@@ -523,6 +526,8 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         }
     });
     auto finish = [&](bool toFile) {
+        if (saving)
+            return;
         sample.stop();
         autoScroll->setChecked(false);
         DwmFlush();
@@ -533,21 +538,21 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
             stitch = final.canvas;
         }, Qt::BlockingQueuedConnection);
         dimensions();
-        auto image = stitch.result();
-        if (image.isNull())
-        {
-            sample.start(65);
-            hint->setText("内存不足，无法生成长图");
-            return;
-        }
-        if (annotate)
-        {
-            QPainter p(&image);
-            p.translate(0, -stitch.firstRow());
-            annotate(p);
-        }
         if (!toFile)
         {
+            auto image = stitch.result();
+            if (image.isNull())
+            {
+                sample.start(65);
+                hint->setText("内存不足，无法生成长图");
+                return;
+            }
+            if (annotate)
+            {
+                QPainter p(&image);
+                p.translate(0, -stitch.firstRow());
+                annotate(p);
+            }
             QGuiApplication::clipboard()->setImage(image);
             bar.accept();
             return;
@@ -558,18 +563,48 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         QFileDialog dialog(&bar, "保存长截图", name, "PNG 图片 (*.png)");
         dialog.setAcceptMode(QFileDialog::AcceptSave);
         dialog.setDefaultSuffix("png");
+        QObject::connect(&bar, &QDialog::finished, &dialog, &QDialog::reject);
         const QString path = dialog.exec() == QDialog::Accepted ? dialog.selectedFiles().value(0) : QString{};
-        if (!path.isEmpty())
+        if (!bar.isVisible())
+            return;
+        if (path.isEmpty())
         {
-            QSaveFile file(path);
-            if (file.open(QIODevice::WriteOnly) && image.save(&file, "PNG") && file.commit())
-            {
-                bar.accept();
-                return;
-            }
-            PanelStyle::information(&bar, "保存失败", file.errorString(), QMessageBox::Warning);
+            sample.start(30);
+            return;
         }
-        sample.start();
+        saving = true;
+        save->setEnabled(false);
+        copy->setEnabled(false);
+        autoScroll->setEnabled(false);
+        hint->setText("正在保存长截图…");
+        // Give the encoder its own snapshot of the tiles and annotation cache.
+        QMetaObject::invokeMethod(worker, [&, path, snapshot = stitch, paint = annotate] {
+            QString error;
+            QSaveFile file(path);
+            if (!file.open(QIODevice::WriteOnly))
+                error = file.errorString();
+            else if (!snapshot.writePng(file, paint, cancelExport))
+                error = file.error() == QFileDevice::NoError ? QStringLiteral("无法编码 PNG 图片。") : file.errorString();
+            else if (!cancelExport && !file.commit())
+                error = file.errorString();
+            if (cancelExport)
+                return;
+            QMetaObject::invokeMethod(&delivery, [&, error] {
+                if (error.isEmpty())
+                {
+                    bar.accept();
+                    return;
+                }
+                PanelStyle::information(&bar, "保存失败", error, QMessageBox::Warning);
+                saving = false;
+                save->setEnabled(true);
+                copy->setEnabled(true);
+                autoScroll->setEnabled(true);
+                hint->setText("可继续滚动或重试保存");
+                if (bar.isVisible())
+                    sample.start(30);
+            }, Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
     };
     QObject::connect(copy, &QPushButton::clicked, &bar, [&] { finish(false); });
     QObject::connect(save, &QPushButton::clicked, &bar, [&] { finish(true); });
@@ -580,6 +615,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     QObject::connect(qApp, &QGuiApplication::screenRemoved, &bar, &QDialog::reject);
     QObject::connect(qApp, &QGuiApplication::screenAdded, &bar, &QDialog::reject);
     loop.exec();
+    cancelExport = true;
     ++generation;
     sample.stop();
     captureThread.quit();

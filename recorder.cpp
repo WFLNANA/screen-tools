@@ -472,22 +472,6 @@ void Recorder::mux()
     finishing = true;
     if (status && !pauseRequested)
         status("正在生成 MP4…");
-    // Read the video packet timestamps, including from unfinalized MKV clusters.
-    QProcess probe;
-    probe.setWorkingDirectory(dir);
-    probe.start(ffmpeg, {"-hide_banner", "-loglevel", "error", "-i", "video.mkv", "-map", "0:v:0", "-c", "copy",
-                         "-progress", "pipe:1", "-f", "null", "-"});
-    if (!probe.waitForFinished(120000) || probe.exitCode() != 0)
-    {
-        end({}, "无法读取视频时间轴，已保留恢复文件。");
-        return;
-    }
-    qint64 lastUs = 0;
-    for (auto line : probe.readAllStandardOutput().split('\n'))
-        if (line.startsWith("out_time_us="))
-            lastUs = qMax(lastUs, line.mid(12).trimmed().toLongLong());
-    // FFmpeg's copy progress reports the end of the last packet, including its duration.
-    double seconds = qMax<qint64>(1, lastUs) / 1000000.;
     QStringList a = {"-hide_banner", "-loglevel", "error", "-y", "-i", "video.mkv"};
     int inputs = 0;
     for (auto value : info["audio"].toArray())
@@ -501,20 +485,40 @@ void Recorder::mux()
           << "-i" << file;
         inputs++;
     }
+    const bool preserveAudio = info["includeAudio"].toBool();
+    QString duration;
+    if (inputs || preserveAudio || recovering)
+    {
+        // Audio needs the end of the last video packet. Recovery also checks that
+        // the packet stream is readable, including from unfinalized MKV clusters.
+        QProcess probe;
+        probe.setWorkingDirectory(dir);
+        probe.start(ffmpeg, {"-hide_banner", "-loglevel", "error", "-i", "video.mkv", "-map", "0:v:0", "-c", "copy",
+                             "-progress", "pipe:1", "-f", "null", "-"});
+        if (!probe.waitForFinished(120000) || probe.exitStatus() != QProcess::NormalExit || probe.exitCode() != 0)
+        {
+            end({}, "无法读取视频时间轴，已保留恢复文件。");
+            return;
+        }
+        qint64 lastUs = 0;
+        for (const auto &line : probe.readAllStandardOutput().split('\n'))
+            if (line.startsWith("out_time_us="))
+                lastUs = qMax(lastUs, line.mid(12).trimmed().toLongLong());
+        duration = QString::number(qMax<qint64>(1, lastUs) / 1000000., 'f', 6);
+    }
     if (inputs)
     {
         QString filter;
         for (int i = 1; i <= inputs; i++)
             filter += QString("[%1:a]aformat=sample_rates=48000:channel_layouts=stereo[a%1];").arg(i);
         filter += inputs == 2 ? "[a1][a2]amix=inputs=2:duration=longest," : "[a1]";
-        const auto duration = QString::number(seconds, 'f', 6);
         filter += "apad=whole_dur=" + duration + ",atrim=duration=" + duration + "[a]";
         a << "-filter_complex" << filter << "-map" << "0:v:0" << "-map" << "[a]" << "-c:a" << "aac" << "-b:a" << "160k";
     }
-    else if (info["includeAudio"].toBool())
+    else if (preserveAudio)
     {
         // Keep the same stream layout after a device disappears between takes.
-        a << "-f" << "lavfi" << "-i" << "anullsrc=r=48000:cl=stereo" << "-t" << QString::number(seconds, 'f', 6)
+        a << "-f" << "lavfi" << "-i" << "anullsrc=r=48000:cl=stereo" << "-t" << duration
           << "-map" << "0:v:0" << "-map" << "1:a" << "-c:a" << "aac" << "-b:a" << "160k";
     }
     else
