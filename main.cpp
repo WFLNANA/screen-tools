@@ -4,6 +4,7 @@
 #include "panelstyle.h"
 #include "preview.h"
 #include "recordhud.h"
+#include "releasepage.h"
 #include "recordresolution.h"
 #include "settingspage.h"
 #include "systeminfopage.h"
@@ -97,6 +98,7 @@ class Panel final : public QWidget
     bool selecting = false, quitting = false, lastActive = false, greenActive = false, wasFull = false;
     QTimer tick;
     SettingsPage *preferences = nullptr;
+    ReleasePage *releases = nullptr;
     QHash<int, QPushButton *> shortcutTiles;
     void guard(std::function<void()> fn)
     {
@@ -165,7 +167,10 @@ class Panel final : public QWidget
     }
     void go(int index)
     {
+        const bool changed = tabs->currentIndex() != index;
         tabs->setCurrentIndex(index);
+        if (changed && tabs->currentWidget() == releases && releases)
+            releases->activate();
         if (auto *b = navigation->button(index))
         {
             b->setChecked(true);
@@ -444,7 +449,18 @@ class Panel final : public QWidget
         side->setObjectName("sidebar");
         side->setFixedWidth(84);
         shell->addWidget(side);
-        auto *nav = new QVBoxLayout(side);
+        auto *sideLayout = new QVBoxLayout(side);
+        sideLayout->setContentsMargins(0, 0, 0, 0);
+        auto *navScroll = new QScrollArea;
+        navScroll->setWidgetResizable(true);
+        navScroll->setFrameShape(QFrame::NoFrame);
+        navScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        navScroll->setStyleSheet("QScrollArea {background: transparent;} QWidget#navigationBody {background: transparent;}");
+        auto *navBody = new QWidget;
+        navBody->setObjectName("navigationBody");
+        navScroll->setWidget(navBody);
+        sideLayout->addWidget(navScroll);
+        auto *nav = new QVBoxLayout(navBody);
         nav->setContentsMargins(5, 19, 2, 14);
         nav->setSpacing(0);
         auto *badge = new QHBoxLayout;
@@ -483,6 +499,7 @@ class Panel final : public QWidget
         navItem(2, Glyph::Eye, "健康助手");
         navItem(4, Glyph::Activity, "系统信息");
         navItem(5, Glyph::Network, "网络");
+        navItem(6, Glyph::Device, "插件中心");
         nav->addStretch();
         navItem(3, Glyph::Settings, "设置");
         QPushButton *folderShortcut = button(nav, "打开保存目录", [this] {
@@ -752,6 +769,16 @@ class Panel final : public QWidget
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
         tabs->addWidget(new NetworkPage(tabs));
+        releases = new ReleasePage(cfg, [this] {
+            if (rec.busy() || hud.preparing() || selecting || releases->hasOpenPlugins() ||
+                !ReleasePage::restartForUpdate())
+                return false;
+            quitting = true;
+            qApp->quit();
+            return true;
+        }, [this](const QString &text) { tray.showMessage("屏幕工具", text); }, tabs);
+        tabs->addWidget(releases);
+        releases->addAbout(settingsLayout);
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
         preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
                                                         TaskbarPosition position) {
@@ -795,6 +822,10 @@ class Panel final : public QWidget
             showPanel();
         });
         trayMenu.addSeparator();
+        trayAction(Glyph::Device, "插件中心", this, [this] {
+            go(6);
+            showPanel();
+        });
         trayAction(Glyph::Folder, "打开保存目录", folderShortcut, &QPushButton::click);
         trayAction(Glyph::Settings, "设置", this, [this] {
             go(3);
@@ -1013,6 +1044,7 @@ int main(int argc, char **argv)
     QApplication a(argc, argv);
     a.setOrganizationName("DeskTools");
     a.setApplicationName("ScreenDesk");
+    a.setApplicationVersion(QStringLiteral(DESKTOOLS_VERSION));
     a.setWindowIcon(appIcon());
     a.setQuitOnLastWindowClosed(false);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DeskTools.ScreenDesk.5643");
@@ -1059,6 +1091,7 @@ int main(int argc, char **argv)
     panel.setObjectName("panel");
     if (!a.arguments().contains("--startup") || !QSystemTrayIcon::isSystemTrayAvailable())
         panel.show();
+    QTimer::singleShot(0, &panel, &ReleasePage::acknowledgeStartup);
     int r = a.exec();
     if (mutex)
         CloseHandle(mutex);

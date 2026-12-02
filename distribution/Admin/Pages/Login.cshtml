@@ -1,0 +1,14 @@
+@page
+@model LoginModel
+@{ ViewData["Title"] = "登录"; }
+<section class="card login">
+    <h1>登录发布后台</h1>
+    @if (Model.Error != null) { <p class="error" role="alert">@Model.Error</p> }
+    <form method="post">
+        <label for="user">账号</label>
+        <input id="user" name="user" autocomplete="username" required maxlength="64">
+        <label for="password">密码</label>
+        <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="128">
+        <button>登录</button>
+    </form>
+</section>

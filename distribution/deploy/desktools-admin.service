@@ -1,0 +1,25 @@
+[Unit]
+Description=DeskTools release administration
+After=network.target
+
+[Service]
+Type=simple
+User=desktools-release
+Group=desktools-release
+WorkingDirectory=/opt/desktools-admin/current
+ExecStart=/opt/desktools-admin/current/Admin
+Environment=ASPNETCORE_URLS=http://127.0.0.1:38474
+Environment=ASPNETCORE_TMPDIR=/srv/desktools/private/uploads
+Environment=Release__Root=/srv/desktools
+Environment=Release__PathBase=/desktools/admin
+Restart=on-failure
+RestartSec=3
+UMask=0022
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/desktools
+
+[Install]
+WantedBy=multi-user.target

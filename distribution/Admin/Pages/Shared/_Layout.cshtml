@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>@ViewData["Title"] · 屏幕工具</title>
+    <link rel="stylesheet" href="@Url.Content("~/admin.css")">
+</head>
+<body>
+    <header class="top">
+        <a class="brand" asp-page="/Index">屏幕工具 <span>发布管理</span></a>
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            <div class="session">
+                <span>@User.Identity.Name</span>
+                <form method="post" asp-page="/Login" asp-page-handler="Logout"><button class="quiet">退出</button></form>
+            </div>
+        }
+    </header>
+    <main>@RenderBody()</main>
+</body>
+</html>
