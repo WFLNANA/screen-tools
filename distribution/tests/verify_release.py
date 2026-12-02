@@ -167,17 +167,24 @@ def admin_pages(environment):
             assert set(links) == {"tool", "catalog", "versions", "history", "users"}
             listing = session.open(f"http://127.0.0.1:{port}" + links["catalog"]).read().decode("utf-8")
             assert "所选渠道预览" in listing and "sample" in listing
-            assert 'class="management-dialog"' not in listing
+            assert '<template data-dialog-template="upload">' in listing
+            assert not re.search(r'<dialog\b[^>]*\bopen=', listing)
             base = f"http://127.0.0.1:{port}/desktools/admin/workspace?"
             for query, heading in (
                 ("tab=catalog&dialog=plugin", "新建插件"),
                 ("tab=catalog&dialog=plugin&edit=sample", "编辑插件"),
                 ("tab=versions&dialog=upload&plugin=sample", "更新插件版本"),
+                ("tab=catalog&channel=preview&q=sample&dialog=upload&plugin=sample", "更新插件版本"),
             ):
                 view = unescape(session.open(base + query).read().decode("utf-8"))
                 assert 'class="management-dialog"' in view and heading in view
                 if query.endswith("plugin=sample"):
                     assert 'name="id" value="sample"' in view
+                if query.startswith("tab=catalog&channel=preview"):
+                    close_url = re.search(r'data-close-url="([^"]+)"', view).group(1)
+                    assert parse_qs(urlsplit(close_url).query) == {
+                        "tab": ["catalog"], "channel": ["preview"], "q": ["sample"]
+                    }
             try:
                 session.open(Request(host + "/", data=b"operation=refresh"))
                 raise AssertionError("POST without antiforgery token accepted")

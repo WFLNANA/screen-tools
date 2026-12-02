@@ -2,6 +2,7 @@
 
 const main = document.querySelector(".workspace-main");
 let request;
+let pendingChannel;
 
 function setupDialog(dialog, trigger) {
     if (typeof dialog?.showModal !== "function") return;
@@ -80,6 +81,7 @@ function initializeWorkspace() {
 function clearRequest() {
     request?.abort();
     request = undefined;
+    pendingChannel = undefined;
     main?.removeAttribute("aria-busy");
 }
 
@@ -87,6 +89,7 @@ async function loadWorkspace(url, { trigger, push = false } = {}) {
     clearRequest();
     const current = new AbortController();
     request = current;
+    if (!trigger) pendingChannel = new URL(url).searchParams.get("channel");
     main.setAttribute("aria-busy", "true");
     try {
         const response = await fetch(url, { signal: current.signal });
@@ -135,6 +138,9 @@ if (main) {
         if (!link || link.target || link.hasAttribute("download")) return;
         const url = new URL(link.href);
         if (!isWorkspace(url) || link.closest("dialog")) return;
+        if (pendingChannel && link.closest(".sidebar, .breadcrumb")) {
+            url.searchParams.set("channel", pendingChannel);
+        }
         if (link.dataset.modal && typeof window.HTMLDialogElement?.prototype.showModal === "function") {
             event.preventDefault();
             const template = main.querySelector(`template[data-dialog-template="${link.dataset.modal}"]`);
