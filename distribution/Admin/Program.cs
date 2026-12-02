@@ -38,6 +38,13 @@ if (args is ["operator", .. var command])
             store.SetPlugin(channel, "publish", id, version);
             store.Log("operator", "发布插件", channel + "/" + id + "/" + version, "成功");
             break;
+        case ["tool-state", var channel, var action, var version]:
+            store.SetTool(channel, action, version);
+            store.Log("operator", "工具版本/" + action, channel + "/" + version, "成功");
+            break;
+        case ["backup", var path]:
+            store.Backup(path);
+            break;
         case ["refresh"]:
             store.RenewDue();
             break;

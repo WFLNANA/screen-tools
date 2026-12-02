@@ -27,6 +27,19 @@ internal sealed class LocalPaths
         catch (IOException ex) { throw new IOException("另一个安装或更新任务正在进行，请稍后重试。", ex); }
     }
 
+    public async Task<IDisposable> WaitForLock()
+    {
+        var started = Environment.TickCount64;
+        while (true)
+        {
+            try { return Lock(); }
+            catch (IOException) when (Environment.TickCount64 - started < 30_000)
+            {
+                await Task.Delay(200);
+            }
+        }
+    }
+
     public static string TemporaryDirectory(string parent)
     {
         var directory = SafePath(parent, ".staging-" + Guid.NewGuid().ToString("N"));
@@ -40,7 +53,18 @@ internal sealed class LocalPaths
         {
             if (Payloads.VerifiedTree(destination, files))
                 return;
-            throw new InvalidDataException("已有版本目录损坏，请先修复或移除该版本。");
+            var quarantine = destination + ".invalid-" + Guid.NewGuid().ToString("N");
+            Directory.Move(destination, quarantine);
+            try { Directory.Move(stage, destination); }
+            catch
+            {
+                Directory.Move(quarantine, destination);
+                throw;
+            }
+            try { RemoveStage(quarantine); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return;
         }
         Directory.Move(stage, destination);
     }

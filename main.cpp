@@ -411,6 +411,14 @@ class Panel final : public QWidget
     }
     void requestExit()
     {
+        if (releases && releases->hasOpenPlugins())
+        {
+            const QString text = "请先关闭插件窗口，再退出屏幕工具。";
+            say(text);
+            if (!isVisible())
+                tray.showMessage("屏幕工具", text);
+            return;
+        }
         if (hud.preparing())
             hud.cancelPreparation();
         if (rec.busy())
@@ -770,7 +778,7 @@ class Panel final : public QWidget
         tabs->addWidget(systemInfo);
         tabs->addWidget(new NetworkPage(tabs));
         releases = new ReleasePage(cfg, [this] {
-            if (rec.busy() || hud.preparing() || selecting || releases->hasOpenPlugins() ||
+            if (rec.busy() || hud.preparing() || selecting || !releases->canRestart() ||
                 !ReleasePage::restartForUpdate())
                 return false;
             quitting = true;

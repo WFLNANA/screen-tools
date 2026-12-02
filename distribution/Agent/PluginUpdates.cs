@@ -81,7 +81,7 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
         return versions.OrderByDescending(item => Version(item.Version)).FirstOrDefault();
     }
 
-    public async Task<Response> Install(string id)
+    public async Task<Response> Install(string id, string expected)
     {
         using var gate = paths.Lock();
         var folder = Folder(id);
@@ -90,6 +90,11 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
         var listing = (await Catalog(feed)).Plugins.SingleOrDefault(item => item.Id == id)
             ?? throw new InvalidDataException("插件已下架或不存在。");
         var version = Pick(listing, installed?.Manifest.Version) ?? throw new InvalidDataException("当前主程序版本没有兼容的插件。");
+        var rollback = installed != null && listing.RollbackTo == version.Version &&
+            listing.RollbackFrom?.Contains(installed.Manifest.Version, StringComparer.Ordinal) == true;
+        if (version.Version != Version(expected).ToString(3) ||
+            (installed != null && Version(version.Version) < Version(installed.Manifest.Version) && !rollback))
+            throw new InvalidDataException("插件目录已变化，请刷新后重试。");
         var release = Verify(await feed.Metadata(version.Manifest.Path, version.Manifest), Json.PluginRelease, feed.ArtifactKey);
         if (release.Id != id || release.Version != version.Version || release.Protocol != 1 ||
             !Compatible(hostVersion, release.MinHost, release.MaxHost) || release.Package.Size != version.Size)

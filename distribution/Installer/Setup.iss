@@ -36,6 +36,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 Source: "{#AppStage}\*"; DestDir: "{app}\versions\{#BuildVersion}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#LauncherPath}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#HelperPath}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#InitialManifestPath}"; DestDir: "{app}\manifests"; DestName: "{#BuildVersion}.json"; Flags: ignoreversion
 Source: "{#TrustPath}"; DestDir: "{app}"; DestName: "release-trust.json"; Flags: ignoreversion
 
 [Icons]

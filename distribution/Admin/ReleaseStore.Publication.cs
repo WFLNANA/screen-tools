@@ -40,15 +40,17 @@ public sealed partial class ReleaseStore
     {
         lock (gate)
         {
-            if (!Plugins().Any(x => x.Id == id))
-                throw new InvalidDataException("请先创建插件目录条目。");
+            var draft = Plugins().SingleOrDefault(x => x.Id == id)
+                ?? throw new InvalidDataException("请先创建插件目录条目。");
             var current = GetChannel(channel).State;
+            var listings = current.PublishedListings ?? new Dictionary<string, PluginEntry>();
             var plugin = current.Plugins.GetValueOrDefault(id, new([]));
             switch (action)
             {
                 case "publish":
                     RequireArtifact("plugin", id, version);
                     plugin = new(plugin.Versions.Append(version).Distinct().ToArray());
+                    listings.TryAdd(id, draft);
                     break;
                 case "withdraw" when plugin.Versions.Contains(version):
                     plugin = new(plugin.Versions.Where(x => x != version).ToArray());
@@ -64,14 +66,14 @@ public sealed partial class ReleaseStore
                     throw new InvalidDataException("该渠道没有可以执行此操作的插件版本。");
             }
             current.Plugins[id] = plugin;
-            Publish(channel, current);
+            Publish(channel, current with { PublishedListings = listings });
         }
     }
 
     public void Republish(string channel)
     {
         lock (gate)
-            Publish(channel, GetChannel(channel).State);
+            Publish(channel, GetChannel(channel).State with { PublishedListings = Plugins().ToDictionary(item => item.Id) });
     }
 
     public void RenewDue()
@@ -131,7 +133,7 @@ public sealed partial class ReleaseStore
             CopyPublic(entry.Manifest);
             tool = entry.Manifest;
         }
-        var listings = Plugins().Where(plugin => plugin.Visible).Select(plugin =>
+        var listings = (state.PublishedListings ?? []).Values.Where(plugin => plugin.Visible).Select(plugin =>
                 Listing(plugin, state.Plugins.GetValueOrDefault(plugin.Id)))
             .Where(plugin => plugin.Versions.Length > 0).OrderBy(plugin => plugin.Order).ToArray();
         foreach (var plugin in listings)

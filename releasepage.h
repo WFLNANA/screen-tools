@@ -13,6 +13,7 @@ class ReleasePage final : public QWidget
                 std::function<void(const QString &)> notify, QWidget *parent = nullptr);
     void activate();
     bool hasOpenPlugins() const { return !openProcesses.isEmpty(); }
+    bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess; }
     void addAbout(QVBoxLayout *layout);
     static void acknowledgeStartup();
     static bool restartForUpdate();
