@@ -3,7 +3,6 @@
 #include "eyes.h"
 #include "networkpage.h"
 #include "panelstyle.h"
-#include "preview.h"
 #include "recordhud.h"
 #include "releasepage.h"
 #include "recordresolution.h"
@@ -123,6 +122,14 @@ class Panel final : public QWidget
         showNormal();
         raise();
         activateWindow();
+    }
+    void playRecording(const QString &path)
+    {
+        const QFileInfo file(path);
+        if (!file.isFile())
+            say("录像文件已被移动或删除。");
+        else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(file.absoluteFilePath())))
+            say("无法播放录像，请检查 Windows 的 MP4 默认应用设置。");
     }
     QPushButton *button(QBoxLayout *row, QString title, std::function<void()> fn, bool accent = false)
     {
@@ -645,7 +652,7 @@ class Panel final : public QWidget
         recordState->setObjectName("featureName");
         files->addWidget(recordState, 1);
         auto *actions = row(files);
-        openLast = button(actions, "预览上次录像", [this] { previewRecording(last, this); });
+        openLast = button(actions, "播放上次录像", [this] { playRecording(last); });
         openLast->setIcon(PanelStyle::icon(Glyph::Play));
         last = cfg.value("last").toString();
         openLast->setEnabled(QFileInfo(last).isFile());
@@ -910,7 +917,7 @@ class Panel final : public QWidget
                 go(1);
                 showPanel();
                 if (!path.isEmpty())
-                    QTimer::singleShot(0, this, [this, path] { previewRecording(path, this); });
+                    QTimer::singleShot(0, this, [this, path] { playRecording(path); });
             }
         };
         statusText = "等待录制";
