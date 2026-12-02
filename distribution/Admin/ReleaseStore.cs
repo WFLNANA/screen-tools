@@ -104,7 +104,7 @@ public sealed partial class ReleaseStore
         return item != null && hasher.VerifyHashedPassword(item.Name, item.Hash, password) != PasswordVerificationResult.Failed ? item : null;
     }
 
-    public void SaveUser(string name, string role, string password)
+    public void SaveUser(string name, string role, string password, bool? create = null)
     {
         Id(name);
         if (role is not ("admin" or "maintainer") || password.Length is < 14 or > 128)
@@ -112,6 +112,11 @@ public sealed partial class ReleaseStore
         lock (gate)
         {
             var current = Users().ToArray();
+            var exists = current.Any(user => user.Name == name);
+            if (create == true && exists)
+                throw new InvalidDataException("账号已存在，请从列表编辑。");
+            if (create == false && !exists)
+                throw new InvalidDataException("要编辑的账号不存在。");
             if (role != "admin" && current.Count(user => user.Role == "admin") == 1 &&
                 current.Any(user => user.Name == name && user.Role == "admin"))
                 throw new InvalidDataException("请保留至少一个管理员。");
@@ -161,7 +166,7 @@ public sealed partial class ReleaseStore
         row => new ChannelRecord(name, Decode<ChannelState>(row.GetString(0)), DateTimeOffset.Parse(row.GetString(1)), row.GetInt64(2)),
         Channel(name)).SingleOrDefault() ?? new(name, new(null, new()), null, 0);
 
-    public void SavePlugin(PluginEntry plugin, Stream? icon, long iconLength = 0)
+    public void SavePlugin(PluginEntry plugin, Stream? icon, long iconLength = 0, bool? create = null)
     {
         Id(plugin.Id);
         if (string.IsNullOrWhiteSpace(plugin.Name) || plugin.Name.Length > 80 ||
@@ -169,7 +174,12 @@ public sealed partial class ReleaseStore
             throw new InvalidDataException("请填写插件名称，描述最多 500 字。");
         lock (gate)
         {
-            var reference = Plugins().SingleOrDefault(x => x.Id == plugin.Id)?.Icon;
+            var existing = Plugins().SingleOrDefault(x => x.Id == plugin.Id);
+            if (create == true && existing != null)
+                throw new InvalidDataException("插件 ID 已存在，请从列表编辑。");
+            if (create == false && existing == null)
+                throw new InvalidDataException("要编辑的插件不存在。");
+            var reference = existing?.Icon;
             if (icon != null)
             {
                 if (iconLength is < 24 or > 256 * 1024)
@@ -227,11 +237,13 @@ public sealed partial class ReleaseStore
         }
     }
 
-    public void ImportPlugin(Stream manifest, long length, Stream bundle)
+    public void ImportPlugin(Stream manifest, long length, Stream bundle, string? expectedPlugin = null)
     {
         var signed = Metadata(manifest, length);
         var release = Verify(signed, Json.PluginRelease, artifactKey);
         Id(release.Id);
+        if (expectedPlugin != null && release.Id != expectedPlugin)
+            throw new InvalidDataException("签名清单中的插件 ID 与当前选择不一致。");
         Version(release.Version);
         if (!Compatible(release.MinHost, release.MinHost, release.MaxHost) ||
             release.Package.Path != $"plugins/{release.Id}/{release.Version}/plugin.zip")

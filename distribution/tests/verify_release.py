@@ -165,6 +165,17 @@ def admin_pages(environment):
             assert set(links) == {"tool", "catalog", "versions", "history", "users"}
             listing = session.open(f"http://127.0.0.1:{port}" + links["catalog"]).read().decode("utf-8")
             assert "所选渠道预览" in listing and "sample" in listing
+            assert 'class="management-dialog"' not in listing
+            base = f"http://127.0.0.1:{port}/desktools/admin/workspace?"
+            for query, heading in (
+                ("tab=catalog&dialog=plugin", "新建插件"),
+                ("tab=catalog&dialog=plugin&edit=sample", "编辑插件"),
+                ("tab=versions&dialog=upload&plugin=sample", "更新插件版本"),
+            ):
+                view = unescape(session.open(base + query).read().decode("utf-8"))
+                assert 'class="management-dialog"' in view and heading in view
+                if query.endswith("plugin=sample"):
+                    assert 'name="id" value="sample"' in view
             try:
                 session.open(Request(host + "/", data=b"operation=refresh"))
                 raise AssertionError("POST without antiforgery token accepted")
