@@ -37,6 +37,7 @@ void setTheme(bool dark);
 QString stylesheet();
 void styleMenu(QMenu &menu);
 QFrame *surfaceCard();
+inline constexpr QMargins cardShadowMargins{10, 10, 10, 13};
 constexpr int panelShadowMargin = 14;
 void roundWindow(QWidget &widget, int radius);
 QScreen *controlScreen(const QWidget &trigger);

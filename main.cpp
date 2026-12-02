@@ -431,9 +431,10 @@ class Panel final : public QWidget
         setObjectName("panel");
         setStyleSheet(PanelStyle::stylesheet());
         constexpr int margin = PanelStyle::panelShadowMargin;
-        resize(856 + 2 * margin, 526 + 2 * margin);
+        const QSize defaultSize(856 + 2 * margin, 526 + 2 * margin);
         PanelStyle::roundWindow(*this, 19);
-        setMinimumSize(680 + 2 * margin, 455 + 2 * margin);
+        setMinimumSize(defaultSize);
+        resize(defaultSize);
         output = cfg.value("output", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + "/屏幕工具")
                      .toString();
         auto *shell = new QHBoxLayout(this);
@@ -768,6 +769,7 @@ class Panel final : public QWidget
         root->addLayout(notice);
         say({});
         go(0);
+        trayMenu.setObjectName("trayMenu");
         PanelStyle::styleMenu(trayMenu);
         tray.setContextMenu(&trayMenu);
         auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {
@@ -883,6 +885,11 @@ class Panel final : public QWidget
             guard([this] { applyEyes(false); });
         });
         tick.start(1000);
+        // Give Windows a native resize loop while retaining the Qt frameless surface.
+        const auto hwnd = reinterpret_cast<HWND>(winId());
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_THICKFRAME);
+        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                                   SWP_NOACTIVATE);
     }
     ~Panel()
     {
@@ -954,34 +961,42 @@ class Panel final : public QWidget
                 });
             });
         }
-        if (m->message == WM_NCHITTEST && isVisible())
+        if (m->message == WM_NCCALCSIZE)
+        {
+            // Keep the full native window available for the custom surface and its shadow.
+            *result = 0;
+            return true;
+        }
+        if (m->message == WM_NCHITTEST && isVisible() && !isMaximized())
         {
             POINT hit{static_cast<short>(LOWORD(m->lParam)), static_cast<short>(HIWORD(m->lParam))};
             ScreenToClient(m->hwnd, &hit);
-            const QPointF pos(hit.x / devicePixelRatioF(), hit.y / devicePixelRatioF());
+            RECT client{};
+            GetClientRect(m->hwnd, &client);
+            const qreal scale = devicePixelRatioF();
+            const QPointF pos(hit.x / scale, hit.y / scale);
             constexpr int inset = PanelStyle::panelShadowMargin;
-            const QRect face = rect().adjusted(inset, inset, -inset, -inset);
-            if (!QRectF(face.adjusted(-2, -2, 2, 2)).contains(pos))
+            const QRectF face = QRectF(0, 0, client.right / scale, client.bottom / scale)
+                                    .adjusted(inset, inset, -inset, -inset);
+            if (!face.adjusted(-4, -4, 4, 4).contains(pos))
             {
                 *result = HTTRANSPARENT;
                 return true;
             }
-            const int grip = 5;
-            bool l = pos.x() < face.left() + grip, r = pos.x() > face.right() - grip,
-                 t = pos.y() < face.top() + grip, b = pos.y() > face.bottom() - grip;
-            if (l || r || t || b)
-            {
-                *result = l   ? (t   ? HTTOPLEFT
-                                 : b ? HTBOTTOMLEFT
-                                     : HTLEFT)
-                          : r ? (t   ? HTTOPRIGHT
-                                 : b ? HTBOTTOMRIGHT
-                                     : HTRIGHT)
-                          : t ? HTTOP
-                              : HTBOTTOM;
-                return true;
-            }
-            *result = HTCLIENT;
+            constexpr int grip = 8;
+            constexpr int corner = 24;
+            const qreal left = pos.x() - face.left(), right = face.right() - pos.x();
+            const qreal top = pos.y() - face.top(), bottom = face.bottom() - pos.y();
+            if (left < grip)
+                *result = top < corner ? HTTOPLEFT : bottom < corner ? HTBOTTOMLEFT : HTLEFT;
+            else if (right < grip)
+                *result = top < corner ? HTTOPRIGHT : bottom < corner ? HTBOTTOMRIGHT : HTRIGHT;
+            else if (top < grip)
+                *result = left < corner ? HTTOPLEFT : right < corner ? HTTOPRIGHT : HTTOP;
+            else if (bottom < grip)
+                *result = left < corner ? HTBOTTOMLEFT : right < corner ? HTBOTTOMRIGHT : HTBOTTOM;
+            else
+                *result = HTCLIENT;
             return true;
         }
         return QWidget::nativeEvent(kind, message, result);

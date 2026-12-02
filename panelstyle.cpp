@@ -246,7 +246,7 @@ class CardShadow final : public QGraphicsEffect
     }
     QRectF boundingRectFor(const QRectF &rect) const override
     {
-        return rect.adjusted(-9, -9, 9, 12);
+        return rect.marginsAdded(QMarginsF(cardShadowMargins));
     }
     bool eventFilter(QObject *, QEvent *event) override
     {
@@ -689,10 +689,12 @@ void styleMenu(QMenu &menu)
     QString menuStyle = QStringLiteral(R"(
         QMenu{background:transparent;color:palette(text);border:0;padding:12px 8px;font-size:13px;}
         QMenu::item{padding:10px 15px 10px 28px;border:1px solid transparent;border-radius:4px;}
+        QMenu#trayMenu::item{padding-left:8px;}
         QMenu::item:selected{color:#244cac;background:transparent;border-color:transparent;}
         QMenu::item:disabled{color:#929e97;}
         QMenu::separator{height:1px;background:#e4e8ef;margin:5px 7px;}
         QMenu::icon{padding-left:7px;}
+        QMenu#trayMenu::icon{left:5px;}
     )");
     if (darkTheme())
         menuStyle.replace("#e6f0f9", "#465675").replace("#244cac", "#e9f1ff").replace("#e4e8ef", "#494949");
@@ -754,6 +756,20 @@ QScrollBar:vertical{background:transparent;} QScrollBar::handle:vertical{backgro
                              "solid #606060;border-radius:6px;padding:5px;}")
             : QStringLiteral("QKeySequenceEdit QLineEdit,QDateTimeEdit{background:#f8fbfd;color:#28313b;border:1px "
                              "solid #ccd7e1;border-radius:6px;padding:5px;}");
+    // Network navigation and data views use the same accent and foreground roles as the shell.
+    const bool dark = darkTheme();
+    style += QStringLiteral(R"(
+QTabBar#networkTabs::tab{background:transparent;color:%1;padding:7px 12px;border:1px solid transparent;border-bottom:3px solid transparent;}
+QTabBar#networkTabs::tab:selected{color:%2;border-bottom-color:%3;font-weight:600;}
+QTabBar#networkTabs::tab:hover{background:%4;}
+QTableWidget#dnsResults{background:transparent;border:0;color:%2;selection-color:%2;selection-background-color:%4;font-size:13px;}
+QTableWidget#dnsResults::item{padding:2px 6px;border:1px solid transparent;}
+QTableWidget#dnsResults::item:selected{background:%4;} QTableWidget#dnsResults::item:focus{border:1px solid %3;}
+QTableWidget#dnsResults QHeaderView{background:transparent;}
+QTableWidget#dnsResults QHeaderView::section{background:transparent;color:%1;border:0;padding:4px 6px;font-size:12px;font-weight:600;}
+)")
+                 .arg(dark ? "#c3cfdd" : "#536374", dark ? "#f2f5fa" : "#202a35",
+                      dark ? "#a2c1ff" : "#285cb3", dark ? "#364b67" : "#deebfc");
     return style;
 }
 } // namespace PanelStyle
