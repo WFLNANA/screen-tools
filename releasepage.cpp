@@ -446,10 +446,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
         confirmUninstall(drawerPlugin.value("id").toString(), drawerPlugin.value("name").toString());
     });
 
-    const auto changeView = [this] {
-        removedPlugins.clear();
-        renderPlugins(true);
-    };
+    const auto changeView = [this] { renderPlugins(true); };
     connect(filter, &QTabBar::currentChanged, this, changeView);
     connect(search, &QLineEdit::textChanged, this, changeView);
     connect(reload, &QPushButton::clicked, this, &ReleasePage::refresh);
@@ -531,7 +528,6 @@ void ReleasePage::refresh()
     if (pluginProcess || !activePlugin.isEmpty() || helper().isEmpty())
         return;
     catalogLoading = true;
-    removedPlugins.clear();
     message(catalogStatus, {});
     pluginProcess = run({"plugins", qApp->applicationVersion(), "online"}, [this](const QJsonObject &response) {
         catalogLoading = false;
@@ -572,7 +568,6 @@ void ReleasePage::renderPlugins(bool resetScroll)
             }))
             pluginCards.append(makePluginCard(plugin));
     };
-    QSet<QString> represented;
     for (const auto &item : plugins)
     {
         const auto plugin = item.toObject();
@@ -581,12 +576,8 @@ void ReleasePage::renderPlugins(bool resetScroll)
             ++installedCount;
         if (installedOnly && !installed)
             continue;
-        represented.insert(plugin.value("id").toString());
         addVisibleCard(plugin);
     }
-    for (auto it = removedPlugins.cbegin(); it != removedPlugins.cend(); ++it)
-        if (!represented.contains(it.key()))
-            addVisibleCard(it.value());
     filter->setTabText(0, QString("全部插件  %1").arg(plugins.size()));
     filter->setTabText(1, QString("已安装  %1").arg(installedCount));
     pluginCount->setText(QString("找到 %1 个插件").arg(pluginCards.size()));
@@ -636,9 +627,7 @@ void ReleasePage::renderPlugins(bool resetScroll)
     if (drawerOpen)
     {
         const auto id = drawerPlugin.value("id").toString();
-        auto latest = pluginRow(plugins, id);
-        if (latest.isEmpty())
-            latest = removedPlugins.value(id);
+        const auto latest = pluginRow(plugins, id);
         if (!latest.isEmpty())
             showPluginDetails(latest);
         else
@@ -830,20 +819,51 @@ void ReleasePage::resizeEvent(QResizeEvent *event)
 
 void ReleasePage::confirmUninstall(const QString &id, const QString &name)
 {
-    QMessageBox box(QMessageBox::Question, "卸载插件", QString("卸载「%1」？").arg(name),
-                    QMessageBox::NoButton, this);
-    box.setTextFormat(Qt::PlainText);
-    PanelStyle::styleDialog(box);
-    box.setInformativeText("默认保留该插件的设置和数据。");
-    auto *confirm = box.addButton("卸载", QMessageBox::AcceptRole);
+    QDialog dialog(this);
+    dialog.setWindowTitle("卸载插件");
+    dialog.setWindowModality(Qt::WindowModal);
+    dialog.setObjectName("panel");
+    PanelStyle::roundWindow(dialog, 16);
+    PanelStyle::styleDialog(dialog);
+
+    constexpr int shadow = PanelStyle::panelShadowMargin;
+    dialog.setMinimumWidth(380 + 2 * shadow);
+    auto *content = new QVBoxLayout(&dialog);
+    content->setContentsMargins(20 + shadow, 18 + shadow, 20 + shadow, 18 + shadow);
+    content->setSpacing(12);
+    content->addWidget(label(dialog.windowTitle(), "featureName"));
+    content->addWidget(label(QString("卸载「%1」？").arg(name)));
+
+    auto *options = PanelStyle::surfaceCard();
+    auto *optionRow = new QHBoxLayout(options);
+    optionRow->setContentsMargins(12, 8, 12, 8);
+    auto *copy = new QVBoxLayout;
+    copy->setSpacing(3);
+    const QString clearText = "同时删除设置和数据";
+    copy->addWidget(label(clearText));
+    auto *hint = label("默认保留该插件的设置和数据。", "muted");
+    copy->addWidget(hint);
+    optionRow->addLayout(copy, 1);
+    auto *clear = PanelStyle::toggle(clearText);
+    clear->setAccessibleDescription(hint->text());
+    optionRow->addWidget(clear);
+    content->addWidget(options);
+
+    auto *buttons = new QHBoxLayout;
+    buttons->addStretch();
+    auto *cancel = pluginButton("取消");
+    auto *confirm = pluginButton("卸载");
     confirm->setProperty("destructive", true);
-    auto *cancel = box.addButton("取消", QMessageBox::RejectRole);
-    auto *clear = new QCheckBox("同时删除设置和数据");
-    box.setCheckBox(clear);
-    box.setDefaultButton(cancel);
-    box.setEscapeButton(cancel);
-    box.exec();
-    if (box.clickedButton() == confirm)
+    buttons->addWidget(cancel);
+    buttons->addWidget(confirm);
+    content->addLayout(buttons);
+    connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+    connect(confirm, &QPushButton::clicked, &dialog, &QDialog::accept);
+    QWidget::setTabOrder(clear, cancel);
+    QWidget::setTabOrder(cancel, confirm);
+    cancel->setDefault(true);
+    cancel->setFocus();
+    if (dialog.exec() == QDialog::Accepted)
     {
         closePluginDetails();
         pluginAction("plugin-uninstall", id, {clear->isChecked() ? "remove" : "keep"});
@@ -948,7 +968,6 @@ void ReleasePage::pluginAction(const QString &command, const QString &id, const 
     const bool install = command == "plugin-install";
     const bool uninstall = command == "plugin-uninstall";
     activePlugin = id;
-    removedPlugins.remove(id);
     showPluginActivity(id, {install ? "正在准备下载…" :
                             uninstall ? "正在卸载插件…" : "正在打开插件…", true});
     updatePluginControls();
@@ -1007,12 +1026,11 @@ void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QS
                     break;
                 }
         }
-        if (uninstall)
-            removedPlugins.insert(id, filter->currentIndex() == 1 ? fallback :
-                                  refreshed.isEmpty() ? fallback : refreshed);
         activePlugin.clear();
-        const QString result = uninstall ? "已卸载" : rollback ? "回退完成" : updating ? "更新完成" : "安装完成";
-        showPluginActivity(id, {result});
+        if (uninstall)
+            showPluginActivity(id, {});
+        else
+            showPluginActivity(id, {rollback ? "回退完成" : updating ? "更新完成" : "安装完成"});
         renderPlugins();
     });
 }
