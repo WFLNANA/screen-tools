@@ -10,7 +10,7 @@ namespace DeskTools.Admin;
 public sealed record UserAccount(string Name, string Role, string Hash);
 public sealed record PluginEntry(string Id, string Name, string Description, string Category, int Order, bool Visible, Asset? Icon = null);
 public sealed record Artifact(string Kind, string Id, string Version, Asset Manifest, string Detail, long Size,
-    string? MinHost = null, string? MaxHost = null);
+    string? MinHost = null, string? MaxHost = null, string? Notes = null);
 public sealed record Operation(string Time, string User, string Action, string Target, string Result);
 public sealed record PluginChannel(string[] Versions, string? RollbackTo = null, string[]? RollbackFrom = null);
 public sealed record ChannelState(string? Tool, Dictionary<string, PluginChannel> Plugins,
@@ -258,7 +258,7 @@ public sealed partial class ReleaseStore
             finally { Directory.Delete(stage, recursive: true); }
             var descriptor = StoreManifest($"plugins/{release.Id}/{release.Version}/manifest.json", signed);
             Insert(new("plugin", release.Id, release.Version, descriptor, release.Entry, release.Package.Size,
-                release.MinHost, release.MaxHost));
+                release.MinHost, release.MaxHost, release.Notes));
         }
     }
 

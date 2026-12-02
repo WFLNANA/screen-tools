@@ -68,7 +68,7 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
             local != null && !open ? Range(local.Manifest.MinHost, local.Manifest.MaxHost) :
                 local == null && latest == null && listing.Versions.Length > 0
                     ? Range(listing.Versions[0].MinHost, listing.Versions[0].MaxHost) : null,
-            open, rollback);
+            open, rollback, latest?.Notes);
     }
 
     private static string Range(string min, string? max) => max == null ? min + " 或更高版本" : min + " 至 " + max;
@@ -81,7 +81,7 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
         return versions.OrderByDescending(item => Version(item.Version)).FirstOrDefault();
     }
 
-    public async Task<Response> Install(string id, string expected)
+    public async Task<Response> Install(string id, string expected, CancellationToken cancellation)
     {
         using var gate = paths.Lock();
         var folder = Folder(id);
@@ -106,17 +106,20 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
         try
         {
             long last = 0;
+            report(new(Phase: "download"));
             var archive = await feed.Download(release.Package.Path, release.Package.Sha256, release.Package.Size, bytes =>
             {
                 var now = Environment.TickCount64;
                 if (bytes == release.Package.Size || now - last >= 150)
                 {
-                    report(new(Progress: (double)bytes / release.Package.Size));
+                    report(new(Progress: (double)bytes / release.Package.Size, Phase: "download"));
                     last = now;
                 }
-            });
+            }, cancellation);
             try
             {
+                cancellation.ThrowIfCancellationRequested();
+                report(new(Phase: "install"));
                 if (!Matches(archive, release.Package.Sha256, release.Package.Size))
                     throw new InvalidDataException("插件包 SHA-256 校验失败。");
                 Payloads.ExtractPlugin(archive, stage, release);
@@ -142,7 +145,7 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
             throw new InvalidDataException("插件文件校验失败，请重新安装。");
         var data = SafePath(folder, "data");
         Directory.CreateDirectory(data);
-        return new(Program: SafePath(root, release.Entry), DataDir: data);
+        return new(Program: SafePath(root, release.Entry), DataDir: data, Version: release.Version);
     }
 
     public Response Uninstall(string id, bool removeData)

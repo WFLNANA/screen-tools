@@ -75,22 +75,6 @@ QString backupKey(const QString &guid)
     return "network/originalIPv4/" + guid;
 }
 
-class NetworkTabs final : public QTabBar
-{
-  protected:
-    void paintEvent(QPaintEvent *event) override
-    {
-        QTabBar::paintEvent(event);
-        if (!hasFocus() || !window()->testAttribute(Qt::WA_KeyboardFocusChange) || currentIndex() < 0)
-            return;
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(PanelStyle::darkTheme() ? QColor(Qt::white) : palette().color(QPalette::WindowText),
-                            1, Qt::DotLine));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawRoundedRect(tabRect(currentIndex()).adjusted(2, 2, -2, -4), 4, 4);
-    }
-};
 } // namespace
 
 NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
@@ -111,12 +95,9 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     heading->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
     heading->addWidget(label("网络", "featureName"));
     heading->addStretch();
-    auto *tabs = new NetworkTabs;
+    auto *tabs = PanelStyle::sectionTabs();
     tabs->setObjectName("networkTabs");
     tabs->setAccessibleName("网络工具");
-    tabs->setExpanding(false);
-    tabs->setDrawBase(false);
-    tabs->setFocusPolicy(Qt::StrongFocus);
     auto *pages = new QStackedWidget;
     for (const QString &title : {"网络修复", "DNS 选优"})
     {
@@ -573,9 +554,12 @@ void NetworkPage::change(QString op)
         prompt = "清除这台电脑的 DNS 解析缓存？";
     }
     QMessageBox confirmation(QMessageBox::Question, "确认网络更改", prompt, QMessageBox::NoButton, this);
+    confirmation.setTextFormat(Qt::PlainText);
+    PanelStyle::styleDialog(confirmation);
     const QString action = op == "apply" ? "应用 DNS" : op == "restore" ? "恢复配置" :
                            op == "renew" ? "续租地址" : "清除缓存";
     auto *confirm = confirmation.addButton(action, QMessageBox::AcceptRole);
+    confirm->setObjectName("accent");
     auto *cancel = confirmation.addButton("取消", QMessageBox::RejectRole);
     confirmation.setDefaultButton(cancel);
     confirmation.setEscapeButton(cancel);

@@ -1,12 +1,206 @@
 #include "releasepage.h"
+#include "builtinplugins.h"
 #include "panelstyle.h"
+#include <QAccessible>
 #include <QDesktopServices>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QPainter>
+#include <QPainterPath>
 #include <QSaveFile>
+#include <QShortcut>
+#include <algorithm>
+#include <cmath>
 #include <windows.h>
+
+class PluginIconButton final : public QToolButton
+{
+  public:
+    PluginIconButton(PanelStyle::Glyph glyph, bool installed)
+        : art(PanelStyle::icon(glyph, installed, installed ? QColor{} : QColor("#506984"))),
+          mutedDark(installed ? QIcon{} : PanelStyle::icon(glyph, false, QColor("#b8cbe5"))),
+          installed(installed)
+    {
+        setObjectName("pluginIcon");
+        setFixedSize(60, 60);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        timer.setInterval(33);
+        connect(&timer, &QTimer::timeout, this, [this] {
+            if (!PanelStyle::motionEnabled())
+            {
+                timer.stop();
+                phase = 0;
+                level = targetLevel();
+            }
+            else
+            {
+                phase = std::fmod(phase + 0.16, 2.0 * std::acos(-1.0));
+                const auto remaining = targetLevel() - level;
+                level += qAbs(remaining) < 0.002 ? remaining : remaining * 0.26;
+            }
+            update();
+        });
+    }
+
+    void setActivity(bool active, int progress)
+    {
+        const bool wasBusy = busy;
+        busy = active;
+        percent = progress;
+        if (!busy || !PanelStyle::motionEnabled() || !isVisible())
+        {
+            timer.stop();
+            level = targetLevel();
+        }
+        else
+        {
+            if (!wasBusy)
+                level = targetLevel();
+            if (!timer.isActive())
+                timer.start();
+        }
+        update();
+    }
+
+  protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QToolButton::showEvent(event);
+        setActivity(busy, percent);
+    }
+
+    void hideEvent(QHideEvent *event) override
+    {
+        timer.stop();
+        QToolButton::hideEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        QToolButton::paintEvent(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const bool dark = PanelStyle::darkTheme();
+        const auto tile = rect().adjusted(6, 6, -6, -6);
+        if (!busy)
+        {
+            if (installed)
+                art.paint(&painter, tile);
+            else
+            {
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(dark ? QColor("#3b4b62") : QColor("#e0e9f5"));
+                painter.drawRoundedRect(tile, 12, 12);
+                (dark ? mutedDark : art).paint(&painter, tile.adjusted(7, 7, -7, -7));
+            }
+            return;
+        }
+        paintWater(painter, QRectF(rect()).adjusted(4, 4, -4, -4), dark);
+    }
+
+  private:
+    double targetLevel() const { return percent < 0 ? 0.13 : percent / 100.0; }
+
+    void paintWater(QPainter &painter, const QRectF &vessel, bool dark) const
+    {
+        const auto tint = palette().color(QPalette::Link);
+        const auto water = dark ? QColor("#3a69bb") : QColor("#376bd5");
+        QPainterPath circle;
+        circle.addEllipse(vessel);
+        auto wave = [&](double offset, double height, double amplitude) {
+            QPainterPath path;
+            for (int point = 0; point <= 24; ++point)
+            {
+                const double x = point / 24.0;
+                const QPointF position(vessel.left() + x * vessel.width(),
+                    vessel.bottom() - height * vessel.height() + std::sin(x * 7.8 + offset) * amplitude);
+                if (point == 0)
+                    path.moveTo(position);
+                else
+                    path.lineTo(position);
+            }
+            path.lineTo(vessel.bottomRight());
+            path.lineTo(vessel.bottomLeft());
+            path.closeSubpath();
+            return path;
+        };
+        const auto surface = wave(phase, level, 2.2);
+        const auto ripple = wave(-phase + 1.1, level + 0.035, 2.1);
+        QLinearGradient glass(vessel.topLeft(), vessel.bottomRight());
+        glass.setColorAt(0, palette().color(QPalette::Base));
+        glass.setColorAt(1, dark ? QColor("#263752") : QColor("#dcecff"));
+        QLinearGradient fill(vessel.topLeft(), vessel.bottomLeft());
+        fill.setColorAt(0, water.lighter(105));
+        fill.setColorAt(1, water.darker(129));
+
+        painter.save();
+        painter.setClipPath(circle);
+        painter.fillRect(vessel, glass);
+        QColor rippleInk = tint;
+        rippleInk.setAlpha(91);
+        painter.fillPath(ripple, rippleInk);
+        painter.fillPath(surface, fill);
+        auto font = painter.font();
+        font.setBold(true);
+        font.setPixelSize(13);
+        painter.setFont(font);
+        const auto text = percent < 0 ? QString("···") : QString::number(percent) + '%';
+        const QFontMetricsF metrics(font);
+        const auto bounds = metrics.tightBoundingRect(text);
+        QPainterPath caption;
+        caption.addText(vessel.center() - bounds.center(), font, text);
+        painter.strokePath(caption, QPen(QColor(24, 53, 108, 222), 1.7,
+                                        Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.fillPath(caption, Qt::white);
+        painter.restore();
+        QColor rim = tint;
+        rim.setAlpha(142);
+        painter.setPen(QPen(rim, 1.2));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawEllipse(vessel);
+    }
+
+    const QIcon art, mutedDark;
+    const bool installed;
+    QTimer timer;
+    int percent = -1;
+    double phase = 0.0, level = 0.0;
+    bool busy = false;
+};
+
+class PluginStateButton final : public QToolButton
+{
+  public:
+    void setStatusGlyph(PanelStyle::Glyph value, bool emphasis)
+    {
+        glyph = value;
+        colored = emphasis;
+        updateIcon();
+    }
+
+  protected:
+    void changeEvent(QEvent *event) override
+    {
+        QToolButton::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange)
+            updateIcon();
+    }
+
+  private:
+    void updateIcon()
+    {
+        const bool dark = PanelStyle::darkTheme();
+        const QColor ink = colored ? QColor(dark ? "#a2c1ff" : "#285cb3") :
+                                     QColor(dark ? "#bccee8" : "#506984");
+        setIcon(PanelStyle::icon(glyph, false, ink));
+    }
+
+    PanelStyle::Glyph glyph = PanelStyle::Glyph::Download;
+    bool colored = false;
+};
 
 namespace
 {
@@ -23,6 +217,29 @@ QLabel *label(const QString &text, const char *style = nullptr)
     if (style)
         widget->setObjectName(style);
     return widget;
+}
+
+QPushButton *pluginButton(const QString &text, bool primary = false)
+{
+    auto *button = new QPushButton(text);
+    if (primary)
+        button->setObjectName("accent");
+    button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+QJsonObject pluginRow(const QJsonArray &rows, const QString &id)
+{
+    for (const auto &row : rows)
+        if (row.toObject().value("id").toString() == id)
+            return row.toObject();
+    return {};
+}
+
+PanelStyle::Glyph pluginGlyph(const QString &id)
+{
+    using PanelStyle::Glyph;
+    return id == "file-search" ? Glyph::Search : id == "batch-rename" ? Glyph::Rename : Glyph::Toolbox;
 }
 
 QString sizeLabel(qint64 bytes)
@@ -53,57 +270,221 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
                          std::function<void(const QString &)> notify, QWidget *parent)
     : QWidget(parent), settings(settings), restart(std::move(restart)), notify(std::move(notify))
 {
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(20, 10, 20, 16);
-    layout->setSpacing(12);
-    layout->addWidget(label("插件中心", "pageTitle"));
+    const auto shadow = PanelStyle::cardShadowMargins;
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    catalogView = new QWidget;
+    root->addWidget(catalogView);
+    auto *layout = new QVBoxLayout(catalogView);
+    layout->setContentsMargins(20 - shadow.left(), 6, 20 - shadow.right(), 14 - shadow.bottom());
+    layout->setSpacing(10);
+    auto *controls = new QVBoxLayout;
+    controls->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
+    controls->setSpacing(10);
+    layout->addLayout(controls);
+
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(label("插件中心", "featureName"), 1);
+    catalogSpinner = PanelStyle::activityIndicator();
+    catalogSpinner->hide();
+    heading->addWidget(catalogSpinner);
+    reload = pluginButton("刷新目录");
+    heading->addWidget(reload);
+    controls->addLayout(heading);
+
     auto *toolbar = new QHBoxLayout;
-    filter = PanelStyle::choiceBox();
+    toolbar->setSpacing(8);
+    filter = PanelStyle::sectionTabs();
     filter->setAccessibleName("筛选插件");
-    filter->addItems({"全部插件", "已安装"});
-    reload = new QPushButton("刷新");
-    cancel = new QPushButton("取消下载");
-    cancel->hide();
-    toolbar->addWidget(filter);
-    toolbar->addStretch();
-    toolbar->addWidget(cancel);
-    toolbar->addWidget(reload);
-    layout->addLayout(toolbar);
-    pluginStatus = label({});
-    pluginProgress = new QProgressBar;
-    pluginProgress->setAccessibleName("插件下载进度");
-    pluginProgress->hide();
-    layout->addWidget(pluginStatus);
-    layout->addWidget(pluginProgress);
+    filter->addTab("全部插件");
+    filter->addTab("已安装");
+    toolbar->addWidget(filter, 1);
+    search = new QLineEdit;
+    search->setProperty("searchField", true);
+    search->setPlaceholderText("搜索名称、分类或描述");
+    search->setAccessibleName("搜索插件");
+    search->setClearButtonEnabled(true);
+    toolbar->addWidget(search, 1);
+    controls->addLayout(toolbar);
+    auto *find = new QShortcut(QKeySequence::Find, this);
+    find->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(find, &QShortcut::activated, search, [this] { search->setFocus(); search->selectAll(); });
+
+    catalogStatus = label({}, "notice");
+    catalogStatus->hide();
+    controls->addWidget(catalogStatus);
+
+    pluginCount = label({}, "muted");
+    controls->addWidget(pluginCount);
     pluginScroll = new QScrollArea;
+    pluginScroll->setAccessibleName("插件列表");
     pluginScroll->setFrameShape(QFrame::NoFrame);
     pluginScroll->setWidgetResizable(true);
     pluginScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    pluginScroll->viewport()->installEventFilter(this);
+    pluginBody = new QWidget;
+    auto *results = new QVBoxLayout(pluginBody);
+    results->setContentsMargins(shadow);
+    results->setSpacing(0);
+    pluginGrid = new QGridLayout;
+    pluginGrid->setSpacing(18);
+    results->addLayout(pluginGrid);
+    emptyState = PanelStyle::surfaceCard();
+    auto *empty = new QVBoxLayout(emptyState);
+    empty->setContentsMargins(20, 24, 20, 24);
+    empty->setSpacing(8);
+    emptyTitle = label({}, "section");
+    emptyDetail = label({}, "muted");
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    emptyDetail->setAlignment(Qt::AlignCenter);
+    initialSpinner = PanelStyle::activityIndicator();
+    initialSpinner->hide();
+    empty->addWidget(initialSpinner, 0, Qt::AlignHCenter);
+    empty->addWidget(emptyTitle);
+    empty->addWidget(emptyDetail);
+    emptyAction = pluginButton({});
+    empty->addWidget(emptyAction, 0, Qt::AlignHCenter);
+    results->addWidget(emptyState);
+    results->addStretch();
+    pluginScroll->setWidget(pluginBody);
+    pluginBody->setAutoFillBackground(false);
+    pluginScroll->viewport()->setAutoFillBackground(false);
     layout->addWidget(pluginScroll, 1);
-    connect(filter, &QComboBox::currentIndexChanged, this, [this] { renderPlugins(); });
-    connect(reload, &QPushButton::clicked, this, [this] { refresh(true); });
-    connect(cancel, &QPushButton::clicked, this, [this] {
-        if (pluginProcess)
+
+    drawerLayer = new QWidget(this);
+    drawerLayer->hide();
+    auto *scrim = new QPushButton(drawerLayer);
+    scrim->setObjectName("pluginDrawerScrim");
+    scrim->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    scrim->setFocusPolicy(Qt::NoFocus);
+    auto *shadeLayout = new QVBoxLayout(drawerLayer);
+    shadeLayout->setContentsMargins(0, 0, 0, 0);
+    shadeLayout->addWidget(scrim);
+    connect(scrim, &QPushButton::clicked, this, &ReleasePage::closePluginDetails);
+    drawer = new QFrame(drawerLayer);
+    drawer->setObjectName("pluginDrawer");
+    drawer->setAccessibleName("插件详情");
+    auto *detail = new QVBoxLayout(drawer);
+    detail->setContentsMargins(18, 14, 18, 16);
+    detail->setSpacing(12);
+    auto *bar = new QHBoxLayout;
+    bar->addWidget(label("插件详情", "section"), 1);
+    drawerClose = new QToolButton;
+    drawerClose->setObjectName("pluginIcon");
+    drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close));
+    drawerClose->setIconSize({18, 18});
+    drawerClose->setFixedSize(36, 36);
+    drawerClose->setAccessibleName("关闭插件详情");
+    drawerClose->setToolTip("关闭插件详情");
+    bar->addWidget(drawerClose);
+    detail->addLayout(bar);
+    auto *identity = new QHBoxLayout;
+    identity->setSpacing(12);
+    drawerIcon = new QLabel;
+    identity->addWidget(drawerIcon);
+    drawerName = label({}, "featureName");
+    identity->addWidget(drawerName, 1);
+    detail->addLayout(identity);
+    drawerVersion = label({}, "muted");
+    detail->addWidget(drawerVersion);
+    auto *detailScroll = new QScrollArea;
+    detailScroll->setWidgetResizable(true);
+    detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *detailBody = new QWidget;
+    auto *copy = new QVBoxLayout(detailBody);
+    copy->setContentsMargins(0, 4, 4, 4);
+    copy->setSpacing(9);
+    copy->addWidget(label("插件说明", "section"));
+    drawerDescription = label({});
+    copy->addWidget(drawerDescription);
+    copy->addSpacing(8);
+    drawerNotesHeading = label("版本说明", "section");
+    copy->addWidget(drawerNotesHeading);
+    drawerNotes = label({}, "muted");
+    copy->addWidget(drawerNotes);
+    copy->addStretch();
+    detailScroll->setWidget(detailBody);
+    detailBody->setAutoFillBackground(false);
+    detailScroll->viewport()->setAutoFillBackground(false);
+    detail->addWidget(detailScroll, 1);
+    auto *detailActions = new QHBoxLayout;
+    drawerAction = pluginButton({}, true);
+    drawerRemove = pluginButton("卸载插件");
+    drawerRemove->setProperty("destructive", true);
+    detailActions->addWidget(drawerAction);
+    detailActions->addStretch();
+    detailActions->addWidget(drawerRemove);
+    detail->addLayout(detailActions);
+    drawerMotion = new QPropertyAnimation(drawer, "geometry", this);
+    drawerMotion->setDuration(190);
+    drawerMotion->setEasingCurve(QEasingCurve::OutCubic);
+    connect(drawerMotion, &QPropertyAnimation::finished, this, [this] {
+        if (!drawerOpen)
         {
-            pluginProcess->setProperty("cancelled", true);
-            pluginProcess->kill();
+            drawerLayer->hide();
+            catalogView->setEnabled(true);
+            if (previousDrawerFocus && previousDrawerFocus->isEnabled())
+                previousDrawerFocus->setFocus();
+            else
+                search->setFocus();
         }
     });
-    reload->setEnabled(!helper().isEmpty());
+    connect(drawerClose, &QToolButton::clicked, this, &ReleasePage::closePluginDetails);
+    auto *dismiss = new QShortcut(QKeySequence(Qt::Key_Escape), drawer);
+    dismiss->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(dismiss, &QShortcut::activated, this, &ReleasePage::closePluginDetails);
+    connect(drawerAction, &QPushButton::clicked, this, [this] {
+        const auto id = drawerPlugin.value("id").toString();
+        const auto version = drawerPlugin.value("available").toString();
+        closePluginDetails();
+        if (version.isEmpty())
+            pluginAction("plugin-open", id);
+        else
+            pluginAction("plugin-install", id, {version});
+    });
+    connect(drawerRemove, &QPushButton::clicked, this, [this] {
+        confirmUninstall(drawerPlugin.value("id").toString(), drawerPlugin.value("name").toString());
+    });
+
+    const auto changeView = [this] {
+        removedPlugins.clear();
+        renderPlugins(true);
+    };
+    connect(filter, &QTabBar::currentChanged, this, changeView);
+    connect(search, &QLineEdit::textChanged, this, changeView);
+    connect(reload, &QPushButton::clicked, this, &ReleasePage::refresh);
+    connect(emptyAction, &QPushButton::clicked, this, [this] {
+        if (!search->text().trimmed().isEmpty())
+        {
+            search->clear();
+            search->setFocus();
+        }
+        else if (filter->currentIndex() == 1)
+        {
+            filter->setCurrentIndex(0);
+            filter->setFocus();
+        }
+        else
+            refresh();
+    });
+    renderPlugins();
 }
 
 void ReleasePage::activate()
 {
     if (helper().isEmpty())
-    {
-        message(pluginStatus, "请使用安装版打开插件中心。");
         return;
-    }
-    if (!pluginProcess)
-        refresh(true);
+    if (!pluginProcess && !drawerOpen)
+        refresh();
 }
 
-QProcess *ReleasePage::run(const QStringList &args, QLabel *status, QProgressBar *progress, Completion done)
+ReleasePage::~ReleasePage()
+{
+    for (auto *process : findChildren<QProcess *>(QString{}, Qt::FindDirectChildrenOnly))
+        disconnect(process, nullptr, this, nullptr);
+}
+
+QProcess *ReleasePage::run(const QStringList &args, Completion done, Progress progress)
 {
     auto *process = new QProcess(this);
     process->setProgram(helper());
@@ -113,31 +494,23 @@ QProcess *ReleasePage::run(const QStringList &args, QLabel *status, QProgressBar
         while (process->canReadLine())
         {
             const auto response = QJsonDocument::fromJson(process->readLine()).object();
-            if (response.value("progress").toDouble(-1) >= 0)
+            if (response.value("progress").toDouble(-1) >= 0 || !response.value("phase").toString().isEmpty())
             {
                 if (progress)
-                {
-                    progress->show();
-                    progress->setValue(qRound(response.value("progress").toDouble() * 100));
-                }
+                    progress(response);
             }
             else if (response.contains("ok"))
                 process->setProperty("result", response.toVariantMap());
         }
     };
-    auto complete = [this, process, status, progress, done = std::move(done), drain]() {
+    auto complete = [this, process, done = std::move(done), drain]() {
         if (process->property("completed").toBool())
             return;
         process->setProperty("completed", true);
         drain();
         auto response = QJsonObject::fromVariantMap(process->property("result").toMap());
-        if (process->property("cancelled").toBool())
-            response = {{"ok", false}, {"message", "下载已取消。"}};
-        else if (response.isEmpty())
-            response = {{"ok", false}, {"message", "无法启动发布助手，请修复或重新安装屏幕工具。"}};
-        if (progress)
-            progress->hide();
-        message(status, response.value("message").toString());
+        if (response.isEmpty())
+            response = {{"ok", false}, {"message", "无法启动插件与更新助手，请重新打开简助手后重试。"}};
         if (pluginProcess == process)
             pluginProcess = nullptr;
         process->deleteLater();
@@ -153,148 +526,527 @@ QProcess *ReleasePage::run(const QStringList &args, QLabel *status, QProgressBar
     return process;
 }
 
-void ReleasePage::setPluginBusy(bool busy, bool canCancel)
+void ReleasePage::refresh()
 {
-    reload->setEnabled(!busy);
-    cancel->setVisible(busy && canCancel);
-    if (pluginBody)
-        pluginBody->setEnabled(!busy);
-}
-
-void ReleasePage::refresh(bool online)
-{
-    if (pluginProcess || helper().isEmpty())
+    if (pluginProcess || !activePlugin.isEmpty() || helper().isEmpty())
         return;
-    setPluginBusy(true);
-    message(pluginStatus, online ? "正在检查插件目录…" : "正在读取已安装插件…");
-    pluginProcess = run({"plugins", qApp->applicationVersion(), online ? "online" : "offline"},
-                        pluginStatus, nullptr, [this](const QJsonObject &response) {
-        setPluginBusy(false);
-        if (response.value("ok").toBool())
-        {
+    catalogLoading = true;
+    removedPlugins.clear();
+    message(catalogStatus, {});
+    pluginProcess = run({"plugins", qApp->applicationVersion(), "online"}, [this](const QJsonObject &response) {
+        catalogLoading = false;
+        hasCatalog = true;
+        const bool ok = response.value("ok").toBool();
+        const auto text = response.value("message").toString();
+        catalogUnavailable = !ok || !text.isEmpty();
+        if (ok)
             plugins = response.value("plugins").toArray();
-            renderPlugins();
-        }
+        message(catalogStatus, text);
+        renderPlugins();
     });
+    renderPlugins();
 }
 
-void ReleasePage::renderPlugins()
+void ReleasePage::renderPlugins(bool resetScroll)
 {
-    if (auto *old = pluginScroll->takeWidget())
-        old->deleteLater();
-    pluginBody = new QWidget;
-    auto *layout = new QVBoxLayout(pluginBody);
-    layout->setContentsMargins(0, 0, 5, 0);
-    layout->setSpacing(10);
-    int shown = 0;
+    const int scrollPosition = pluginScroll->verticalScrollBar()->value();
+    cardControls.clear();
+    while (auto *item = pluginGrid->takeAt(0))
+    {
+        delete item->widget();
+        delete item;
+    }
+    pluginCards.clear();
+    pluginColumns = 0;
+    const QString query = search->text().simplified();
+    const QStringList terms = query.split(' ', Qt::SkipEmptyParts);
+    const bool installedOnly = filter->currentIndex() == 1;
+    int installedCount = 0;
+    auto addVisibleCard = [&](const QJsonObject &plugin) {
+        QStringList fields;
+        for (const auto *field : {"name", "category", "description", "id"})
+            fields.append(plugin.value(field).toString());
+        const auto searchable = fields.join(' ');
+        if (std::all_of(terms.begin(), terms.end(), [&searchable](const QString &term) {
+                return searchable.contains(term, Qt::CaseInsensitive);
+            }))
+            pluginCards.append(makePluginCard(plugin));
+    };
+    QSet<QString> represented;
     for (const auto &item : plugins)
     {
         const auto plugin = item.toObject();
-        const auto id = plugin.value("id").toString();
-        const auto installed = plugin.value("installed").toString();
-        const auto available = plugin.value("available").toString();
-        const auto required = plugin.value("required").toString();
-        if (filter->currentIndex() == 1 && installed.isEmpty())
+        const bool installed = !plugin.value("installed").toString().isEmpty();
+        if (installed)
+            ++installedCount;
+        if (installedOnly && !installed)
             continue;
-        ++shown;
-        auto *card = new QFrame;
-        card->setObjectName("card");
-        auto *row = new QHBoxLayout(card);
-        row->setContentsMargins(14, 10, 12, 10);
-        auto *info = new QVBoxLayout;
-        info->addWidget(label(plugin.value("name").toString(), "cardName"));
-        info->addWidget(label(plugin.value("description").toString()));
-        QString details = plugin.value("category").toString();
-        if (!installed.isEmpty())
-            details += "  ·  已安装 " + installed;
-        if (!available.isEmpty())
-            details += "  ·  " + available + " / " + sizeLabel(plugin.value("size").toInteger());
-        if (!required.isEmpty())
-            details += "  ·  适用主程序 " + required;
-        info->addWidget(label(details, "muted"));
-        row->addLayout(info, 1);
-        if (plugin.value("canOpen").toBool())
-        {
-            auto *open = new QPushButton("打开");
-            connect(open, &QPushButton::clicked, this, [this, id] { pluginAction("plugin-open", id); });
-            row->addWidget(open);
-        }
-        if (!available.isEmpty())
-        {
-            const auto action = installed.isEmpty() ? QString("下载") :
-                (plugin.value("rollback").toBool() ? QString("回退") : QString("更新"));
-            auto *download = new QPushButton(action);
-            connect(download, &QPushButton::clicked, this, [this, id, available] { pluginAction("plugin-install", id, {available}); });
-            row->addWidget(download);
-        }
-        if (!installed.isEmpty())
-        {
-            auto *remove = new QPushButton("卸载");
-            connect(remove, &QPushButton::clicked, this, [this, id] {
-                QMessageBox box(QMessageBox::Question, "卸载插件", "卸载所选插件？", QMessageBox::Yes | QMessageBox::Cancel, this);
-                auto *clear = new QCheckBox("同时删除该插件的设置和数据");
-                box.setCheckBox(clear);
-                box.setDefaultButton(QMessageBox::Cancel);
-                if (box.exec() == QMessageBox::Yes)
-                    pluginAction("plugin-uninstall", id, {clear->isChecked() ? "remove" : "keep"});
-            });
-            row->addWidget(remove);
-        }
-        layout->addWidget(card);
+        represented.insert(plugin.value("id").toString());
+        addVisibleCard(plugin);
     }
-    if (!shown)
-        layout->addWidget(label(filter->currentIndex() == 1 ? "暂无已安装插件。" : "当前没有可显示的插件。"));
-    layout->addStretch();
-    pluginScroll->setWidget(pluginBody);
-    pluginBody->setEnabled(!pluginProcess);
+    for (auto it = removedPlugins.cbegin(); it != removedPlugins.cend(); ++it)
+        if (!represented.contains(it.key()))
+            addVisibleCard(it.value());
+    filter->setTabText(0, QString("全部插件  %1").arg(plugins.size()));
+    filter->setTabText(1, QString("已安装  %1").arg(installedCount));
+    pluginCount->setText(QString("找到 %1 个插件").arg(pluginCards.size()));
+    pluginCount->setVisible(hasCatalog && !query.isEmpty());
+    emptyState->setVisible(pluginCards.isEmpty());
+    QString title, detail, action;
+    if (helper().isEmpty())
+    {
+        title = "插件目录不可用";
+        detail = "请使用带插件中心的测试版或安装版。";
+    }
+    else if (catalogLoading)
+    {
+        title = "正在加载插件";
+        detail = "正在读取本机插件并连接插件目录。";
+    }
+    else if (!query.isEmpty())
+    {
+        title = "没有找到匹配的插件";
+        detail = "试试更短的名称或其他关键词。";
+        action = "清除搜索";
+    }
+    else if (installedOnly)
+    {
+        title = "还没有安装插件";
+        detail = "可以在全部插件中选择要添加的工具。";
+        action = "查看全部插件";
+    }
+    else if (catalogUnavailable)
+    {
+        title = "暂时无法获取插件";
+        detail = "请检查网络连接后刷新目录。";
+        action = "重新刷新";
+    }
+    else
+    {
+        title = "暂无可用插件";
+        detail = "有新插件发布后，可以在这里找到。";
+    }
+    emptyTitle->setText(title);
+    emptyDetail->setText(detail);
+    emptyAction->setText(action);
+    emptyAction->setVisible(!action.isEmpty());
+    arrangePluginCards();
+    pluginScroll->verticalScrollBar()->setValue(resetScroll ? 0 : scrollPosition);
+    updatePluginControls();
+    if (drawerOpen)
+    {
+        const auto id = drawerPlugin.value("id").toString();
+        auto latest = pluginRow(plugins, id);
+        if (latest.isEmpty())
+            latest = removedPlugins.value(id);
+        if (!latest.isEmpty())
+            showPluginDetails(latest);
+        else
+            closePluginDetails();
+    }
+}
+
+QWidget *ReleasePage::makePluginCard(const QJsonObject &plugin)
+{
+    const auto name = plugin.value("name").toString();
+    const auto id = plugin.value("id").toString();
+    const bool installed = !plugin.value("installed").toString().isEmpty();
+    const bool canOpen = plugin.value("canOpen").toBool();
+    const bool hasUpdate = installed && !plugin.value("available").toString().isEmpty();
+    auto *card = PanelStyle::surfaceCard();
+    card->setParent(pluginBody);
+    card->setObjectName("pluginTile");
+    card->setProperty("installed", installed);
+    auto *layers = new QGridLayout(card);
+    layers->setContentsMargins(0, 0, 0, 0);
+    auto *content = new QHBoxLayout;
+    content->setContentsMargins(9, 11, 9, 10);
+    content->setSpacing(7);
+    CardControls controls;
+    controls.name = name;
+    controls.canOpen = canOpen;
+    controls.details = pluginButton({});
+    controls.details->setObjectName("pluginCardTarget");
+    controls.details->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    controls.details->setAccessibleName("插件详情 " + name);
+    layers->addWidget(controls.details, 0, 0);
+    connect(controls.details, &QPushButton::clicked, this, [this, plugin] { showPluginDetails(plugin); });
+
+    controls.icon = new PluginIconButton(pluginGlyph(id), installed);
+    controls.icon->setAccessibleName((canOpen ? "打开 " : "查看详情 ") + name);
+    controls.icon->setToolTip(controls.icon->accessibleName());
+    content->addWidget(controls.icon, 0, Qt::AlignVCenter);
+    auto *identity = new QVBoxLayout;
+    identity->setSpacing(3);
+    auto *title = label(name, "cardName");
+    title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    title->setAttribute(Qt::WA_TransparentForMouseEvents);
+    identity->addWidget(title);
+    auto *category = label(plugin.value("category").toString(), "muted");
+    category->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    category->setAttribute(Qt::WA_TransparentForMouseEvents);
+    identity->addWidget(category);
+    controls.text = label({}, "pluginActivityText");
+    controls.text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    controls.text->setAttribute(Qt::WA_TransparentForMouseEvents);
+    identity->addWidget(controls.text);
+    content->addLayout(identity, 1);
+    controls.idleBadge = hasUpdate ? (plugin.value("rollback").toBool() ? "可回退" : "有更新") :
+                         installed ? "已下载" : "未下载";
+    controls.badge = new PluginStateButton;
+    controls.badge->setObjectName("pluginStateControl");
+    controls.badge->setCursor(Qt::PointingHandCursor);
+    controls.badge->setFocusPolicy(Qt::StrongFocus);
+    controls.badge->setFixedSize(34, 34);
+    controls.badge->setIconSize({20, 20});
+    content->addWidget(controls.badge, 0, Qt::AlignBottom);
+    layers->addLayout(content, 0, 0);
+    controls.details->lower();
+
+    connect(controls.badge, &QToolButton::clicked, this, [this, id, plugin] {
+        if (activePlugin == id && pluginProcess && activityByPlugin.value(id).cancel)
+        {
+            pluginProcess->write("cancel\n");
+            showPluginActivity(id, {"正在取消下载…", true, false, activityByPlugin.value(id).percent});
+            return;
+        }
+        showPluginDetails(plugin);
+    });
+    connect(controls.icon, &QToolButton::clicked, this, [this, canOpen, id, plugin] {
+        if (canOpen)
+            pluginAction("plugin-open", id);
+        else
+            showPluginDetails(plugin);
+    });
+    cardControls.insert(id, controls);
+    return card;
+}
+
+QRect ReleasePage::drawerBounds(bool open) const
+{
+    const QRect area = drawerLayer->rect();
+    const int extent = qMin(338, qMax(0, area.width() - 18));
+    return QRect(open ? area.width() - extent : area.width(), 0, extent, area.height());
+}
+
+void ReleasePage::showPluginDetails(const QJsonObject &plugin)
+{
+    if (catalogLoading)
+        return;
+    drawerPlugin = plugin;
+    const auto id = plugin.value("id").toString();
+    const auto installed = plugin.value("installed").toString();
+    const auto available = plugin.value("available").toString();
+    const auto required = plugin.value("required").toString();
+    const bool canOpen = plugin.value("canOpen").toBool();
+    const bool rollback = plugin.value("rollback").toBool();
+
+    drawerIcon->setPixmap(PanelStyle::icon(pluginGlyph(id), true).pixmap(QSize(52, 52), devicePixelRatioF()));
+    drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close, false,
+                             PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69")));
+    drawerName->setText(plugin.value("name").toString());
+    drawerDescription->setText(plugin.value("description").toString());
+    QStringList version;
+    if (!installed.isEmpty())
+        version << "当前版本 " + installed;
+    if (!available.isEmpty())
+        version << (installed.isEmpty() ? "可用版本 " : rollback ? "可回退至 " : "可更新至 ") + available
+                << sizeLabel(plugin.value("size").toInteger());
+    if (!required.isEmpty())
+        version << "适用主程序 " + required;
+    message(drawerVersion, version.join("  ·  "));
+    const auto notes = plugin.value("notes").toString().trimmed();
+    drawerNotesHeading->setText(installed.isEmpty() ? "版本说明" : "新版本说明");
+    drawerNotesHeading->setVisible(!available.isEmpty());
+    message(drawerNotes, available.isEmpty() ? QString{} :
+                         notes.isEmpty() ? "暂无版本说明。" : notes);
+    drawerAction->setVisible(!available.isEmpty() || canOpen);
+    drawerAction->setText(available.isEmpty() ? "打开插件" : installed.isEmpty() ? "下载安装" :
+                          rollback ? "回退版本" : "更新插件");
+    drawerRemove->setVisible(!installed.isEmpty());
+    drawerAction->setEnabled(activePlugin.isEmpty());
+    drawerRemove->setEnabled(activePlugin.isEmpty());
+    if (drawerOpen)
+        return;
+
+    const bool alreadyVisible = drawerLayer->isVisible();
+    drawerMotion->stop();
+    previousDrawerFocus = QApplication::focusWidget();
+    drawerOpen = true;
+    drawerLayer->setGeometry(rect());
+    if (!alreadyVisible)
+        drawer->setGeometry(drawerBounds(false));
+    drawerLayer->show();
+    drawerLayer->raise();
+    drawer->raise();
+    drawerClose->setFocus();
+    catalogView->setEnabled(false);
+    if (!PanelStyle::motionEnabled())
+        drawer->setGeometry(drawerBounds(true));
+    else
+    {
+        drawerMotion->setStartValue(drawer->geometry());
+        drawerMotion->setEndValue(drawerBounds(true));
+        drawerMotion->start();
+    }
+}
+
+void ReleasePage::closePluginDetails()
+{
+    if (!drawerOpen)
+        return;
+    drawerOpen = false;
+    drawerMotion->stop();
+    if (PanelStyle::motionEnabled())
+    {
+        drawerMotion->setStartValue(drawer->geometry());
+        drawerMotion->setEndValue(drawerBounds(false));
+        drawerMotion->start();
+    }
+    else
+    {
+        drawerLayer->hide();
+        catalogView->setEnabled(true);
+        if (previousDrawerFocus && previousDrawerFocus->isEnabled())
+            previousDrawerFocus->setFocus();
+        else
+            search->setFocus();
+    }
+}
+
+void ReleasePage::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (drawerMotion)
+    {
+        drawerLayer->setGeometry(rect());
+        const auto end = drawerBounds(drawerOpen);
+        if (drawerMotion->state() == QAbstractAnimation::Running)
+            drawerMotion->setEndValue(end);
+        else
+            drawer->setGeometry(end);
+    }
+}
+
+void ReleasePage::confirmUninstall(const QString &id, const QString &name)
+{
+    QMessageBox box(QMessageBox::Question, "卸载插件", QString("卸载「%1」？").arg(name),
+                    QMessageBox::NoButton, this);
+    box.setTextFormat(Qt::PlainText);
+    PanelStyle::styleDialog(box);
+    box.setInformativeText("默认保留该插件的设置和数据。");
+    auto *confirm = box.addButton("卸载", QMessageBox::AcceptRole);
+    confirm->setProperty("destructive", true);
+    auto *cancel = box.addButton("取消", QMessageBox::RejectRole);
+    auto *clear = new QCheckBox("同时删除设置和数据");
+    box.setCheckBox(clear);
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    if (box.clickedButton() == confirm)
+    {
+        closePluginDetails();
+        pluginAction("plugin-uninstall", id, {clear->isChecked() ? "remove" : "keep"});
+    }
+}
+
+void ReleasePage::arrangePluginCards()
+{
+    // Keep the column count stable as the vertical scrollbar appears or disappears.
+    const int columns = qBound(1, (pluginScroll->width() - 16) / 223, 4);
+    if (pluginColumns == columns)
+        return;
+    pluginColumns = columns;
+    while (auto *item = pluginGrid->takeAt(0))
+        delete item;
+    for (int column = 0; column < 4; ++column)
+        pluginGrid->setColumnStretch(column, column < columns ? 1 : 0);
+    for (int index = 0; index < pluginCards.size(); ++index)
+        pluginGrid->addWidget(pluginCards[index], index / columns, index % columns, Qt::AlignTop);
+}
+
+bool ReleasePage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == pluginScroll->viewport() && event->type() == QEvent::Resize && pluginGrid)
+        arrangePluginCards();
+    return QWidget::eventFilter(watched, event);
+}
+
+void ReleasePage::showPluginActivity(const QString &id, Activity activity)
+{
+    const bool changed = activityByPlugin.value(id).text != activity.text;
+    activityByPlugin.insert(id, std::move(activity));
+    updatePluginCard(id);
+    if (changed && cardControls.contains(id) && !activityByPlugin.value(id).text.isEmpty())
+    {
+        QAccessibleEvent update(cardControls.value(id).text, QAccessible::Alert);
+        QAccessible::updateAccessibility(&update);
+    }
+}
+
+void ReleasePage::updatePluginControls()
+{
+    const bool busy = catalogLoading || !activePlugin.isEmpty();
+    reload->setEnabled(!busy && !helper().isEmpty());
+    reload->setText(catalogLoading && hasCatalog ? "正在刷新…" : "刷新目录");
+    catalogSpinner->setVisible(catalogLoading && hasCatalog && !pluginCards.isEmpty());
+    initialSpinner->setVisible(catalogLoading && pluginCards.isEmpty());
+    emptyAction->setEnabled(!catalogLoading);
+    drawerAction->setEnabled(!busy);
+    drawerRemove->setEnabled(!busy);
+    for (auto it = cardControls.cbegin(); it != cardControls.cend(); ++it)
+        updatePluginCard(it.key());
+}
+
+void ReleasePage::updatePluginCard(const QString &id)
+{
+    const auto it = cardControls.constFind(id);
+    if (it == cardControls.cend())
+        return;
+    const auto activity = activityByPlugin.value(id);
+    it->details->setEnabled(!catalogLoading);
+    it->icon->setEnabled(!catalogLoading && (!it->canOpen || activePlugin.isEmpty()));
+    it->badge->setEnabled(!catalogLoading);
+    using PanelStyle::Glyph;
+    const auto label = activity.cancel ? QString("取消下载") : it->idleBadge;
+    const auto intent = activity.cancel ? "取消下载 " + it->name : "查看 " + it->name + " 详情";
+    if (it->badge->accessibleDescription() != label)
+    {
+        const bool publishedUpdate = label == "有更新" || label == "可回退";
+        const bool actionable = publishedUpdate || activity.cancel;
+        const auto glyph = activity.cancel ? Glyph::Close : publishedUpdate ? Glyph::Refresh :
+                           label == "已下载" ? Glyph::Check : Glyph::Download;
+        it->badge->setStatusGlyph(glyph, actionable || label == "已下载");
+        it->badge->setAccessibleDescription(label);
+        it->badge->setAccessibleName(intent);
+        it->badge->setToolTip(activity.cancel ? label : label + " · " + intent);
+        it->badge->setProperty("accented", actionable);
+        it->badge->style()->unpolish(it->badge);
+        it->badge->style()->polish(it->badge);
+        it->badge->update();
+    }
+    it->text->setText(activity.text);
+    it->text->setVisible(!activity.text.isEmpty());
+    it->details->setToolTip(activity.text.isEmpty() ? it->details->accessibleName() : activity.text);
+    it->icon->setAccessibleDescription(activity.percent < 0 ? activity.text :
+                                       activity.text + " " + QString::number(activity.percent) + '%');
+    it->icon->setActivity(activity.busy, activity.percent);
 }
 
 void ReleasePage::pluginAction(const QString &command, const QString &id, const QStringList &extra)
 {
-    if (pluginProcess)
+    if (pluginProcess || !activePlugin.isEmpty())
         return;
     if (auto *existing = openProcesses.value(id))
     {
         if (command == "plugin-open")
             focusProcess(existing->processId());
         else
-            message(pluginStatus, "请先关闭插件窗口。");
+            showPluginActivity(id, {"请先关闭插件窗口。"});
         return;
     }
     const bool install = command == "plugin-install";
-    setPluginBusy(true, install);
-    message(pluginStatus, install ? "正在下载并校验插件…" : "正在处理插件…");
-    if (install)
-    {
-        pluginProgress->setValue(0);
-        pluginProgress->show();
-    }
+    const bool uninstall = command == "plugin-uninstall";
+    activePlugin = id;
+    removedPlugins.remove(id);
+    showPluginActivity(id, {install ? "正在准备下载…" :
+                            uninstall ? "正在卸载插件…" : "正在打开插件…", true});
+    updatePluginControls();
     pluginProcess = run(QStringList{command, qApp->applicationVersion(), id} + extra,
-                        pluginStatus, install ? pluginProgress : nullptr, [this, command, id](const QJsonObject &response) {
-        setPluginBusy(false);
+                        [this, install, uninstall, id, version = extra.value(0)](const QJsonObject &response) {
+        const auto text = response.value("message").toString();
         if (!response.value("ok").toBool())
+        {
+            activePlugin.clear();
+            showPluginActivity(id, {text.isEmpty() ? "插件操作失败，请重试。" : text});
+            updatePluginControls();
             return;
-        if (command == "plugin-open")
-            openPlugin(id, response);
+        }
+        if (install || uninstall)
+            refreshAfterAction(id, uninstall, version);
         else
-            refresh(true);
+            openPlugin(id, response);
+    }, [this, id, install](const QJsonObject &response) {
+        if (!install || activityByPlugin.value(id).text == "正在取消下载…")
+            return;
+        const double progress = response.value("progress").toDouble(-1);
+        const auto phase = response.value("phase").toString();
+        if (phase == "install" || progress >= 1.0)
+            showPluginActivity(id, {"校验安装…", true, false, 100});
+        else
+            showPluginActivity(id, {"下载中…", true, phase == "download",
+                                    progress < 0 ? -1 : qMin(99, qRound(progress * 100))});
+    });
+}
+
+void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QString &version)
+{
+    showPluginActivity(id, {"同步状态…", true, false, activityByPlugin.value(id).percent});
+    pluginProcess = run({"plugins", qApp->applicationVersion(), "online"},
+                        [this, id, uninstall, version](const QJsonObject &response) {
+        auto fallback = pluginRow(plugins, id);
+        const bool updating = !fallback.value("installed").toString().isEmpty();
+        const bool rollback = fallback.value("rollback").toBool();
+        for (const auto *field : {"installed", "available", "required", "rollback", "size", "notes"})
+            fallback.remove(field);
+        fallback.insert("canOpen", !uninstall);
+        if (!uninstall)
+            fallback.insert("installed", version);
+
+        const auto latest = response.value("plugins").toArray();
+        const auto refreshed = pluginRow(latest, id);
+        if (response.value("ok").toBool() && response.value("message").toString().isEmpty())
+            plugins = latest;
+        else
+        {
+            // Keep the existing online catalog if refreshing it failed after changing local state.
+            for (qsizetype i = 0; i < plugins.size(); ++i)
+                if (plugins.at(i).toObject().value("id").toString() == id)
+                {
+                    plugins.replace(i, refreshed.isEmpty() ? fallback : refreshed);
+                    break;
+                }
+        }
+        if (uninstall)
+            removedPlugins.insert(id, filter->currentIndex() == 1 ? fallback :
+                                  refreshed.isEmpty() ? fallback : refreshed);
+        activePlugin.clear();
+        const QString result = uninstall ? "已卸载" : rollback ? "回退完成" : updating ? "更新完成" : "安装完成";
+        showPluginActivity(id, {result});
+        renderPlugins();
     });
 }
 
 void ReleasePage::openPlugin(const QString &id, const QJsonObject &response)
 {
     const auto program = response.value("program").toString();
+    const auto version = response.value("version").toString(pluginRow(plugins, id).value("installed").toString());
+    const QString theme = PanelStyle::darkTheme() ? "dark" : "light";
     auto *process = new QProcess(qApp);
     openProcesses.insert(id, process);
-    process->setProgram(program);
-    process->setArguments({"--data-dir", response.value("dataDir").toString(), "--theme",
-                           PanelStyle::darkTheme() ? "dark" : "light"});
-    process->setWorkingDirectory(QFileInfo(program).absolutePath());
+    if (usesBuiltinPluginWindow(id, version))
+    {
+        process->setProgram(QCoreApplication::applicationFilePath());
+        process->setArguments({"--builtin-plugin", id, theme});
+    }
+    else
+    {
+        process->setProgram(program);
+        process->setArguments({"--data-dir", response.value("dataDir").toString(), "--theme", theme});
+        process->setWorkingDirectory(QFileInfo(program).absolutePath());
+    }
+    connect(process, &QProcess::started, this, [this, id] {
+        activePlugin.clear();
+        showPluginActivity(id, {});
+        updatePluginControls();
+    });
     connect(process, &QProcess::errorOccurred, this, [this, id, process](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
         {
             openProcesses.remove(id);
-            message(pluginStatus, "无法启动插件。");
+            activePlugin.clear();
+            showPluginActivity(id, {"无法启动插件。"});
+            updatePluginControls();
             process->deleteLater();
         }
     });
@@ -302,7 +1054,7 @@ void ReleasePage::openPlugin(const QString &id, const QJsonObject &response)
             [this, id, process](int code, QProcess::ExitStatus result) {
         openProcesses.remove(id);
         if (result != QProcess::NormalExit || code != 0)
-            message(pluginStatus, "插件异常退出。");
+            showPluginActivity(id, {"插件异常退出。"});
         process->deleteLater();
     });
     process->start();
@@ -321,11 +1073,16 @@ void ReleasePage::addAbout(QVBoxLayout *layout)
     content->addWidget(automatic);
     updateDescription = label({});
     updateStatus = label({});
+    updateSpinner = PanelStyle::activityIndicator();
+    updateSpinner->hide();
     updateProgress = new QProgressBar;
     updateProgress->hide();
     updateProgress->setAccessibleName("更新下载进度");
     content->addWidget(updateDescription);
-    content->addWidget(updateStatus);
+    auto *feedback = new QHBoxLayout;
+    feedback->addWidget(updateSpinner);
+    feedback->addWidget(updateStatus, 1);
+    content->addLayout(feedback);
     content->addWidget(updateProgress);
     auto *buttons = new QHBoxLayout;
     checkButton = new QPushButton("检查更新");
@@ -338,7 +1095,7 @@ void ReleasePage::addAbout(QVBoxLayout *layout)
     layout->addWidget(card);
     connect(checkButton, &QPushButton::clicked, this, [this] { checkUpdate(); });
     connect(applyButton, &QPushButton::clicked, this, [this] { updateAction(); });
-    if (helper().isEmpty())
+    if (!qEnvironmentVariableIsSet("DESKTOOLS_INSTALLED") || helper().isEmpty())
     {
         checkButton->setEnabled(false);
         automatic->setEnabled(false);
@@ -360,9 +1117,12 @@ void ReleasePage::checkUpdate(bool automatic)
         return;
     checkButton->setEnabled(false);
     applyButton->setEnabled(false);
+    updateSpinner->show();
     if (!automatic)
         message(updateStatus, "正在检查更新…");
-    run({"check"}, updateStatus, nullptr, [this, automatic](const QJsonObject &response) {
+    run({"check"}, [this, automatic](const QJsonObject &response) {
+        updateSpinner->hide();
+        message(updateStatus, response.value("message").toString());
         checkButton->setEnabled(true);
         applyButton->setEnabled(true);
         if (!response.value("ok").toBool())
@@ -370,7 +1130,7 @@ void ReleasePage::checkUpdate(bool automatic)
         settings.setValue("updates/lastCheck", QDate::currentDate());
         showUpdate(response);
         if (automatic && !response.value("version").toString().isEmpty())
-            notify("屏幕工具有新版本，可在「设置 → 关于」中查看。");
+            notify("简助手有新版本，可在「设置 → 关于」中查看。");
     });
 }
 
@@ -414,16 +1174,18 @@ void ReleasePage::updateAction()
     }
     if (pendingUpdate.value("ready").toBool())
     {
-        if (QMessageBox::question(this, "安装更新", "现在重启屏幕工具并安装更新？") == QMessageBox::Yes && !restart())
+        if (PanelStyle::confirm(this, "安装更新", "现在重启简助手并安装更新？", "重启并安装") && !restart())
             message(updateStatus, "请完成当前截图、录制或关闭插件窗口后，再试一次。");
         return;
     }
     checkButton->setEnabled(false);
     applyButton->setEnabled(false);
-    updateProgress->setValue(0);
-    updateProgress->show();
+    updateSpinner->show();
     message(updateStatus, "正在下载并校验更新…");
-    run({"prepare"}, updateStatus, updateProgress, [this](const QJsonObject &response) {
+    run({"prepare"}, [this](const QJsonObject &response) {
+        updateProgress->hide();
+        updateSpinner->hide();
+        message(updateStatus, response.value("message").toString());
         checkButton->setEnabled(true);
         applyButton->setEnabled(true);
         if (response.value("ok").toBool())
@@ -432,6 +1194,9 @@ void ReleasePage::updateAction()
             if (response.value("ready").toBool())
                 message(updateStatus, "更新已准备好，可以重启安装。");
         }
+    }, [this](const QJsonObject &progress) {
+        updateProgress->setValue(qBound(0, qRound(progress.value("progress").toDouble() * 100), 100));
+        updateProgress->show();
     });
 }
 

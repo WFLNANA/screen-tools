@@ -6,8 +6,8 @@ public sealed record Asset(string Path, string Sha256, long Size);
 public sealed record PayloadFile(string Path, string Sha256, long Size, long DownloadSize = 0);
 public sealed record ToolRelease(string Version, int MinBootstrap, string Notes, PayloadFile[] Files, Asset? Installer = null);
 public sealed record PluginRelease(string Id, string Version, string Entry, string MinHost, string? MaxHost,
-    PayloadFile[] Files, Asset Package, int Protocol = 1);
-public sealed record PluginVersion(string Version, string MinHost, string? MaxHost, long Size, Asset Manifest);
+    PayloadFile[] Files, Asset Package, int Protocol = 1, string? Notes = null);
+public sealed record PluginVersion(string Version, string MinHost, string? MaxHost, long Size, Asset Manifest, string? Notes = null);
 public sealed record PluginListing(string Id, string Name, string Description, string Category, int Order,
     PluginVersion[] Versions, string? RollbackTo = null, string[]? RollbackFrom = null, Asset? Icon = null);
 public sealed record PluginCatalog(PluginListing[] Plugins);
@@ -18,11 +18,11 @@ public sealed record Trust(string Origin, string ArtifactKey, string CatalogKey,
 public sealed record InstallState(string Current, string? Previous = null, string? Pending = null);
 public sealed record PluginLocal(PluginListing Listing, PluginRelease Manifest);
 public sealed record PluginRow(string Id, string Name, string Description, string Category, long Size,
-    string? Installed, string? Available, string? Required, bool CanOpen, bool Rollback);
+    string? Installed, string? Available, string? Required, bool CanOpen, bool Rollback, string? Notes = null);
 public sealed record Response(bool Ok = true, string? Message = null, string? Current = null,
     string? Version = null, string? Notes = null, long Download = 0, string? Installer = null,
     bool Ready = false, PluginRow[]? Plugins = null, string? Program = null, string? DataDir = null,
-    string[]? Incompatible = null, double Progress = -1);
+    string[]? Incompatible = null, double Progress = -1, string? Phase = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(Asset))]

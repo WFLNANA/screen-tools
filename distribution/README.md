@@ -1,10 +1,12 @@
-# 屏幕工具发布与维护
+# 简助手发布与维护
 
 适用于 Windows x64 安装版及 Linux x64 发布后台。客户端从固定 HTTPS 地址获取签名目录。安装包、更新对象、插件包和后台分别由各自的构建命令输出。
 
 ## Windows 构建
 
-安装 VS 2022 或 VS 2026 的 x64 C++ 工作负载、CMake、Qt 6.8.3 MSVC x64、FFmpeg、Python、PowerShell 7、.NET 10 SDK、Inno Setup 6 和 Windows SignTool。便携版沿用 `build.ps1`，安装版使用同一份 Qt 暂存目录。
+安装 VS 2022 或 VS 2026 的 x64 C++ 工作负载、CMake、Qt 6.8.3 MSVC x64、FFmpeg、Python、PowerShell 7、.NET 10 SDK、Inno Setup 6 和 Windows SignTool。若 Inno Setup 缺少 `Languages/ChineseSimplified.isl`，从[官方语言文件页面](https://jrsoftware.org/inno-setup/translations)取得简体中文语言文件，用 `-InnoChinese` 指定路径。
+
+便携版和安装版使用同一份 Qt 暂存目录。构建时传入 `-ReleaseTrust` 会给便携版加入插件助手和发布公钥配置，便携版的插件存放在 `%LOCALAPPDATA%\DeskTools\Portable`。
 
 先在仓库以外生成两套信任材料。产物私钥保留在受控构建机，服务器使用产物公钥和独立的目录私钥。以下为从仓库根目录执行的命令。
 
@@ -28,7 +30,8 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
   -ArtifactKey C:\DeskToolsRelease\artifact.key.pem -NotesFile C:\DeskToolsRelease\notes.txt -Development
 
 ./distribution/build-plugins.ps1 -Version 1.0.0 -MinHost 1.0.0 `
-  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem
+  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem `
+  -NotesFile C:\DeskToolsRelease\plugin-notes.txt
 ```
 
 工具发布包 `DeskTools-<版本>-release.zip` 在后台「工具版本」上传。插件分别上传 `plugins/<ID>/<版本>/manifest.json` 和 `plugin.zip`，并创建同 ID 的插件目录条目。可以在不同的构建中复用同一个发布目录，使相同的更新对象只保存一次。已经验证的版本号对应固定构建，重发改动使用新版本号。

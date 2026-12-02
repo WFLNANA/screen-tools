@@ -1,8 +1,12 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
+
+[assembly: AssemblyTitle("简助手")]
+[assembly: AssemblyProduct("简助手")]
 
 internal static class InstalledLauncher
 {
@@ -29,8 +33,8 @@ internal static class InstalledLauncher
         }
         catch (Exception ex)
         {
-            MessageBox.Show("无法启动屏幕工具，请尝试运行安装程序修复。\n" + ex.Message,
-                "屏幕工具", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("无法启动简助手，请尝试运行安装程序修复。\n" + ex.Message,
+                "简助手", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

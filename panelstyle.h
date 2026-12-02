@@ -24,7 +24,12 @@ enum class Glyph
     Panel,
     Activity,
     Device,
-    Network
+    Network,
+    Search,
+    Rename,
+    Download,
+    Check,
+    Refresh
 };
 QIcon icon(Glyph glyph, bool tile = false, QColor ink = {});
 QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut = {});
@@ -43,6 +48,12 @@ void roundWindow(QWidget &widget, int radius);
 QScreen *controlScreen(const QWidget &trigger);
 QRect controlPopupBounds(const QWidget &anchor, QSize desired, const QScreen &screen);
 QComboBox *choiceBox();
+QTabBar *sectionTabs();
+QWidget *activityIndicator();
+void styleDialog(QDialog &dialog);
+void information(QWidget *parent, const QString &title, const QString &text,
+                 QMessageBox::Icon icon = QMessageBox::Information);
+bool confirm(QWidget *parent, const QString &title, const QString &text, const QString &action);
 
 class TitleBar : public QWidget
 {

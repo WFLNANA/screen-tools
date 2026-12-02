@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$ArtifactKey,
     [string]$Version = '1.0.0',
     [string]$MinHost = '1.0.0',
+    [string]$NotesFile,
     [string]$Dotnet = 'dotnet',
     [string]$BuildDir = (Join-Path $env:LOCALAPPDATA 'DeskToolsBuild/plugins'),
     [string]$CertificateThumbprint,
@@ -28,11 +29,14 @@ $references = @('mscorlib','System','System.Core','System.Drawing','System.Windo
     "/reference:$(Join-Path $refs "$_.dll")"
 }
 $staging = Join-Path $BuildDir ([guid]::NewGuid().ToString('n'))
+$icon = Join-Path $distribution '../package/app.ico'
+$notes = @()
+if ($NotesFile) { $notes += (Resolve-Path -LiteralPath $NotesFile).Path }
 foreach ($plugin in @(@{Id='batch-rename'; Name='RenameFiles'}, @{Id='file-search'; Name='FileSearch'})) {
     $directory = Join-Path $staging $plugin.Id
     $null = New-Item -ItemType Directory -Path $directory -Force
     $exe = Join-Path $directory ($plugin.Name + '.exe')
-    & $Dotnet $compiler /noconfig /nologo /nostdlib+ /optimize+ /target:winexe /platform:x64 "/out:$exe" @references (Join-Path $distribution 'Plugins/PluginWindow.cs') (Join-Path $distribution ('Plugins/' + $plugin.Name + '.cs'))
+    & $Dotnet $compiler /noconfig /nologo /nostdlib+ /optimize+ /target:winexe /platform:x64 "/out:$exe" "/win32icon:$icon" @references (Join-Path $distribution 'Plugins/PluginWindow.cs') (Join-Path $distribution ('Plugins/' + $plugin.Name + '.cs'))
     if ($LASTEXITCODE) { throw "Could not build $($plugin.Id)" }
     if ($CertificateThumbprint) {
         if (!$SignTool) { throw 'SignTool is required with a signing certificate' }
@@ -42,6 +46,6 @@ foreach ($plugin in @(@{Id='batch-rename'; Name='RenameFiles'}, @{Id='file-searc
     @{
         id=$plugin.Id; version=$Version; entry=($plugin.Name + '.exe'); minHost=$MinHost; protocol=1
     } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'plugin.json') -Encoding utf8
-    & $Dotnet $cli pack-plugin $directory $repo $plugin.Id $Version ($plugin.Name + '.exe') $MinHost '-' $artifact
+    & $Dotnet $cli pack-plugin $directory $repo $plugin.Id $Version ($plugin.Name + '.exe') $MinHost '-' $artifact @notes
     if ($LASTEXITCODE) { throw "Could not package $($plugin.Id)" }
 }

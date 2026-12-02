@@ -40,13 +40,13 @@ void previewRecording(const QString &path, QWidget *parent)
 {
     if (!QFileInfo(path).isFile())
     {
-        QMessageBox::information(parent, "录制预览", "录像文件已被移动或删除。");
+        PanelStyle::information(parent, "录制预览", "录像文件已被移动或删除。");
         return;
     }
     QDialog dlg(parent);
     dlg.setWindowTitle("录制预览");
     dlg.resize(728, 482);
-    dlg.setStyleSheet(PanelStyle::stylesheet());
+    PanelStyle::styleDialog(dlg);
     auto *col = new QVBoxLayout(&dlg);
     col->setContentsMargins(18, 14, 18, 14);
     col->setSpacing(12);
