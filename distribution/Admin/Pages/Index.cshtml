@@ -135,6 +135,17 @@
 }
 @if (Model.Tab == "history")
 {
+    <section class="card">
+        <form class="form-grid" method="get" asp-page="/Index">
+            <input type="hidden" name="tab" value="history">
+            <label>起始日期 <input type="date" asp-for="From"></label>
+            <label>结束日期 <input type="date" asp-for="Through"></label>
+            <label>操作者 <input asp-for="Author" maxlength="64"></label>
+            <label>渠道 <select asp-for="PublishedChannel"><option value="">全部</option><option value="stable">稳定</option><option value="preview">预览</option></select></label>
+            <label>结果 <select asp-for="Outcome"><option value="">全部</option><option value="ok">成功</option><option value="error">失败</option></select></label>
+            <button>筛选记录</button>
+        </form>
+    </section>
     <section class="card"><div class="table-wrap"><table>
     <thead><tr><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">操作</th><th scope="col">目标</th><th scope="col">结果</th></tr></thead>
     <tbody>

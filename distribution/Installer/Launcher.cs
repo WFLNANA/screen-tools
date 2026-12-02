@@ -21,10 +21,9 @@ internal static class InstalledLauncher
             };
             using (var helper = Process.Start(start))
             {
-                var error = helper.StandardOutput.ReadToEnd();
                 helper.WaitForExit();
                 if (helper.ExitCode != 0)
-                    throw new InvalidOperationException(error);
+                    throw new InvalidOperationException(helper.StandardOutput.ReadLine());
                 return 0;
             }
         }

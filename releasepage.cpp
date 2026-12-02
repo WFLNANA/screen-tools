@@ -224,7 +224,7 @@ void ReleasePage::renderPlugins()
             const auto action = installed.isEmpty() ? QString("下载") :
                 (plugin.value("rollback").toBool() ? QString("回退") : QString("更新"));
             auto *download = new QPushButton(action);
-            connect(download, &QPushButton::clicked, this, [this, id] { pluginAction("plugin-install", id); });
+            connect(download, &QPushButton::clicked, this, [this, id, available] { pluginAction("plugin-install", id, {available}); });
             row->addWidget(download);
         }
         if (!installed.isEmpty())
@@ -346,7 +346,7 @@ void ReleasePage::addAbout(QVBoxLayout *layout)
         return;
     }
     if (qEnvironmentVariableIsSet("DESKTOOLS_UPDATE_FAILED"))
-        message(updateStatus, "新版启动失败，已恢复到上一个版本。");
+        message(updateStatus, "更新未完成，已保留上一个可用版本。");
     QTimer::singleShot(4500, this, [this] {
         if (settings.value("updates/automatic", true).toBool() &&
             settings.value("updates/lastCheck").toDate() != QDate::currentDate())

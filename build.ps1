@@ -103,7 +103,7 @@ if ($Setup) {
     $releaseFolder = Join-Path $ReleaseRepository "releases/$Version"
     $extra = if ($InnoChinese) { @('/DHasChinese', "/DChinesePath=$InnoChinese") } else { @() }
     & $InnoCompiler "/DBuildVersion=$Version" "/DAppStage=$stage" "/DOutputPath=$releaseFolder" `
-        "/DLauncherPath=$launcher" "/DHelperPath=$helper" "/DTrustPath=$ReleaseTrust" @extra (Join-Path $distribution 'Installer/Setup.iss')
+        "/DLauncherPath=$launcher" "/DHelperPath=$helper" "/DTrustPath=$ReleaseTrust" "/DInitialManifestPath=$(Join-Path $releaseFolder 'layout.json')" @extra (Join-Path $distribution 'Installer/Setup.iss')
     if ($LASTEXITCODE) { throw 'Inno Setup compilation failed' }
     $installer = Join-Path $releaseFolder "DeskTools-Setup-$Version-x64.exe"
     Sign-Binary $installer

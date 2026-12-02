@@ -13,7 +13,8 @@ public sealed record Artifact(string Kind, string Id, string Version, Asset Mani
     string? MinHost = null, string? MaxHost = null);
 public sealed record Operation(string Time, string User, string Action, string Target, string Result);
 public sealed record PluginChannel(string[] Versions, string? RollbackTo = null, string[]? RollbackFrom = null);
-public sealed record ChannelState(string? Tool, Dictionary<string, PluginChannel> Plugins, string[]? RollbackFrom = null);
+public sealed record ChannelState(string? Tool, Dictionary<string, PluginChannel> Plugins,
+    string[]? RollbackFrom = null, Dictionary<string, PluginEntry>? PublishedListings = null);
 public sealed record ChannelRecord(string Name, ChannelState State, DateTimeOffset? Expires, long Sequence);
 
 public sealed partial class ReleaseStore
@@ -128,8 +129,28 @@ public sealed partial class ReleaseStore
         row => Decode<Artifact>(row.GetString(0))).OrderBy(x => x.Kind).ThenBy(x => x.Id)
         .ThenByDescending(x => Version(x.Version)).ToArray();
 
-    public Operation[] History() => Rows("SELECT at,user,action,target,result FROM audit ORDER BY rowid DESC LIMIT 250",
-        row => new Operation(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4))).ToArray();
+    public Operation[] History(string? from, string? through, string? user, string? channel, string? result) =>
+        Rows("""
+            SELECT at,user,action,target,result FROM audit
+            WHERE ($0='' OR at >= $0) AND ($1='' OR at < $1) AND ($2='' OR user=$2)
+              AND ($3='' OR instr(target,$3 || '/')=1)
+              AND ($4='' OR ($4='ok' AND result='成功') OR ($4='error' AND result<>'成功'))
+            ORDER BY rowid DESC LIMIT 250
+            """, row => new Operation(row.GetString(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4)),
+            from ?? "", through ?? "", user ?? "", channel ?? "", result ?? "").ToArray();
+
+    public void Backup(string path)
+    {
+        var destination = Path.GetFullPath(path);
+        var relative = Path.GetRelativePath(PublicRoot, destination);
+        if (File.Exists(destination) || relative == "." ||
+            !(relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)))
+            throw new InvalidOperationException("请选择公开目录之外的新备份文件。");
+        using var source = Connect();
+        using var output = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destination }.ToString());
+        output.Open();
+        source.BackupDatabase(output);
+    }
 
     public void Log(string user, string action, string target, string result) =>
         Exec("INSERT INTO audit(at,user,action,target,result) VALUES($0,$1,$2,$3,$4)",

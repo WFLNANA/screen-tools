@@ -55,7 +55,7 @@ class Feed(SimpleHTTPRequestHandler):
         pass
 
 
-def checked_installation(temp, public, files, setup):
+def checked_installation(temp, public, files, setup, operator):
     app = temp / "client/App"
     shutil.copytree(agent.parent, app)
     installed_agent = app / agent.name
@@ -102,12 +102,22 @@ def checked_installation(temp, public, files, setup):
 
         # The fixture intentionally exits before acknowledging the new start.
         if os.name == "nt":
+            operator("tool-state", "stable", "withdraw", "1.1.0")
+            assert not result("apply", str(2**31 - 1), success=False)["ok"]
+            assert json.loads(state.read_text())["current"] == "1.0.0"
+            operator("publish-tool", "stable", "1.1.0")
             run(installed_agent, "apply", str(2**31 - 1))
             assert json.loads(state.read_text())["current"] == "1.0.0"
 
         rows = result("plugins", "1.0.0", "online")["plugins"]
         assert len(rows) == 1 and rows[0]["installed"] is None and rows[0]["available"] == "1.0.0"
-        result("plugin-install", "1.0.0", "sample")
+        result("plugin-install", "1.0.0", "sample", "1.0.0")
+        if os.name == "nt":
+            operator("publish-tool", "stable", "1.2.0")
+            assert result("prepare")["ready"]
+            run(installed_agent, "apply", str(2**31 - 1))
+            installation = json.loads(state.read_text())
+            assert installation == {"current": "1.2.0", "previous": "1.0.0", "pending": None}, installation
     finally:
         server.shutdown()
         server.server_close()
@@ -171,13 +181,17 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
     command = lambda *args, **kw: run(admin, "operator", *args, environment=environment, **kw)
     command("bootstrap", "admin", password)
 
-    for version in ("1.0.0", "1.1.0"):
+    for version in ("1.0.0", "1.1.0", "1.2.0"):
         stage = temp / version
         stage.mkdir()
         if os.name == "nt":
             fixture = stage / "fixture.cs"
-            fixture.write_text("internal static class App { static int Main() { return " +
-                               ("0" if version == "1.0.0" else "3") + "; } }")
+            start = "return 0;" if version == "1.0.0" else "return 3;"
+            if version == "1.2.0":
+                start = ('System.IO.File.WriteAllText(System.Environment.GetEnvironmentVariable("DESKTOOLS_READY_PATH"),'
+                         ' System.Environment.GetEnvironmentVariable("DESKTOOLS_READY_TOKEN"));'
+                         ' System.Threading.Thread.Sleep(1000); return 0;')
+            fixture.write_text("internal static class App { static int Main() { " + start + " } }")
             csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
             subprocess.run([str(csc), "/nologo", "/target:winexe", f"/out:{stage / 'ScreenDesk.exe'}", str(fixture)], check=True)
             fixture.unlink()
@@ -196,7 +210,8 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
         bundle = temp / f"{version}.zip"
         subprocess.run([os.sys.executable, str(root / "Installer/bundle.py"), str(repo), version, str(bundle)], check=True)
         command("tool", bundle)
-        command("publish-tool", "stable", version)
+        if version != "1.2.0":
+            command("publish-tool", "stable", version)
     command("tool", bundle, success=False)
 
     plugin = temp / "plugin"
@@ -208,7 +223,13 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
     command("listing", "sample", "样例插件", "描述", "文件工具")
     command("plugin", signed_plugin / "manifest.json", signed_plugin / "plugin.zip")
     command("publish-plugin", "stable", "sample", "1.0.0")
-    checked_installation(temp, public, temp / "1.0.0", plugin)
+    command("listing", "sample", "不同的草稿名称", "描述", "文件工具")
+    command("publish-tool", "stable", "1.1.0")
+    index = json.loads(base64.b64decode(json.loads((public / "catalog/stable.json").read_bytes())["payload"]))
+    assert json.loads((public / index["plugins"]["path"]).read_bytes())["plugins"][0]["name"] == "样例插件"
+    command("backup", temp / "backup.db")
+    assert (temp / "backup.db").is_file()
+    checked_installation(temp, public, temp / "1.0.0", plugin, command)
     if not options.skip_admin_page:
         admin_pages(environment)
 print("Verified signed metadata, differential download with Range, rollback, plugin lifecycle and admin authentication.")

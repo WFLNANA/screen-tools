@@ -42,8 +42,8 @@ try
         case ["plugins", var host, var mode] when mode is "offline" or "online":
             Report(await new PluginUpdates(paths, host, Report).List(mode == "online"));
             break;
-        case ["plugin-install", var host, var id]:
-            Report(await new PluginUpdates(paths, host, Report).Install(id));
+        case ["plugin-install", var host, var id, var expected]:
+            Report(await new PluginUpdates(paths, host, Report).Install(id, expected));
             break;
         case ["plugin-open", var host, var id]:
             Report(new PluginUpdates(paths, host, Report).Open(id));
@@ -60,7 +60,7 @@ catch (Exception ex)
 {
     if (args[0] == "apply")
     {
-        try { tool.Launch(false); } catch (Exception) { }
+        try { tool.Launch(false, failure: true); } catch (Exception) { }
     }
     Report(new(Ok: false, Message: ex.Message));
     return 1;

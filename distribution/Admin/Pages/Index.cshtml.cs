@@ -9,6 +9,11 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
     [BindProperty(SupportsGet = true)] public string Tab { get; set; } = "tool";
     [BindProperty(SupportsGet = true)] public string Channel { get; set; } = "stable";
     [BindProperty(SupportsGet = true)] public string? Edit { get; set; }
+    [BindProperty(SupportsGet = true)] public DateOnly? From { get; set; }
+    [BindProperty(SupportsGet = true)] public DateOnly? Through { get; set; }
+    [BindProperty(SupportsGet = true)] public string? Author { get; set; }
+    [BindProperty(SupportsGet = true)] public string? PublishedChannel { get; set; }
+    [BindProperty(SupportsGet = true)] public string? Outcome { get; set; }
     [TempData] public string? Notice { get; set; }
     [TempData] public bool Failed { get; set; }
     public bool Admin => User.IsInRole("admin");
@@ -37,7 +42,9 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
                 Catalog = store.Preview(Channel).Plugins.Where(plugin => plugin.Versions.Length > 0).ToArray();
                 break;
             case "history":
-                Operations = store.History();
+                Operations = store.History(UtcDay(From), UtcDay(Through?.AddDays(1)), Author,
+                    PublishedChannel is "stable" or "preview" ? PublishedChannel : null,
+                    Outcome is "ok" or "error" ? Outcome : null);
                 break;
             case "users":
                 Accounts = store.Users().ToArray();
@@ -101,7 +108,7 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
             log.LogWarning(ex, "发布操作 {Operation} 处理失败。", operation);
             Notice = ex is UnauthorizedAccessException ? "服务没有足够的文件权限。" : ex.Message;
             Failed = true;
-            store.Log(author, operation, target, "失败 · " + ex.GetType().Name);
+            store.Log(author, operation, target, "失败 · " + Notice);
         }
         return RedirectToPage(new { tab = Tab, channel = Channel, edit = Edit });
     }
@@ -110,6 +117,10 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
         Published.State.Plugins.TryGetValue(artifact.Id, out var entry) && entry.Versions.Contains(artifact.Version);
 
     public static string Size(long bytes) => (bytes / 1048576d).ToString("0.##") + " MiB";
+
+    private static string? UtcDay(DateOnly? day) => day is { } date && date.Year is > 1 and < 9999
+        ? new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8)).ToUniversalTime().ToString("O")
+        : null;
 
     private void Normalize()
     {

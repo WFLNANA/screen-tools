@@ -62,6 +62,12 @@
 
 录屏时，工作进程会在所选目录的 `.desk-recordings` 中暂存视频和未压缩音频，成功导出 MP4 后移除该次临时文件。请为临时数据和最终视频预留空间。
 
+## 安装、更新与插件
+
+安装版提供「插件中心」和「设置 → 关于 → 检查更新」。插件按需下载，安装后在独立窗口打开。主程序更新复用哈希相同的本地文件。
+
+安装 EXE、插件包、差异文件和独立发布后台的构建与维护参见 [发布与维护](distribution/README.md)。
+
 ## 从源码构建
 
 需要 Visual Studio 2022 x64 C++ 工具、Windows SDK、CMake、Qt 6.8.3 MSVC x64、Python 3、PowerShell 7，以及包含 gdigrab、libx264 和 AAC 的 FFmpeg。打包还需要 Windows .NET Framework 4.x 的 C# 编译器。

@@ -145,9 +145,9 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
         }
     }
 
-    public void Launch(bool startup)
+    public void Launch(bool startup, bool failure = false)
     {
-        using var gate = paths.Lock();
+        using var gate = paths.WaitForLock().GetAwaiter().GetResult();
         var state = State();
         if (state.Pending != null)
         {
@@ -155,14 +155,13 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
             File.Delete(paths.Ready);
             File.Delete(Prepared);
         }
-        using var process = Start(state.Current, startup);
+        using var process = Start(state.Current, startup, failure: failure);
     }
 
     public async Task Apply(int hostPid)
     {
         if (hostPid <= 0 || hostPid == Environment.ProcessId)
             throw new InvalidDataException("主程序进程无效。");
-        using var gate = paths.Lock();
         try
         {
             using var host = Process.GetProcessById(hostPid);
@@ -171,11 +170,19 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
         }
         catch (ArgumentException) { }
 
+        using var gate = await paths.WaitForLock();
         var active = State();
         var feed = Feed();
-        var manifest = Verify(File.ReadAllBytes(Prepared), Json.ToolRelease, feed.ArtifactKey);
+        var catalog = await feed.Catalog();
+        var signed = File.ReadAllBytes(Prepared);
+        if (catalog.Tool == null)
+            throw new InvalidDataException("这个更新已撤回。");
+        MatchAsset(signed, catalog.Tool);
+        var manifest = Verify(signed, Json.ToolRelease, feed.ArtifactKey);
         Validate(manifest);
+        var rollback = catalog.RollbackFrom?.Contains(active.Current, StringComparer.Ordinal) == true;
         if (manifest.MinBootstrap > BootstrapVersion || active.Pending != null ||
+            (Version(manifest.Version) <= Version(active.Current) && !rollback) ||
             !ValidVersion(paths.Version(manifest.Version), manifest.Files))
             throw new InvalidDataException("待安装版本未通过校验。");
 

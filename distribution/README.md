@@ -45,7 +45,7 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 dotnet publish distribution/Admin -c Release -r linux-x64 --self-contained true
 ```
 
-部署时可通过 `Admin operator tool <发布包>`、`Admin operator plugin <清单> <插件 ZIP>` 导入产物。操作本地数据库的维护命令在后台服务停止时运行。恢复时一并还原 SQLite 快照、已验证文件和发布签名材料，并确保渠道序号高于客户端已接受的序号。使用 SQLite 在线备份或停服务备份数据库。持久保存签名私钥和异地备份的访问权限。
+部署时可通过 `Admin operator tool <发布包>`、`Admin operator plugin <清单> <插件 ZIP>` 导入产物。操作本地数据库的维护命令在后台服务停止时运行。恢复时一并还原 SQLite 快照、已验证文件和发布签名材料，并确保渠道序号高于客户端已接受的序号。用 `Admin operator backup <新数据库文件>` 生成 SQLite 在线快照，再将产物和快照复制到独立存储。单独保管签名私钥及异地备份的访问权限。
 
 ## 验证
 
