@@ -769,6 +769,7 @@ class Panel final : public QWidget
         root->addLayout(notice);
         say({});
         go(0);
+        trayMenu.setObjectName("trayMenu");
         PanelStyle::styleMenu(trayMenu);
         tray.setContextMenu(&trayMenu);
         auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {

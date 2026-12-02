@@ -28,7 +28,8 @@ try {
     } elseif ($request.op -eq 'diagnose') {
         $adapter = Get-NetAdapter -IncludeHidden | Where-Object { [Guid]$_.InterfaceGuid -eq [Guid]$request.guid } | Select-Object -First 1
         if (!$adapter) { throw '网卡已断开，请刷新网卡列表。' }
-        Send-Result @{label='网卡链路'; value=[string]$adapter.Status}
+        $link = if ($adapter.Status -eq 'Up') { '已连接' } else { [string]$adapter.Status }
+        Send-Result @{label='网卡链路'; value=$link}
         $ips = @(Get-NetIPAddress -InterfaceIndex $adapter.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object AddressState -eq 'Preferred')
         $ipText = ($ips.IPAddress -join '、')
         if (!$ipText) { $ipText = '缺少可用的 IPv4 地址' }
@@ -45,10 +46,14 @@ try {
             Send-Result @{label='DNS 解析'; value=("正常 · " + $servers[0])}
         } catch { Send-Result @{label='DNS 解析'; value=("失败 · " + $_.Exception.Message)} }
         try {
-            $r = Invoke-WebRequest 'https://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 8 -MaximumRedirection 0
+            $r = Invoke-WebRequest 'http://www.msftconnecttest.com/connecttest.txt' -UseBasicParsing -TimeoutSec 8 -MaximumRedirection 0
             if ($r.StatusCode -ne 200 -or ([string]$r.Content).Trim() -ne 'Microsoft Connect Test') { throw '响应与探测内容不符' }
+            Send-Result @{label='Windows 联网探测'; value='正常'}
+        } catch { Send-Result @{label='Windows 联网探测'; value='探测失败或需门户登录'} }
+        try {
+            $null = Invoke-WebRequest 'https://www.microsoft.com/' -Method Head -UseBasicParsing -TimeoutSec 8
             Send-Result @{label='系统 HTTPS 连接'; value='正常'}
-        } catch { Send-Result @{label='系统 HTTPS 连接'; value='探测失败，请检查代理、门户登录或上游网络'} }
+        } catch { Send-Result @{label='系统 HTTPS 连接'; value='未能连接 Microsoft 站点，请检查代理或上游网络'} }
     } else { throw '未知检测操作' }
 } catch {
     Send-Result @{error=$_.Exception.Message}
