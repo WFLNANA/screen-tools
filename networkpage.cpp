@@ -80,8 +80,8 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     layout->setSpacing(12);
     auto *tabs = new QHBoxLayout;
     auto *group = new QButtonGroup(this);
-    pages = new QStackedWidget;
-    for (const QString &title : {"网络测速","网络修复","DNS 选优"}) {
+    auto *pages = new QStackedWidget;
+    for (const QString &title : {"网络修复","DNS 选优"}) {
         auto *b = button(title);
         b->setCheckable(true);
         group->addButton(b, pages->count());
@@ -90,7 +90,7 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
         if (pages->count() == 1) b->setChecked(true);
     }
     layout->addLayout(tabs);
-    adapterBar = new QWidget;
+    auto *adapterBar = new QWidget;
     auto *adapters = new QHBoxLayout(adapterBar);
     adapters->setContentsMargins(0,0,0,0);
     adapters->addWidget(label("目标网卡","section"));
@@ -100,34 +100,13 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     refresh = button("刷新");
     adapters->addWidget(refresh);
     layout->addWidget(adapterBar);
-    adapterBar->hide();
     layout->addWidget(pages,1);
     auto content = [&](int id) {
         auto *box = new QVBoxLayout(pages->widget(id));
         box->setContentsMargins(0,0,0,0);
         return card(box);
     };
-    auto *speed = content(0);
-    speed->addWidget(label("Cloudflare 边缘网络","featureName"));
-    speed->addWidget(label("单连接 HTTPS 测速 · 单次上下行测试数据合计最多 21 MiB","muted"));
-    auto *metrics = new QHBoxLayout;
-    auto metric = [&](QString name) {
-        auto *box = new QVBoxLayout;
-        box->addWidget(label(name,"section"));
-        auto *value = label("—","metricValue");
-        box->addWidget(value);
-        box->addWidget(label("Mbps","metricDetail"));
-        metrics->addLayout(box,1);
-        return value;
-    };
-    download = metric("下载"); upload = metric("上传");
-    speed->addStretch(); speed->addLayout(metrics); speed->addStretch();
-    speedStatus = label("准备就绪","muted");
-    speed->addWidget(speedStatus);
-    speedButton = button("开始测速",true);
-    speed->addWidget(speedButton,0,Qt::AlignLeft);
-
-    auto *repair = content(1);
+    auto *repair = content(0);
     repair->addWidget(label("连接诊断","featureName"));
     diagnostics = label("检查网卡、IPv4 地址、默认网关、DNS 解析和系统 HTTPS 连接。","muted");
     repair->addWidget(diagnostics,1);
@@ -139,7 +118,7 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     actions->addStretch();
     repair->addLayout(actions);
 
-    auto *dns = content(2);
+    auto *dns = content(1);
     dns->addWidget(label("IPv4 DNS 选优","featureName"));
     dns->addWidget(label("比较当前 DNS、阿里 DNS、DNSPod 和 Cloudflare 对三个域名的解析成功率和耗时。","muted"));
     ranking = label("尚无评测结果","section");
@@ -154,11 +133,7 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     for (auto *b : {rank,apply,restore}) dnsActions->addWidget(b);
     dnsActions->addStretch(); dns->addLayout(dnsActions);
 
-    connect(group,&QButtonGroup::idClicked,this,[this](int id) {
-        pages->setCurrentIndex(id);
-        adapterBar->setVisible(id != 0);
-        if (id && !interfaces->count() && !job) loadAdapters();
-    });
+    connect(group, &QButtonGroup::idClicked, pages, &QStackedWidget::setCurrentIndex);
     connect(refresh,&QPushButton::clicked,this,&NetworkPage::loadAdapters);
     connect(interfaces,&QComboBox::currentIndexChanged,this,[this] {
         choices->clear();
@@ -171,7 +146,6 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
         dnsStatus->setText("当前 IPv4 DNS · " + (addresses.isEmpty() ? QString("无") : addresses.join("、")));
         syncActions();
     });
-    connect(speedButton,&QPushButton::clicked,this,[this] { if (job) stopJob(); else startSpeed(); });
     connect(diagnose,&QPushButton::clicked,this,[this] { if (job) stopJob(); else diagnoseAdapter(); });
     connect(rank,&QPushButton::clicked,this,[this] { if (job) stopJob(); else rankDns(); });
     connect(apply,&QPushButton::clicked,this,[this] { change("apply"); });
@@ -188,6 +162,13 @@ NetworkPage::~NetworkPage()
         job->kill();
         job->waitForFinished(1000);
     }
+}
+
+void NetworkPage::showEvent(QShowEvent *event)
+{
+    QScrollArea::showEvent(event);
+    if (!job && !interfaces->count())
+        loadAdapters();
 }
 
 QJsonObject NetworkPage::adapter() const { return interfaces->currentData().toJsonObject(); }
@@ -238,7 +219,6 @@ void NetworkPage::syncActions()
     const bool idle = !job && !changeInProgress;
     const bool connected = !adapter().isEmpty();
     interfaces->setEnabled(idle); refresh->setEnabled(idle);
-    speedButton->setEnabled(idle || speedButton->text() == "取消测速");
     diagnose->setEnabled((idle && connected) || diagnose->text() == "取消诊断");
     rank->setEnabled((idle && connected) || rank->text() == "取消评测");
     choices->setEnabled(idle && choices->count());
@@ -252,7 +232,7 @@ void NetworkPage::stopJob()
     if (job && !changeInProgress) { job->setProperty("stopReason","已取消"); job->kill(); }
 }
 
-void NetworkPage::run(QString program, QStringList arguments, int timeout, QByteArray input,
+void NetworkPage::run(QString program, QStringList arguments, int timeout,
                       std::function<void(QByteArray)> output, std::function<void(int,QString)> done)
 {
     auto *p = new QProcess(this);
@@ -280,69 +260,8 @@ void NetworkPage::run(QString program, QStringList arguments, int timeout, QByte
     if (timeout > 0) QTimer::singleShot(timeout,p,[p]{
         if (p->state() != QProcess::NotRunning) { p->setProperty("stopReason","操作超时"); p->kill(); }
     });
-    connect(p,&QProcess::started,this,[p,input]{ if (!input.isEmpty()) p->write(input); p->closeWriteChannel(); });
+    p->setStandardInputFile(QProcess::nullDevice());
     p->start(program,arguments);
-}
-
-void NetworkPage::startSpeed()
-{
-    download->setText("—"); upload->setText("—");
-    speedButton->setText("取消测速");
-    speedPhase(0,1);
-}
-
-void NetworkPage::speedPhase(int phase, int bytes)
-{
-    const bool sending = phase >= 3;
-    QString stage = phase == 0 ? "连接节点" : sending ? "测量上传" : "测量下载";
-    speedStatus->setText(stage + "…");
-    QStringList args{"--disable","--silent","--show-error","--connect-timeout","8","--max-time","25",
-                     "--dump-header","-","--output","NUL","--header","Accept-Encoding: identity",
-                     "--write-out","\nDESK %{http_code} %{size_download} %{size_upload} %{time_total}\n"};
-    QByteArray payload;
-    if (sending) {
-        args << "--header" << "Content-Type: application/octet-stream" << "--data-binary" << "@-"
-             << "https://speed.cloudflare.com/__up";
-        payload = QByteArray(bytes, 'x');
-    } else {
-        args << QString("https://speed.cloudflare.com/__down?bytes=%1&nonce=%2").arg(bytes)
-                   .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
-    }
-    auto result = std::make_shared<QByteArray>();
-    run(systemFile("curl.exe"),args,28000,payload,[result](QByteArray data){ result->append(data); },
-        [this,result,phase,bytes,stage,sending](int code,QString error) {
-        QString raw = QString::fromLatin1(*result);
-        auto line = raw.section("\nDESK ",-1).simplified().split(' ');
-        bool ok = code == 0 && line.size() == 4 && line[0] == "200";
-        double sec = ok ? line[3].toDouble() : 0;
-        if (ok) {
-            ok = sec > 0 && line[sending ? 2 : 1].toLongLong() == bytes;
-            if (sending) {
-                static const QRegularExpression ack("(?im)^cf-meta-upload-bytes:[ \\t]*(\\d+)[ \\t]*\\r?$");
-                ok = ok && ack.match(raw).captured(1).toLongLong() == bytes;
-            }
-        }
-        if (!ok || !error.isEmpty()) {
-            if (error.isEmpty()) error = line.value(0) == "200" ? "节点返回的字节数与样本不符" :
-                                                   "节点响应异常（HTTP " + line.value(0) + "）";
-            speedStatus->setText(stage + " · " + error);
-            speedButton->setText("重新测速");
-            return;
-        }
-        if (phase == 0) { speedPhase(1,256*1024); return; }
-        if (phase == 1 || phase == 3) {
-            // Choose a roughly two-second transfer after the bounded calibration request.
-            int next = int(std::clamp(bytes * 2.0 / sec, double(bytes), double((sending ? 4 : 16)*1024*1024)));
-            speedPhase(phase+1,next);
-            return;
-        }
-        (sending ? upload : download)->setText(QString::number(bytes*8.0/(sec*1000000.0),'f',2));
-        if (!sending) { speedPhase(3,128*1024); return; }
-        static const QRegularExpression colo("(?im)^cf-meta-colo:[ \\t]*([a-z0-9-]+)");
-        QString site = colo.match(raw).captured(1);
-        speedStatus->setText("已完成 · Cloudflare " + site + " · 上传字节数已核验");
-        speedButton->setText("重新测速");
-    });
 }
 
 void NetworkPage::probe(QJsonObject request, std::function<void(QJsonObject)> output,
@@ -350,7 +269,7 @@ void NetworkPage::probe(QJsonObject request, std::function<void(QJsonObject)> ou
 {
     auto pending = std::make_shared<QByteArray>();
     auto failure = std::make_shared<QString>();
-    run(shell(),shellArgs(encodedScript("networkprobe.ps1",request)),request["op"] == "rank" ? 150000 : 35000,{},
+    run(shell(),shellArgs(encodedScript("networkprobe.ps1",request)),request["op"] == "rank" ? 150000 : 35000,
         [pending,failure,output](QByteArray data){
             pending->append(data);
             qsizetype end;
@@ -456,7 +375,7 @@ void NetworkPage::change(QString op)
         "-PassThru -Wait -ErrorAction Stop; exit $p.ExitCode } catch { exit 7 }").arg(encoded);
     status->setText("等待 Windows 授权并执行…");
     changeInProgress = true;
-    run(shell(),shellArgs(encode(wrapper)),0,{},[](QByteArray){},
+    run(shell(),shellArgs(encode(wrapper)),0,[](QByteArray){},
         [this,op,status,key,dnsChange,target,guid,expected,firstApply](int code,QString error) {
         changeInProgress = false;
         if (code || !error.isEmpty()) {

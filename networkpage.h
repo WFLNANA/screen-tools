@@ -8,25 +8,24 @@ class NetworkPage final : public QScrollArea
     explicit NetworkPage(QWidget *parent = nullptr);
     ~NetworkPage() override;
 
+  protected:
+    void showEvent(QShowEvent *event) override;
+
   private:
-    QStackedWidget *pages;
     QComboBox *interfaces, *choices;
-    QLabel *speedStatus, *download, *upload, *repairStatus, *dnsStatus, *ranking;
+    QLabel *repairStatus, *dnsStatus, *ranking;
     QLabel *diagnostics;
-    QPushButton *speedButton, *diagnose, *rank, *apply, *restore, *renew, *flush, *refresh;
-    QWidget *adapterBar;
+    QPushButton *diagnose, *rank, *apply, *restore, *renew, *flush, *refresh;
     QProcess *job = nullptr;
     bool changeInProgress = false;
     QJsonObject adapter() const;
     void loadAdapters();
     void syncActions();
-    void startSpeed();
-    void speedPhase(int phase, int bytes);
     void diagnoseAdapter();
     void rankDns();
     void change(QString op);
     void stopJob();
-    void run(QString program, QStringList arguments, int timeout, QByteArray input,
+    void run(QString program, QStringList arguments, int timeout,
              std::function<void(QByteArray)> output, std::function<void(int, QString)> done);
     void probe(QJsonObject request, std::function<void(QJsonObject)> output,
                std::function<void(int, QString)> done);
