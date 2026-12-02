@@ -1,178 +1,57 @@
 @page
 @model IndexModel
 @{
-    ViewData["Title"] = "发布管理";
-    var tabs = new List<(string Id, string Text)> { ("tool", "工具版本"), ("catalog", "插件目录"),
-        ("versions", "插件版本"), ("history", "发布记录") };
-    if (Model.Admin) { tabs.Add(("users", "账号")); }
-    var channels = new[] { ("stable", "稳定渠道"), ("preview", "预览渠道") };
-    var currentPlugin = Model.Editable;
-}
-<nav class="tabs" aria-label="管理页面">
-    @foreach (var tab in tabs)
+    var (title, description) = Model.Tab switch
     {
-        <a asp-route-tab="@tab.Id" asp-route-channel="@Model.Channel"
-           aria-current="@(Model.Tab == tab.Id ? "page" : null)">@tab.Text</a>
-    }
-</nav>
-<div class="heading">
-    <h1>@tabs.First(tab => tab.Id == Model.Tab).Text</h1>
+        "catalog" => ("插件目录", "编辑插件中心展示内容，检查草稿发布后的效果。"),
+        "versions" => ("插件版本", "校验插件安装包并管理各渠道的可用版本。"),
+        "history" => ("发布记录", "追踪上传、发布、撤回和回退操作。"),
+        "users" => ("账号管理", "为发布管理员和维护者设置账号和访问权限。"),
+        _ => ("工具版本", "管理 Windows 安装包和差异更新产物。")
+    };
+    ViewData["Title"] = title;
+    ViewData["Section"] = Model.Tab;
+    ViewData["Channel"] = Model.Channel;
+}
+<header class="page-heading">
+    <div class="page-heading-content">
+        <h1>@title</h1>
+        <p>@description</p>
+    </div>
     @if (Model.Tab is "tool" or "catalog" or "versions")
     {
-        <nav class="channels" aria-label="发布渠道">
-        @foreach (var channel in channels)
-        {
-            <a asp-route-tab="@Model.Tab" asp-route-channel="@channel.Item1" asp-route-edit="@Model.Edit"
-               aria-current="@(channel.Item1 == Model.Channel ? "page" : null)">@channel.Item2</a>
-        }
+        <nav class="channel-picker" aria-label="发布渠道">
+            <a asp-page="/Index" asp-route-tab="@Model.Tab" asp-route-channel="stable" asp-route-edit="@Model.Edit"
+               aria-current="@(Model.Channel == "stable" ? "page" : null)">
+                <span class="channel-dot stable-dot"></span>稳定渠道
+            </a>
+            <a asp-page="/Index" asp-route-tab="@Model.Tab" asp-route-channel="preview" asp-route-edit="@Model.Edit"
+               aria-current="@(Model.Channel == "preview" ? "page" : null)">
+                <span class="channel-dot preview-dot"></span>预览渠道
+            </a>
         </nav>
     }
-</div>
+</header>
 @if (Model.Notice != null)
 {
-    <p class="@(Model.Failed ? "error" : "success")" role="@(Model.Failed ? "alert" : "status")">@Model.Notice</p>
-}
-@if (Model.Tab is "tool" or "versions")
-{
-    <section class="card">
-        <h2>已验证版本</h2>
-        @if (Model.Artifacts.Length == 0) { <p class="muted">暂无已验证版本。上传通过后即可发布。</p> }
-        else
-        {
-            <div class="table-wrap"><table>
-                <thead><tr><th scope="col">版本</th><th scope="col">产物</th><th scope="col">渠道状态</th>
-                @if (Model.Admin) { <th scope="col">操作</th> }</tr></thead>
-                <tbody>
-                @foreach (var item in Model.Artifacts)
-                {
-                    var live = Model.Live(item);
-                    <tr>
-                        <td><strong>@item.Version</strong>@if (item.Id != "") { <div class="muted">@item.Id</div> }</td>
-                        <td><div>@IndexModel.Size(item.Size)</div>
-                            @if (item.MinHost != null)
-                            {
-                                <div class="muted">主程序 @item.MinHost 至 @(item.MaxHost ?? "当前")</div>
-                            }
-                            <div class="notes">@item.Detail</div></td>
-                        <td><span class="state @(live ? "live" : "")">@(live ? "已发布" : "未发布")</span></td>
-                        @if (Model.Admin)
-                        {
-                            <td><form method="post" class="actions" asp-route-tab="@Model.Tab" asp-route-channel="@Model.Channel">
-                                <input type="hidden" name="operation" value="@(item.Kind == "tool" ? "tool-publish" : "plugin-publish")">
-                                <input type="hidden" name="id" value="@item.Id">
-                                <input type="hidden" name="version" value="@item.Version">
-                                @if (!live) { <button name="action" value="publish">发布</button> }
-                                @if (live) { <button class="quiet" name="action" value="withdraw">撤回</button> }
-                                @if (item.Kind == "plugin" || !live) { <button class="quiet" name="action" value="rollback">回退至此版</button> }
-                            </form></td>
-                        }
-                    </tr>
-                }
-                </tbody>
-            </table></div>
-        }
-    </section>
-    <section class="card">
-        <h2>上传版本</h2>
-        <form method="post" enctype="multipart/form-data" asp-route-tab="@Model.Tab" asp-route-channel="@Model.Channel" class="form-grid">
-            <input type="hidden" name="operation" value="@(Model.Tab == "tool" ? "tool-import" : "plugin-import")">
-            @if (Model.Tab == "versions")
-            {
-                <label>签名清单 <input type="file" name="manifest" accept=".json" required></label>
-            }
-            <label>@(Model.Tab == "tool" ? "工具发布包 ZIP" : "插件 ZIP") <input type="file" name="bundle" accept=".zip" required></label>
-            <button>上传并校验</button>
-        </form>
-    </section>
-}
-@if (Model.Tab == "catalog")
-{
-    <div class="split">
-        <section class="card">
-            <h2>目录条目</h2>
-            @if (Model.Plugins.Length == 0) { <p class="muted">暂无目录条目。</p> }
-            @foreach (var item in Model.Plugins)
-            {
-                <div class="listing">
-                    <div><strong>@item.Name</strong><div class="muted">@item.Id · @(item.Visible ? "上架草稿" : "隐藏草稿")</div></div>
-                    <a asp-route-tab="catalog" asp-route-channel="@Model.Channel" asp-route-edit="@item.Id">编辑</a>
-                </div>
-            }
-            <a class="new" asp-route-tab="catalog" asp-route-channel="@Model.Channel">新建插件</a>
-        </section>
-        <section class="card">
-            <h2>@(currentPlugin == null ? "新建插件" : "编辑插件")</h2>
-            <form method="post" enctype="multipart/form-data" class="form-grid" asp-route-tab="catalog"
-                  asp-route-channel="@Model.Channel" asp-route-edit="@Model.Edit">
-                <input type="hidden" name="operation" value="listing">
-                <label>插件 ID <input name="id" value="@currentPlugin?.Id" readonly="@(currentPlugin != null)" required maxlength="64" pattern="[a-z0-9][a-z0-9-]*"></label>
-                <label>名称 <input name="name" value="@currentPlugin?.Name" required maxlength="80"></label>
-                <label>分类 <input name="category" value="@currentPlugin?.Category" maxlength="40"></label>
-                <label>排序 <input type="number" name="order" value="@(currentPlugin?.Order ?? 0)" required></label>
-                <label class="wide">描述 <textarea name="description" maxlength="500">@currentPlugin?.Description</textarea></label>
-                <label>PNG 图标 <input type="file" name="icon" accept="image/png"></label>
-                <label class="checkbox"><input type="checkbox" name="visible" value="true" checked="@(currentPlugin?.Visible ?? true)"> 上架</label>
-                <button>保存目录草稿</button>
-            </form>
-        </section>
+    <div class="notice @(Model.Failed ? "notice-error" : "notice-success")"
+         role="@(Model.Failed ? "alert" : "status")" tabindex="-1" data-focus-on-load="@(Model.Failed ? "true" : null)">
+        <partial name="_Icon" model="@(Model.Failed ? "alert" : "check")" />
+        <span>@Model.Notice</span>
     </div>
-    <section class="card">
-        <div class="section-head"><h2>所选渠道预览</h2>
-        @if (Model.Admin)
-        {
-            <form method="post" asp-route-tab="catalog" asp-route-channel="@Model.Channel">
-                <input name="operation" type="hidden" value="refresh"><button>发布目录</button>
-            </form>
-        }
-        </div>
-        @if (Model.Catalog.Length == 0) { <p class="muted">当前没有可显示的已发布插件版本。</p> }
-        @foreach (var item in Model.Catalog)
-        {
-            <div class="listing"><div><strong>@item.Name</strong><div class="muted">@item.Category · @item.Description</div></div>
-            <span>@string.Join(" · ", item.Versions.Select(v => v.Version))</span></div>
-        }
-    </section>
 }
-@if (Model.Tab == "history")
+@switch (Model.Tab)
 {
-    <section class="card">
-        <form class="form-grid" method="get" asp-page="/Index">
-            <input type="hidden" name="tab" value="history">
-            <label>起始日期 <input type="date" asp-for="From"></label>
-            <label>结束日期 <input type="date" asp-for="Through"></label>
-            <label>操作者 <input asp-for="Author" maxlength="64"></label>
-            <label>渠道 <select asp-for="PublishedChannel"><option value="">全部</option><option value="stable">稳定</option><option value="preview">预览</option></select></label>
-            <label>结果 <select asp-for="Outcome"><option value="">全部</option><option value="ok">成功</option><option value="error">失败</option></select></label>
-            <button>筛选记录</button>
-        </form>
-    </section>
-    <section class="card"><div class="table-wrap"><table>
-    <thead><tr><th scope="col">时间</th><th scope="col">操作者</th><th scope="col">操作</th><th scope="col">目标</th><th scope="col">结果</th></tr></thead>
-    <tbody>
-    @foreach (var entry in Model.Operations)
-    {
-        <tr><td>@DateTimeOffset.Parse(entry.Time).ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss")</td>
-        <td>@entry.User</td><td>@entry.Action</td><td>@entry.Target</td><td>@entry.Result</td></tr>
-    }
-    </tbody></table></div></section>
-}
-@if (Model.Tab == "users")
-{
-    <section class="card">
-        <h2>当前账号</h2>
-        @foreach (var account in Model.Accounts)
-        {
-            <div class="listing"><strong>@account.Name</strong><span>@(account.Role == "admin" ? "发布管理员" : "维护者")</span></div>
-        }
-    </section>
-    <section class="card">
-        <h2>创建或重置账号</h2>
-        <form class="form-grid" method="post" asp-route-tab="users">
-            <input name="operation" type="hidden" value="user-save">
-            <label>账号 <input name="id" autocomplete="off" required maxlength="64"></label>
-            <label>角色 <select name="role"><option value="maintainer">维护者</option><option value="admin">发布管理员</option></select></label>
-            <label>新密码 <input name="password" type="password" autocomplete="new-password" minlength="14" maxlength="128" required></label>
-            <button>保存账号</button>
-        </form>
-    </section>
+    case "catalog":
+        <partial name="_Catalog" model="Model" />
+        break;
+    case "history":
+        <partial name="_History" model="Model" />
+        break;
+    case "users":
+        <partial name="_Accounts" model="Model" />
+        break;
+    default:
+        <partial name="_Versions" model="Model" />
+        break;
 }

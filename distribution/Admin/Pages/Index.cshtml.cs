@@ -35,14 +35,17 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
         {
             case "tool":
             case "versions":
-                Artifacts = store.Artifacts().Where(a => a.Kind == (Tab == "tool" ? "tool" : "plugin")).ToArray();
+                var toolVersions = Tab == "tool";
+                Artifacts = store.Artifacts().Where(a => a.Kind == (toolVersions ? "tool" : "plugin")).ToArray();
+                if (!toolVersions)
+                    Plugins = store.Plugins();
                 break;
             case "catalog":
                 Plugins = store.Plugins();
                 Catalog = store.Preview(Channel).Plugins.Where(plugin => plugin.Versions.Length > 0).ToArray();
                 break;
             case "history":
-                Operations = store.History(UtcDay(From), UtcDay(Through?.AddDays(1)), Author,
+                Operations = store.History(UtcDay(From), UtcDay(Through, end: true), Author,
                     PublishedChannel is "stable" or "preview" ? PublishedChannel : null,
                     Outcome is "ok" or "error" ? Outcome : null);
                 break;
@@ -116,10 +119,48 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
     public bool Live(Artifact artifact) => artifact.Kind == "tool" ? Published.State.Tool == artifact.Version :
         Published.State.Plugins.TryGetValue(artifact.Id, out var entry) && entry.Versions.Contains(artifact.Version);
 
-    public static string Size(long bytes) => (bytes / 1048576d).ToString("0.##") + " MiB";
+    public bool CanPublish(Artifact artifact) => !Live(artifact) &&
+        (artifact.Kind != "tool" || Published.State.Tool is not { } current ||
+         ReleaseIO.Version(artifact.Version) > ReleaseIO.Version(current));
 
-    private static string? UtcDay(DateOnly? day) => day is { } date && date.Year is > 1 and < 9999
-        ? new DateTimeOffset(date.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8)).ToUniversalTime().ToString("O")
+    public bool CanRollback(Artifact artifact)
+    {
+        var target = ReleaseIO.Version(artifact.Version);
+        if (artifact.Kind == "tool")
+            return Published.State.Tool is { } current && ReleaseIO.Version(current) > target;
+
+        return Published.State.Plugins.TryGetValue(artifact.Id, out var entry) &&
+            entry.Versions.Any(version => ReleaseIO.Version(version) > target);
+    }
+
+    public static string Size(long bytes) => bytes switch
+    {
+        >= 1048576 => $"{bytes / 1048576d:0.##} MiB",
+        >= 1024 => $"{bytes / 1024d:0.##} KiB",
+        _ => $"{bytes} B"
+    };
+
+    public static string AuditLabel(string action) => action switch
+    {
+        "tool-import" => "上传工具版本",
+        "plugin-import" => "上传插件版本",
+        "listing" => "保存目录草稿",
+        "refresh" => "发布插件目录",
+        "user-save" => "保存账号",
+        "tool-publish" => "工具版本发布操作",
+        "plugin-publish" => "插件版本发布操作",
+        "tool-publish/publish" or "工具版本/publish" => "发布工具版本",
+        "tool-publish/withdraw" or "工具版本/withdraw" => "撤回工具版本",
+        "tool-publish/rollback" or "工具版本/rollback" => "回退工具版本",
+        "plugin-publish/publish" => "发布插件版本",
+        "plugin-publish/withdraw" => "撤回插件版本",
+        "plugin-publish/rollback" => "回退插件版本",
+        _ => action
+    };
+
+    private static string? UtcDay(DateOnly? day, bool end = false) => day is { } date && date.Year is > 1 and < 9999
+        ? new DateTimeOffset(date.AddDays(end ? 1 : 0).ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8))
+            .ToUniversalTime().ToString("O")
         : null;
 
     private void Normalize()

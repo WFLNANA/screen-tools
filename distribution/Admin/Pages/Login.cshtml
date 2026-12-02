@@ -1,14 +1,54 @@
 @page
 @model LoginModel
 @{ ViewData["Title"] = "登录"; }
-<section class="card login">
-    <h1>登录发布后台</h1>
-    @if (Model.Error != null) { <p class="error" role="alert">@Model.Error</p> }
-    <form method="post">
-        <label for="user">账号</label>
-        <input id="user" name="user" autocomplete="username" required maxlength="64">
-        <label for="password">密码</label>
-        <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="128">
-        <button>登录</button>
-    </form>
-</section>
+<div class="auth-shell">
+    <aside class="auth-art">
+        <a class="brand" asp-page="/Index">
+            <span class="brand-mark"><partial name="_Icon" model="@("brand")" /></span>
+            <span class="brand-text"><strong>屏幕工具</strong><span>发布后台</span></span>
+        </a>
+        <div class="auth-illustration" aria-hidden="true">
+            <div class="illustration-orbit orbit-outer"></div>
+            <div class="illustration-orbit orbit-inner"></div>
+            <div class="illustration-window window-back"><i></i><i></i><i></i></div>
+            <div class="illustration-window window-front">
+                <div class="mock-toolbar"><i></i><i></i><i></i></div>
+                <div class="mock-panel">
+                    <span class="mock-tile"><partial name="_Icon" model="@("versions")" /></span>
+                    <span class="mock-lines"><i></i><i></i></span>
+                    <span class="mock-check"><partial name="_Icon" model="@("check")" /></span>
+                </div>
+                <div class="mock-footer"><i></i><i></i></div>
+            </div>
+        </div>
+    </aside>
+    <section class="auth-content" aria-labelledby="login-heading">
+        <span class="tile-icon"><partial name="_Icon" model="@("lock")" /></span>
+        <h1 id="login-heading">登录发布后台</h1>
+        <p class="auth-description">使用管理员或维护者账号登录。</p>
+        @if (Model.Error != null)
+        {
+            <div class="notice notice-error" id="login-error" role="alert" tabindex="-1" data-focus-on-load="true">
+                <partial name="_Icon" model="@("alert")" /><span>@Model.Error</span>
+            </div>
+        }
+        <form method="post" class="auth-form" data-busy-text="正在登录…" aria-describedby="@(Model.Error != null ? "login-error" : null)">
+            <div class="field">
+                <label for="user">账号</label>
+                <input id="user" name="user" value="@Model.SubmittedUser" autocomplete="username" required maxlength="64">
+            </div>
+            <div class="field">
+                <label for="password">密码</label>
+                <div class="input-action">
+                    <input id="password" type="password" name="password" autocomplete="current-password" required maxlength="128">
+                    <button class="button button-ghost password-toggle" type="button" data-password-toggle="password"
+                            aria-controls="password" aria-label="显示密码" hidden>显示</button>
+                </div>
+            </div>
+            <button class="button button-primary auth-submit" type="submit">
+                <span data-button-label>登录</span>
+                <partial name="_Icon" model="@("arrow")" />
+            </button>
+        </form>
+    </section>
+</div>

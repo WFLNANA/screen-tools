@@ -1,8 +1,23 @@
 @page
 @attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
-@{ ViewData["Title"] = "操作失败"; }
-<section class="card">
-    <h1>请求处理失败</h1>
-    <p>请返回后台重试。如果问题持续，可查看服务日志。</p>
-    <a asp-page="/Index">返回发布后台</a>
+@{
+    var status = ViewContext.HttpContext.Response.StatusCode;
+    var (title, message) = status switch
+    {
+        400 => ("请求已失效", "请返回后台重新打开页面，再提交表单。"),
+        403 => ("当前账号无权访问", "此操作需要发布管理员权限。"),
+        404 => ("页面不存在", "请返回发布后台，从导航打开需要的页面。"),
+        429 => ("请求过于频繁", "请稍后再试。"),
+        _ => ("请求处理失败", "请返回后台重试。如果问题持续，可查看服务日志。")
+    };
+    ViewData["Title"] = title;
+}
+<section class="surface error-page" aria-labelledby="error-heading">
+    <span class="tile-icon tile-warning"><partial name="_Icon" model="@("alert")" /></span>
+    <h1 id="error-heading">@title</h1>
+    <p>@message</p>
+    <a class="button button-primary" asp-page="/Index">
+        @(User.Identity?.IsAuthenticated == true ? "返回发布后台" : "返回登录")
+        <partial name="_Icon" model="@("arrow")" />
+    </a>
 </section>

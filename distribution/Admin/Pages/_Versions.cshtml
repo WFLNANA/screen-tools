@@ -1,0 +1,170 @@
+@model IndexModel
+@{
+    var forTools = Model.Tab == "tool";
+    var channel = Model.Channel == "stable" ? "稳定渠道" : "预览渠道";
+    var liveCount = Model.Artifacts.Count(Model.Live);
+    var status = forTools ? Model.Published.State.Tool ?? "暂无发布" : liveCount.ToString();
+}
+<section class="channel-summary @(Model.Channel == "preview" ? "channel-preview-tone" : "")" aria-label="@channel">
+    <div class="summary-lead">
+        <span class="tile-icon"><partial name="_Icon" model="@(forTools ? "tool" : "versions")" /></span>
+        <div>
+            <span class="summary-caption">@(forTools ? "当前发布版本" : "当前渠道已发布版本")</span>
+            <strong class="summary-value @(status == "暂无发布" ? "summary-empty" : "numeral")">@status</strong>
+        </div>
+    </div>
+    <div class="summary-stat">
+        <span class="summary-caption">已验证版本</span>
+        <strong class="numeral">@Model.Artifacts.Length</strong>
+    </div>
+    <a class="button button-primary summary-action" href="#upload-version">
+        <partial name="_Icon" model="@("upload")" />上传版本
+    </a>
+</section>
+
+<div class="panel-grid">
+    <section class="surface version-panel" aria-labelledby="versions-heading">
+        <header class="surface-heading">
+            <h2 id="versions-heading">已验证版本</h2>
+        </header>
+        @if (Model.Artifacts.Length == 0)
+        {
+            <div class="empty-state">
+                <span class="tile-icon tile-neutral"><partial name="_Icon" model="@("versions")" /></span>
+                <strong>暂无已验证版本</strong>
+                <p>上传产物并通过校验后，即可在这里发布。</p>
+            </div>
+        }
+        else
+        {
+            <table class="data-table responsive-table" role="table">
+                <thead role="rowgroup">
+                    <tr role="row"><th scope="col">版本</th><th scope="col">产物</th><th scope="col">渠道状态</th>
+                        @if (Model.Admin) { <th scope="col">操作</th> }
+                    </tr>
+                </thead>
+                <tbody role="rowgroup">
+                    @foreach (var item in Model.Artifacts)
+                    {
+                        var live = Model.Live(item);
+                        var plugin = forTools ? null : Model.Plugins.FirstOrDefault(entry => entry.Id == item.Id);
+                        var knownPlugin = forTools || plugin != null;
+                        var target = forTools ? item.Version : $"{plugin?.Name ?? item.Id} {item.Version}";
+                        var canPublish = knownPlugin && Model.CanPublish(item);
+                        var canRollback = knownPlugin && Model.CanRollback(item);
+                        <tr role="row">
+                            <td class="version-cell" data-label="版本" role="cell">
+                                <span class="cell-body">
+                                    <strong class="version-value numeral">@item.Version</strong>
+                                    @if (!forTools)
+                                    {
+                                                                                @if (plugin != null)
+                                        {
+                                            <span>@plugin.Name</span>
+                                        }
+                                        <span class="secondary-text">@item.Id</span>
+                                    }
+                                </span>
+                            </td>
+                            <td data-label="产物" role="cell">
+                                <span class="cell-body">
+                                    <span>@IndexModel.Size(item.Size)</span>
+                                    @if (item.MinHost != null)
+                                    {
+                                        <span class="secondary-text">
+                                            主程序 @(item.MaxHost == null ? item.MinHost + " 及以上" : item.MinHost + " – " + item.MaxHost)
+                                        </span>
+                                    }
+                                    @if (!string.IsNullOrWhiteSpace(item.Detail))
+                                    {
+                                        if (forTools)
+                                        {
+                                            <details class="release-notes"><summary>发行说明</summary><p>@item.Detail</p></details>
+                                        }
+                                        else
+                                        {
+                                            <span class="secondary-text artifact-entry">@item.Detail</span>
+                                        }
+                                    }
+                                </span>
+                            </td>
+                            <td data-label="渠道状态" role="cell">
+                                <span class="status-badge @(live ? "status-positive" : "status-neutral")">
+                                    <span class="status-dot"></span>@(live ? "已发布" : "未发布")
+                                </span>
+                            </td>
+                            @if (Model.Admin)
+                            {
+                                <td class="version-actions" data-label="操作" role="cell">
+                                    @if (!knownPlugin)
+                                    {
+                                        <a class="text-link" asp-page="/Index" asp-route-tab="catalog" asp-route-channel="@Model.Channel" asp-fragment="catalog-editor">创建目录条目</a>
+                                    }
+                                    else if (canPublish || live || canRollback)
+                                    {
+                                        <form method="post" class="row-actions" asp-page="/Index" asp-route-tab="@Model.Tab" asp-route-channel="@Model.Channel">
+                                            <input type="hidden" name="operation" value="@(forTools ? "tool-publish" : "plugin-publish")">
+                                            <input type="hidden" name="id" value="@item.Id">
+                                            <input type="hidden" name="version" value="@item.Version">
+                                            @if (canPublish)
+                                            {
+                                                <button class="button button-secondary" type="submit" name="action" value="publish"
+                                                        data-confirm="将 @target 发布到@channel？" data-confirm-label="确认发布">发布</button>
+                                            }
+                                            @if (live || canRollback)
+                                            {
+                                                <details class="action-menu" data-action-menu>
+                                                    <summary class="button button-ghost">操作<partial name="_Icon" model="@("chevron")" /></summary>
+                                                    <div class="menu-options">
+                                                        @if (live)
+                                                        {
+                                                            <button class="menu-button menu-danger" type="submit" name="action" value="withdraw"
+                                                                    data-confirm="从@channel 撤回 @target？" data-confirm-label="确认撤回">撤回</button>
+                                                        }
+                                                        @if (canRollback)
+                                                        {
+                                                            <button class="menu-button" type="submit" name="action" value="rollback"
+                                                                    data-confirm="将@channel 回退至 @target？" data-confirm-label="确认回退">回退至此版</button>
+                                                        }
+                                                    </div>
+                                                </details>
+                                            }
+                                        </form>
+                                    }
+                                    else
+                                    {
+                                        <span class="secondary-text">暂无可用操作</span>
+                                    }
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </section>
+    <section class="surface editor-panel" id="upload-version" aria-labelledby="upload-heading">
+        <header class="surface-heading">
+            <span class="tile-icon"><partial name="_Icon" model="@("upload")" /></span>
+            <div><h2 id="upload-heading">上传版本</h2><p>@(forTools ? "选取构建生成的工具发布包。" : "安装包与签名清单需来自同一版本。")</p></div>
+        </header>
+        <form method="post" enctype="multipart/form-data" asp-page="/Index" asp-route-tab="@Model.Tab"
+              asp-route-channel="@Model.Channel" class="stack-form surface-body" data-busy-text="正在上传并校验…">
+            <input type="hidden" name="operation" value="@(forTools ? "tool-import" : "plugin-import")">
+            @if (!forTools)
+            {
+                <label class="upload-field" for="version-manifest">
+                    <span class="upload-field-title"><partial name="_Icon" model="@("file")" />签名清单</span>
+                    <input id="version-manifest" type="file" name="manifest" accept=".json" required>
+                </label>
+            }
+            <label class="upload-field" for="version-bundle">
+                <span class="upload-field-title"><partial name="_Icon" model="@("file")" />@(forTools ? "工具发布包 ZIP" : "插件 ZIP")</span>
+                <input id="version-bundle" type="file" name="bundle" accept=".zip" required>
+            </label>
+            <button class="button button-primary" type="submit">
+                <partial name="_Icon" model="@("check")" /><span data-button-label>上传并校验</span>
+            </button>
+        </form>
+    </section>
+</div>

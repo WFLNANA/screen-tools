@@ -67,6 +67,11 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.SecurePolicy = development ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.Events.OnRedirectToAccessDenied = context =>
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return Task.CompletedTask;
+    };
     options.Events.OnValidatePrincipal = context =>
     {
         var account = store.Users().SingleOrDefault(user => user.Name == context.Principal?.Identity?.Name);
@@ -121,6 +126,7 @@ app.Use(async (context, next) =>
     context.Response.Headers["Referrer-Policy"] = "same-origin";
     await next(context);
 });
+app.UseStatusCodePagesWithReExecute("/Error");
 app.UseStaticFiles();
 app.UseRouting();
 app.UseRateLimiter();
