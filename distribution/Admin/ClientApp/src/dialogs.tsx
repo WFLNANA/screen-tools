@@ -1,0 +1,127 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { ArrowDownToLine } from 'lucide-react';
+import { channelName, noticeText, request } from './api';
+import type { Account, Channel, Plugin, PreviewEntry } from './api';
+import { Empty, Modal, Notice, Password } from './components';
+
+export type Operation = 'tool-import' | 'plugin-import' | 'listing' | 'tool-publish' | 'plugin-publish' | 'refresh' | 'user-save';
+export type RunOperation = (operation: Operation, form: FormData) => Promise<void>;
+
+interface DialogProps { close: () => void; run: RunOperation }
+
+function OperationForm({ title, description, label, pending, close, perform, disabled, children }: {
+  title: string; description: string; label: string; pending: string; close: () => void;
+  perform: (form: FormData) => Promise<void>; disabled?: boolean; children?: ReactNode;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try {
+      await perform(form);
+    } catch (failure) {
+      setError(noticeText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Modal title={title} description={description} busy={busy} onClose={close}>
+    <form onSubmit={submit} aria-busy={busy}>
+      <div className="modal-body">
+        {error && <Notice text={error} error />}
+        {children && <fieldset disabled={busy}>{children}</fieldset>}
+      </div>
+      <footer className="modal-footer"><button className="button secondary" type="button" onClick={close} disabled={busy}>取消</button>
+        <button className="button primary" type="submit" disabled={busy || disabled}>{busy ? pending : label}</button></footer>
+    </form>
+  </Modal>;
+}
+
+const idPattern = '[a-z0-9][a-z0-9\\-]*';
+
+export function PluginDialog({ plugin, close, run }: DialogProps & { plugin?: Plugin }) {
+  return <OperationForm title={plugin ? '编辑插件' : '新建插件'} description="保存为目录草稿，发布目录后在所选渠道生效。"
+    label="保存草稿" pending="正在保存…" close={close} perform={form => run('listing', form)}>
+    {plugin && <input type="hidden" name="edit" value={plugin.id} />}
+    <div className="field-grid">
+      <label>插件 ID<input name="id" defaultValue={plugin?.id} required readOnly={!!plugin} maxLength={64}
+        pattern={idPattern} spellCheck={false} aria-describedby="plugin-id-help" />
+        <small id="plugin-id-help">使用小写字母、数字和连字符，与签名清单一致。</small></label>
+      <label>插件名称<input name="name" defaultValue={plugin?.name} maxLength={80} required /></label>
+      <label>分类<input name="category" defaultValue={plugin?.category} maxLength={40} /></label>
+      <label>排序<input type="number" name="order" defaultValue={plugin?.order ?? 0} required /></label>
+    </div>
+    <label>描述<textarea name="description" defaultValue={plugin?.description} maxLength={500} rows={3} /></label>
+    <label>PNG 图标<input name="icon" type="file" accept="image/png" aria-describedby="plugin-icon-help" />
+      <small id="plugin-icon-help">{plugin?.hasIcon ? '可选，选择新文件会替换当前图标。' : '可选。'}最多 256 KiB。</small></label>
+    <label className="checkbox"><input type="checkbox" name="visible" value="true" defaultChecked={plugin?.visible ?? true} />在插件目录展示</label>
+  </OperationForm>;
+}
+
+export function UploadDialog({ tools, channel, selected, plugins, close, run }: DialogProps & {
+  tools: boolean; channel: Channel; selected?: Plugin; plugins: Plugin[];
+}) {
+  return <OperationForm title={tools ? '上传工具版本' : '更新插件版本'} close={close}
+    description={tools ? '选择构建生成的工具发布包，通过签名校验后即可发布。' : '上传同一次构建生成的插件 ZIP 和签名清单。'}
+    label="上传并校验" pending="正在上传并校验…" disabled={!tools && plugins.length === 0}
+    perform={form => run(tools ? 'tool-import' : 'plugin-import', form)}>
+    <div className="context"><ArrowDownToLine size={18} aria-hidden="true" /><strong>{channelName(channel)}</strong><span>通过校验后由管理员发布</span></div>
+    {!tools && <>
+      {selected ? <>
+        <input type="hidden" name="id" value={selected.id} />
+        <div className="static-field"><span>插件</span><strong>{selected.name}</strong><small className="mono">{selected.id}</small></div>
+      </> : <label>插件<select name="id" defaultValue="" required>
+        <option value="" disabled>选择已有目录条目</option>
+        {plugins.map(item => <option key={item.id} value={item.id}>{item.name} ({item.id})</option>)}
+      </select></label>}
+      <label>签名清单<input name="manifest" type="file" accept=".json,application/json" required /></label>
+    </>}
+    <label>{tools ? '工具发布包 ZIP' : '插件 ZIP'}<input name="bundle" type="file" accept=".zip,application/zip" required /></label>
+  </OperationForm>;
+}
+
+export function AccountDialog({ account, close, run }: DialogProps & { account?: Account }) {
+  return <OperationForm title={account ? '编辑账号' : '新建账号'} description={account ? '修改角色时也需要设置新密码。' : '为新账号设置角色和密码。'}
+    label="保存账号" pending="正在保存…" close={close} perform={form => run('user-save', form)}>
+    {account && <input type="hidden" name="edit" value={account.name} />}
+    <label>账号<input name="id" defaultValue={account?.name} required readOnly={!!account} maxLength={64}
+      pattern={idPattern} autoComplete="off" spellCheck={false} /></label>
+    <label>角色<select name="role" defaultValue={account?.role || 'maintainer'} aria-describedby="role-help">
+      <option value="maintainer">维护者</option><option value="admin">发布管理员</option>
+    </select><small id="role-help">维护者可上传产物和编辑草稿。发布管理员还可发布版本和管理账号。</small></label>
+    <div className="form-group"><label htmlFor="account-password">新密码</label><Password id="account-password" /><small id="account-password-help">至少 14 个字符。</small></div>
+  </OperationForm>;
+}
+
+export function ConfirmDialog({ title, description, perform, close }: {
+  title: string; description: string; perform: () => Promise<void>; close: () => void;
+}) {
+  return <OperationForm title={title} description={description} pending="正在处理…" label={title} close={close} perform={perform} />;
+}
+
+export function PreviewDialog({ channel, close }: { channel: Channel; close: () => void }) {
+  const [items, setItems] = useState<PreviewEntry[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    request<PreviewEntry[]>(`catalog-preview?channel=${channel}`, { signal: controller.signal })
+      .then(setItems).catch(failure => { if (!controller.signal.aborted) setError(noticeText(failure)); });
+    return () => controller.abort();
+  }, [channel]);
+  return <Modal title="所选渠道预览" description="预览采用目录草稿和所选渠道已发布的版本。" onClose={close}>
+    <div className="modal-body">
+      <div className="context"><strong>{channelName(channel)}</strong>{items && <span>{items.length} 个插件</span>}</div>
+      {error ? <Notice text={error} error /> : !items ? <p role="status">正在加载目录…</p> :
+        items.length === 0 ? <Empty title="暂无可展示的插件" description="在该渠道发布插件版本后，可在这里预览。" /> :
+          <ul className="preview-list">{items.map(item => <li key={item.id}>
+            <div><strong>{item.name}</strong><small>{item.description}</small></div><span className="version-tag mono">{item.versions.join(' / ')}</span>
+          </li>)}</ul>}
+    </div>
+    <footer className="modal-footer"><button className="button secondary" onClick={close}>完成</button></footer>
+  </Modal>;
+}

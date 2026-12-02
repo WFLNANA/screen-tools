@@ -258,7 +258,12 @@ class Panel final : public QWidget
         DesktopFrame frame = freezeDesktop();
         if (!record)
         {
-            captureScreenshot(frame, output, full, scrolling);
+            ExtractScreenshotText extractText;
+            if (releases->screenshotOcrAvailable())
+                extractText = [this](QImage image, QWidget &owner) {
+                    releases->extractScreenshotText(std::move(image), owner);
+                };
+            captureScreenshot(frame, output, full, scrolling, extractText);
             return;
         }
         std::optional<QRect> selected = full ? std::optional<QRect>(frame.bounds) : pickRegion(frame);
@@ -799,7 +804,8 @@ class Panel final : public QWidget
             quitting = true;
             qApp->quit();
             return true;
-        }, [this](const QString &text) { tray.showMessage("简助手", text); }, tabs);
+        }, [this](const QString &text) { tray.showMessage("简助手", text); },
+        [this] { guard([this] { capture(false, false); }); }, tabs);
         tabs->addWidget(releases);
         releases->addUpdateSettings(settingsLayout);
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };

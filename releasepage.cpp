@@ -1,6 +1,7 @@
 #include "releasepage.h"
 #include "builtinplugins.h"
 #include "panelstyle.h"
+#include "screenshotocr.h"
 #include <QAccessible>
 #include <QDesktopServices>
 #include <QJsonArray>
@@ -19,12 +20,12 @@ class PluginIconButton final : public QToolButton
 {
   public:
     PluginIconButton(PanelStyle::Glyph glyph, bool installed)
-        : art(PanelStyle::icon(glyph, installed, installed ? QColor{} : QColor("#506984"))),
-          mutedDark(installed ? QIcon{} : PanelStyle::icon(glyph, false, QColor("#b8cbe5"))),
+        : art(PanelStyle::icon(glyph, installed, installed ? QColor{} : QColor("#42669e"))),
+          mutedDark(installed ? QIcon{} : PanelStyle::icon(glyph, false, QColor("#b9d0f8"))),
           installed(installed)
     {
         setObjectName("pluginIcon");
-        setFixedSize(60, 60);
+        setFixedSize(PanelStyle::iconTileSize + 12, PanelStyle::iconTileSize + 12);
         setCursor(Qt::PointingHandCursor);
         setFocusPolicy(Qt::StrongFocus);
         timer.setInterval(33);
@@ -84,32 +85,35 @@ class PluginIconButton final : public QToolButton
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const bool dark = PanelStyle::darkTheme();
-        const auto tile = rect().adjusted(6, 6, -6, -6);
-        if (!busy)
+        const auto iconRect = rect().adjusted(6, 6, -6, -6);
+        if (!busy && installed)
         {
-            if (installed)
-                art.paint(&painter, tile);
-            else
-            {
-                painter.setPen(Qt::NoPen);
-                painter.setBrush(dark ? QColor("#3b4b62") : QColor("#e0e9f5"));
-                painter.drawRoundedRect(tile, 12, 12);
-                (dark ? mutedDark : art).paint(&painter, tile.adjusted(7, 7, -7, -7));
-            }
+            art.paint(&painter, iconRect);
             return;
         }
-        paintWater(painter, QRectF(rect()).adjusted(4, 4, -4, -4), dark);
+
+        QPainterPath tile;
+        tile.addRoundedRect(PanelStyle::iconTileBounds.translated(iconRect.topLeft()),
+                            PanelStyle::iconTileRadius, PanelStyle::iconTileRadius);
+        if (busy)
+        {
+            paintWater(painter, tile, dark);
+            return;
+        }
+
+        painter.fillPath(tile, dark ? QColor("#34435a") : QColor("#e9f0fc"));
+        painter.strokePath(tile, QPen(dark ? QColor("#465a76") : QColor("#d4e1f5")));
+        (dark ? mutedDark : art).paint(&painter, iconRect.adjusted(7, 7, -7, -7));
     }
 
   private:
     double targetLevel() const { return percent < 0 ? 0.13 : percent / 100.0; }
 
-    void paintWater(QPainter &painter, const QRectF &vessel, bool dark) const
+    void paintWater(QPainter &painter, const QPainterPath &tile, bool dark) const
     {
+        const auto vessel = tile.boundingRect();
         const auto tint = palette().color(QPalette::Link);
         const auto water = dark ? QColor("#3a69bb") : QColor("#376bd5");
-        QPainterPath circle;
-        circle.addEllipse(vessel);
         auto wave = [&](double offset, double height, double amplitude) {
             QPainterPath path;
             for (int point = 0; point <= 24; ++point)
@@ -137,7 +141,7 @@ class PluginIconButton final : public QToolButton
         fill.setColorAt(1, water.darker(129));
 
         painter.save();
-        painter.setClipPath(circle);
+        painter.setClipPath(tile);
         painter.fillRect(vessel, glass);
         QColor rippleInk = tint;
         rippleInk.setAlpha(91);
@@ -158,9 +162,7 @@ class PluginIconButton final : public QToolButton
         painter.restore();
         QColor rim = tint;
         rim.setAlpha(142);
-        painter.setPen(QPen(rim, 1.2));
-        painter.setBrush(Qt::NoBrush);
-        painter.drawEllipse(vessel);
+        painter.strokePath(tile, QPen(rim));
     }
 
     const QIcon art, mutedDark;
@@ -239,6 +241,8 @@ QJsonObject pluginRow(const QJsonArray &rows, const QString &id)
 PanelStyle::Glyph pluginGlyph(const QString &id)
 {
     using PanelStyle::Glyph;
+    if (id == screenshotOcrId)
+        return Glyph::TextScan;
     return id == "file-search" ? Glyph::Search : id == "batch-rename" ? Glyph::Rename : Glyph::Toolbox;
 }
 
@@ -267,8 +271,10 @@ void focusProcess(qint64 pid)
 }
 
 ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
-                         std::function<void(const QString &)> notify, QWidget *parent)
-    : QWidget(parent), settings(settings), restart(std::move(restart)), notify(std::move(notify))
+                         std::function<void(const QString &)> notify, std::function<void()> startScreenshot,
+                         QWidget *parent)
+    : QWidget(parent), settings(settings), restart(std::move(restart)), notify(std::move(notify)),
+      startScreenshot(std::move(startScreenshot))
 {
     const auto shadow = PanelStyle::cardShadowMargins;
     auto *root = new QVBoxLayout(this);
@@ -465,6 +471,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
             refresh();
     });
     renderPlugins();
+    readInstalledScreenshotOcr();
 }
 
 void ReleasePage::activate()
@@ -523,6 +530,29 @@ QProcess *ReleasePage::run(const QStringList &args, Completion done, Progress pr
     return process;
 }
 
+void ReleasePage::readInstalledScreenshotOcr()
+{
+    if (helper().isEmpty())
+        return;
+    if (pluginProcess)
+    {
+        QTimer::singleShot(700, this, &ReleasePage::readInstalledScreenshotOcr);
+        return;
+    }
+    pluginProcess = run({"plugins", qApp->applicationVersion(), "offline"}, [this](const QJsonObject &response) {
+        if (response.value("ok").toBool())
+            ocrInstalled = pluginRow(response.value("plugins").toArray(), screenshotOcrId).value("canOpen").toBool();
+        else if (response.value("message").toString() == "另一个安装或更新任务正在进行，请稍后重试。")
+        {
+            // The update helper may still hold its lock while this version acknowledges startup.
+            QTimer::singleShot(700, this, &ReleasePage::readInstalledScreenshotOcr);
+            return;
+        }
+        if (isVisible())
+            refresh();
+    });
+}
+
 void ReleasePage::refresh()
 {
     if (pluginProcess || !activePlugin.isEmpty() || helper().isEmpty())
@@ -536,7 +566,10 @@ void ReleasePage::refresh()
         const auto text = response.value("message").toString();
         catalogUnavailable = !ok || !text.isEmpty();
         if (ok)
+        {
             plugins = response.value("plugins").toArray();
+            ocrInstalled = pluginRow(plugins, screenshotOcrId).value("canOpen").toBool();
+        }
         message(catalogStatus, text);
         renderPlugins();
     });
@@ -650,7 +683,7 @@ QWidget *ReleasePage::makePluginCard(const QJsonObject &plugin)
     layers->setContentsMargins(0, 0, 0, 0);
     auto *content = new QHBoxLayout;
     content->setContentsMargins(9, 11, 9, 10);
-    content->setSpacing(7);
+    content->setSpacing(10);
     CardControls controls;
     controls.name = name;
     controls.canOpen = canOpen;
@@ -688,7 +721,7 @@ QWidget *ReleasePage::makePluginCard(const QJsonObject &plugin)
     controls.badge->setFocusPolicy(Qt::StrongFocus);
     controls.badge->setFixedSize(34, 34);
     controls.badge->setIconSize({20, 20});
-    content->addWidget(controls.badge, 0, Qt::AlignBottom);
+    content->addWidget(controls.badge, 0, Qt::AlignVCenter);
     layers->addLayout(content, 0, 0);
     controls.details->lower();
 
@@ -750,7 +783,8 @@ void ReleasePage::showPluginDetails(const QJsonObject &plugin)
     message(drawerNotes, available.isEmpty() ? QString{} :
                          notes.isEmpty() ? "暂无版本说明。" : notes);
     drawerAction->setVisible(!available.isEmpty() || canOpen);
-    drawerAction->setText(available.isEmpty() ? "打开插件" : installed.isEmpty() ? "下载安装" :
+    drawerAction->setText(available.isEmpty() ? (id == screenshotOcrId ? "开始截图" : "打开插件") :
+                          installed.isEmpty() ? "下载安装" :
                           rollback ? "回退版本" : "更新插件");
     drawerRemove->setVisible(!installed.isEmpty());
     drawerAction->setEnabled(activePlugin.isEmpty());
@@ -957,6 +991,11 @@ void ReleasePage::pluginAction(const QString &command, const QString &id, const 
 {
     if (pluginProcess || !activePlugin.isEmpty())
         return;
+    if (id == screenshotOcrId && command == "plugin-open")
+    {
+        startScreenshot();
+        return;
+    }
     if (auto *existing = openProcesses.value(id))
     {
         if (command == "plugin-open")
@@ -982,7 +1021,11 @@ void ReleasePage::pluginAction(const QString &command, const QString &id, const 
             return;
         }
         if (install || uninstall)
+        {
+            if (id == screenshotOcrId)
+                ocrInstalled = !uninstall;
             refreshAfterAction(id, uninstall, version);
+        }
         else
             openPlugin(id, response);
     }, [this, id, install](const QJsonObject &response) {
@@ -1032,6 +1075,32 @@ void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QS
         else
             showPluginActivity(id, {rollback ? "回退完成" : updating ? "更新完成" : "安装完成"});
         renderPlugins();
+    });
+}
+
+void ReleasePage::extractScreenshotText(QImage image, QWidget &owner)
+{
+    ScreenshotOcrDialog dialog(std::move(image), &owner);
+    verifyScreenshotOcr(&dialog);
+    dialog.exec();
+}
+
+void ReleasePage::verifyScreenshotOcr(ScreenshotOcrDialog *dialog)
+{
+    if (pluginProcess)
+    {
+        QTimer::singleShot(120, dialog, [this, dialog] { verifyScreenshotOcr(dialog); });
+        return;
+    }
+    run({"plugin-open", qApp->applicationVersion(), screenshotOcrId},
+        [dialog = QPointer<ScreenshotOcrDialog>(dialog)](const QJsonObject &response) {
+        if (!dialog)
+            return;
+        const auto program = response.value("program").toString();
+        if (response.value("ok").toBool() && !program.isEmpty())
+            dialog->recognize(program);
+        else
+            dialog->showError(response.value("message").toString("无法打开截图 OCR，请在插件中心重新安装。"));
     });
 }
 

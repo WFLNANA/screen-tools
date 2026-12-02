@@ -30,7 +30,7 @@ QIcon icon(Glyph g, bool tile, QColor lineColor)
     image.fill(Qt::transparent);
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
-    p.scale(128. / 48, 128. / 48);
+    p.scale(128. / iconTileSize, 128. / iconTileSize);
     if (tile)
     {
         QLinearGradient tone(8, 0, 40, 48);
@@ -51,7 +51,7 @@ QIcon icon(Glyph g, bool tile, QColor lineColor)
         }
         p.setBrush(tone);
         p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(1, 1, 46, 46), 12, 12);
+        p.drawRoundedRect(iconTileBounds, iconTileRadius, iconTileRadius);
         p.translate(5, 5);
         p.scale(38. / 48, 38. / 48);
     }
@@ -178,6 +178,16 @@ QIcon icon(Glyph g, bool tile, QColor lineColor)
         p.drawLine(8, 23, 22, 23);
         p.drawLine(8, 33, 16, 33);
         p.drawPolygon(QPolygonF{{21, 34}, {35, 20}, {41, 26}, {27, 40}, {19, 42}});
+    }
+    else if (g == Glyph::TextScan)
+    {
+        p.drawPolyline(QPolygonF{{7, 16}, {7, 8}, {15, 8}});
+        p.drawPolyline(QPolygonF{{33, 8}, {41, 8}, {41, 16}});
+        p.drawPolyline(QPolygonF{{41, 32}, {41, 40}, {33, 40}});
+        p.drawPolyline(QPolygonF{{15, 40}, {7, 40}, {7, 32}});
+        p.drawLine(16, 18, 32, 18);
+        p.drawLine(16, 24, 32, 24);
+        p.drawLine(16, 30, 27, 30);
     }
     else if (g == Glyph::Download)
     {
@@ -901,7 +911,7 @@ QString stylesheet()
 QWidget#panel{color:#f4f4f4;background:transparent;border:0;}
 QFrame#sidebar,QFrame#panelBody{background:transparent;border:0;} QDialog{background:#242424;}
 QLabel{background:transparent;color:#f4f4f4;}
-QLabel#section,QLabel#cardName{font-size:15px;font-weight:600;} QLabel#featureName{font-size:20px;font-weight:650;}
+QLabel#section,QLabel#cardName,QLabel#ocrStatus{font-size:15px;font-weight:600;} QLabel#featureName{font-size:20px;font-weight:650;}
 QLabel#muted,QLabel#pathLabel,QLabel#pluginActivityText{font-size:13px;color:#c3c3c3;} QLabel#keycap{font-family:"Segoe UI";font-size:11px;color:#dadada;background:#444444;border-radius:8px;padding:3px 8px;}
 QLabel#metricValue{font-family:"Segoe UI";font-size:34px;font-weight:700;}
 QLabel#speedValue{font-family:"Segoe UI";font-size:17px;font-weight:600;}
@@ -914,17 +924,19 @@ QPushButton#accent:enabled:pressed{background:#3156b5;border-color:#4c77e5;}
 QPushButton#accent:enabled:focus{border-color:#94b9ff;}
 QLineEdit[searchField="true"]{background:palette(base);color:palette(text);border:1px solid #525252;border-radius:9px;padding:6px 10px;min-height:19px;font-size:13px;}
 QLineEdit[searchField="true"]:focus{border-color:#94b9ff;}
+QPlainTextEdit#ocrResult{background:palette(base);color:palette(text);border:1px solid #525252;border-radius:8px;padding:8px;font-size:15px;}
+QPlainTextEdit#ocrResult:focus{border-color:#94b9ff;}
 QToolButton#pluginIcon{background:transparent;border:1px solid transparent;border-radius:12px;}
 QToolButton#pluginIcon:hover{background:#3b4658;}
 QToolButton#pluginIcon:pressed{background:#465676;}
 QToolButton#pluginIcon:focus{border:2px solid #94b9ff;}
-QFrame#pluginTile{background:#293543;border:1px solid #3b4b61;border-radius:16px;}
+QFrame#pluginTile{background:#292f39;border:1px solid #3e4755;border-radius:16px;}
 QFrame#pluginTile[installed="true"]{background:#303e54;border-color:#566c8b;}
 QPushButton#pluginCardTarget{background:transparent;border:2px solid transparent;border-radius:16px;padding:0;min-height:0;}
-QPushButton#pluginCardTarget:hover{background:rgba(155,189,245,14);}
-QPushButton#pluginCardTarget:pressed{background:rgba(155,189,245,25);}
-QPushButton#pluginCardTarget:focus{border-color:#94b9ff;}
-QToolButton#pluginStateControl{background:#34445a;border:1px solid transparent;border-radius:10px;}
+QPushButton#pluginCardTarget:enabled:hover{border-color:#5c708d;}
+QPushButton#pluginCardTarget:enabled:pressed{border-color:#748bad;}
+QPushButton#pluginCardTarget:enabled:focus{border-color:#94b9ff;}
+QToolButton#pluginStateControl{background:transparent;border:1px solid #47556a;border-radius:10px;}
 QToolButton#pluginStateControl[accented="true"]{background:#384e70;border-color:#5877a1;}
 QToolButton#pluginStateControl:hover{background:#475f80;}
 QToolButton#pluginStateControl:pressed{background:#3d5272;}
@@ -968,15 +980,17 @@ QPushButton#accent:enabled:pressed{background:#252a30;border-color:#30353b;}
 QPushButton#accent:enabled:focus{border-color:#487ac1;}
 QLineEdit[searchField="true"]{border-color:#d4dfe7;}
 QLineEdit[searchField="true"]:focus{border-color:#487ac1;}
+QPlainTextEdit#ocrResult{border-color:#d4dfe7;}
+QPlainTextEdit#ocrResult:focus{border-color:#487ac1;}
 QToolButton#pluginIcon:hover{background:#e1edff;}
 QToolButton#pluginIcon:pressed{background:#cddffb;}
 QToolButton#pluginIcon:focus{border-color:#487ac1;}
-QFrame#pluginTile{background:#edf3fa;border-color:#d6e1ef;}
+QFrame#pluginTile{background:#f7f9fc;border-color:#dce3eb;}
 QFrame#pluginTile[installed="true"]{background:#fbfdff;border-color:#c0d3eb;}
-QPushButton#pluginCardTarget:hover{background:rgba(74,123,198,13);}
-QPushButton#pluginCardTarget:pressed{background:rgba(74,123,198,24);}
-QPushButton#pluginCardTarget:focus{border-color:#487ac1;}
-QToolButton#pluginStateControl{background:#e5edf7;}
+QPushButton#pluginCardTarget:enabled:hover{border-color:#acbfd9;}
+QPushButton#pluginCardTarget:enabled:pressed{border-color:#789ac7;}
+QPushButton#pluginCardTarget:enabled:focus{border-color:#487ac1;}
+QToolButton#pluginStateControl{border-color:#d0dbea;}
 QToolButton#pluginStateControl[accented="true"]{background:#e0ecff;border-color:#a1bce2;}
 QToolButton#pluginStateControl:hover{background:#d8e7fa;}
 QToolButton#pluginStateControl:pressed{background:#c6dbf5;}

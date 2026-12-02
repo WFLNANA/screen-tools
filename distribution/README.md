@@ -38,9 +38,22 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 
 文件快速搜索插件的 ZIP 包包含独立 Qt 运行时。早期的文件快速搜索安装包仍可在新版主程序中校验并打开，由主程序显示同一套搜索窗口。自动索引本地固定磁盘，默认跳过系统目录和常见开发依赖、缓存目录。自定义排除目录随插件数据保留。
 
+### 截图 OCR 插件
+
+目录 ID 使用 `screenshot-ocr`，名称使用「截图 OCR」。客户端从 1.0.8 开始支持截图工具栏中的「提取文字」。发布时先提供兼容的主程序版本，再在插件中心发布此插件。
+
+将 Windows x64 Tesseract 的 `tesseract.exe` 和运行所需的 DLL 放在同一个目录，将 `chi_sim.traineddata` 和 `eng.traineddata` 放入其 `tessdata` 子目录，并把引擎、依赖和模型的再分发材料放入 `licenses` 子目录。可使用 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 语言模型。
+
+```powershell
+./distribution/build-ocr-plugin.ps1 -RuntimeDirectory C:\DeskToolsRelease\ocr-runtime -Version 1.0.0 -MinHost 1.0.8 `
+  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem
+```
+
+将生成的 `plugins/screenshot-ocr/1.0.0/manifest.json` 和 `plugin.zip` 上传到对应的插件目录条目。
+
 ## 独立后台部署
 
-1. 构建自包含 Linux 版本。将输出安装到 `/opt/desktools-admin/<版本>`，设置 `/opt/desktools-admin/current` 指向该目录，确保 `Admin` 可执行。
+1. 使用 .NET 10 SDK 和 Node.js 22.12+（或 Node.js 24 LTS）构建自包含 Linux 版本。`dotnet publish` 会按锁文件安装依赖、检查 TypeScript 并打包 React 后台。将完整输出安装到 `/opt/desktools-admin/<版本>`，设置 `/opt/desktools-admin/current` 指向该目录，确保 `Admin` 可执行。
 2. 创建权限独立的 `desktools-release` 系统账号。创建 `/srv/desktools/public` 和 `/srv/desktools/private`，由服务账号持有。公开目录权限 `0755`，私有目录与上传缓存权限 `0700`。将 `artifact.pub.pem` 和 `catalog.key.pem` 放入私有目录，目录私钥权限 `0600`。
 3. 首次启动前，以服务账号设置环境变量 `Release__Root=/srv/desktools`，执行 `Admin operator bootstrap <账号> <密码文件>` 后移除初始密码文件。通过 systemd 启动 `deploy/desktools-admin.service`。
 4. 将 `deploy/downloads.nginx.conf` 和 `deploy/admin.nginx.conf` 分别包含到下载站与管理站的 TLS `server`。先运行 `nginx -t`，成功后重载。站点使用现有证书，管理后台只监听回环接口。
@@ -60,4 +73,4 @@ dotnet build distribution/Admin -c Release
 python distribution/tests/verify_release.py --dotnet (Get-Command dotnet).Source
 ```
 
-集成验证通过实际 CLI 和管理页面检查签名元数据、只下载变化对象、断点续传、启动失败回退、插件安装和离线启动、卸载与管理员认证。桌面工具的现有 CMake 测试沿用根目录 README 中的方法。
+集成验证通过实际 CLI、后台入口和管理 API 检查签名元数据、只下载变化对象、断点续传、启动失败回退、插件生命周期、管理员认证和维护者权限。桌面工具的现有 CMake 测试沿用根目录 README 中的方法。
