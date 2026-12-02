@@ -61,9 +61,13 @@
                         <td data-label="操作" role="cell">
                             <div class="row-actions">
                                 <a class="button button-ghost" id="edit-plugin-@item.Id" asp-page="/Index" asp-route-tab="catalog"
+                                   data-modal="plugin" data-entry-id="@item.Id" data-entry-name="@item.Name"
+                                   data-entry-category="@item.Category" data-entry-order="@item.Order" data-entry-description="@item.Description"
+                                   data-entry-visible="@(item.Visible ? "true" : "false")" data-entry-icon="@(item.Icon != null ? "true" : "false")"
                                    asp-route-channel="@Model.Channel" asp-route-dialog="plugin" asp-route-q="@Model.Q" asp-route-edit="@item.Id"
                                    aria-label="编辑 @item.Name">编辑</a>
-                                <a class="button button-secondary" asp-page="/Index" asp-route-tab="versions" asp-route-channel="@Model.Channel"
+                                <a class="button button-secondary" id="update-plugin-@item.Id" data-modal="upload" data-entry-id="@item.Id"
+                                   asp-page="/Index" asp-route-tab="catalog" asp-route-channel="@Model.Channel" asp-route-q="@Model.Q"
                                    asp-route-plugin="@item.Id" asp-route-dialog="upload" aria-label="更新 @item.Name 的版本">更新版本</a>
                             </div>
                         </td>

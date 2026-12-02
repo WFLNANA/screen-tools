@@ -21,7 +21,8 @@
                         @(account.Role == "admin" ? "发布管理员" : "维护者")
                     </span></td>
                     <td role="cell" data-label="操作">
-                        <a class="button button-secondary" id="edit-account-@account.Name" asp-page="/Index" asp-route-tab="users"
+                        <a class="button button-secondary" id="edit-account-@account.Name"
+                               data-modal="account" data-entry-id="@account.Name" data-entry-role="@account.Role" asp-page="/Index" asp-route-tab="users"
                            asp-route-channel="@Model.Channel" asp-route-dialog="account" asp-route-edit="@account.Name"
                            aria-label="编辑 @account.Name">编辑</a>
                     </td>

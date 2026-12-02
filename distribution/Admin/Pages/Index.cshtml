@@ -22,13 +22,13 @@
         @switch (Model.Tab)
         {
             case "tool":
-                <a class="button button-primary" id="open-upload" asp-page="/Index" asp-route-tab="tool"
+                <a class="button button-primary" id="open-upload" data-modal="upload" asp-page="/Index" asp-route-tab="tool"
                    asp-route-channel="@Model.Channel" asp-route-dialog="upload">
                     <partial name="_Icon" model="@("upload")" />上传工具版本
                 </a>
                 break;
             case "catalog":
-                <a class="button button-secondary" id="open-preview" asp-page="/Index" asp-route-tab="catalog"
+                <a class="button button-secondary" id="open-preview" data-modal="preview" asp-page="/Index" asp-route-tab="catalog"
                    asp-route-channel="@Model.Channel" asp-route-dialog="preview" asp-route-q="@Model.Q"
                    aria-label="所选渠道预览">
                     预览目录
@@ -41,7 +41,7 @@
                                 data-confirm="@($"将当前目录草稿发布到{Model.ChannelLabel}？")" data-confirm-label="发布目录">发布目录</button>
                     </form>
                 }
-                <a class="button button-primary" id="open-plugin" asp-page="/Index" asp-route-tab="catalog"
+                <a class="button button-primary" id="open-plugin" data-modal="plugin" asp-page="/Index" asp-route-tab="catalog"
                    asp-route-channel="@Model.Channel" asp-route-dialog="plugin" asp-route-q="@Model.Q">
                     <partial name="_Icon" model="@("plus")" />新建插件
                 </a>
@@ -49,7 +49,7 @@
             case "versions":
                 @if (Model.Plugins.Length > 0)
                 {
-                    <a class="button button-primary" id="open-upload" asp-page="/Index" asp-route-tab="versions"
+                    <a class="button button-primary" id="open-upload" data-modal="upload" asp-page="/Index" asp-route-tab="versions"
                        asp-route-channel="@Model.Channel" asp-route-dialog="upload" asp-route-plugin="@Model.Plugin">
                         <partial name="_Icon" model="@("upload")" />更新版本
                     </a>
@@ -63,7 +63,7 @@
                 }
                 break;
             case "users":
-                <a class="button button-primary" id="open-account" asp-page="/Index" asp-route-tab="users"
+                <a class="button button-primary" id="open-account" data-modal="account" asp-page="/Index" asp-route-tab="users"
                    asp-route-channel="@Model.Channel" asp-route-dialog="account">
                     <partial name="_Icon" model="@("plus")" />新建账号
                 </a>
@@ -118,4 +118,19 @@
 @if (Model.Dialog != null)
 {
     <partial name="_ManagementDialog" model="Model" />
+}
+@{
+    var templates = Model.Tab switch
+    {
+        "catalog" => new[] { "plugin", "upload" },
+        "tool" or "versions" => new[] { "upload" },
+        "users" => new[] { "account" },
+        _ => Array.Empty<string>()
+    };
+}
+@foreach (var kind in templates)
+{
+    <template data-dialog-template="@kind">
+        <partial name="_ManagementDialog" model="Model" view-data='@(new ViewDataDictionary(ViewData) { ["DialogTemplate"] = kind })' />
+    </template>
 }

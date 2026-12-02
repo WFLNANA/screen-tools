@@ -131,7 +131,15 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.UseStatusCodePagesWithReExecute("/Error");
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context =>
+    {
+        if ((context.Context.Request.Path.Value is "/admin.css" or "/admin.js") &&
+            context.Context.Request.Query.ContainsKey("v"))
+            context.Context.Response.Headers.CacheControl = "private, max-age=86400";
+    }
+});
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
