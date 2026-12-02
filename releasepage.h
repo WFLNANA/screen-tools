@@ -17,7 +17,7 @@ class ReleasePage final : public QWidget
     void activate();
     bool hasOpenPlugins() const { return !openProcesses.isEmpty(); }
     bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess && activePlugin.isEmpty(); }
-    void addAbout(QVBoxLayout *layout);
+    void addUpdateSettings(QVBoxLayout *layout);
     static void acknowledgeStartup();
     static bool restartForUpdate();
 
@@ -59,6 +59,7 @@ class ReleasePage final : public QWidget
     void checkUpdate(bool automatic = false);
     void showUpdate(const QJsonObject &response);
     void updateAction();
+    void setUpdateStatus(const QString &text);
     void message(QLabel *target, const QString &text);
     bool eventFilter(QObject *watched, QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -92,7 +93,8 @@ class ReleasePage final : public QWidget
     bool hasCatalog = false, catalogUnavailable = false, catalogLoading = false;
     int pluginColumns = 0;
     QPushButton *reload = nullptr;
-    QLabel *updateStatus = nullptr, *updateDescription = nullptr;
+    QLabel *updateStatus = nullptr, *updateNotes = nullptr, *updateWarning = nullptr, *updatePercent = nullptr;
+    QWidget *updateNotesSection = nullptr, *updateProgressRow = nullptr;
     QPushButton *checkButton = nullptr, *applyButton = nullptr;
     QProgressBar *updateProgress = nullptr;
     QWidget *updateSpinner = nullptr;

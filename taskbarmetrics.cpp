@@ -5,6 +5,7 @@
 #include <QtMath>
 #include <algorithm>
 #include <optional>
+#include <utility>
 #include <windows.h>
 #include <ole2.h>
 #include <wrl/client.h>
@@ -18,19 +19,10 @@ QRect bounds(RECT r)
     return {int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)};
 }
 
-struct TaskbarSpace
-{
-    HWND bar{};
-    QRect area;
-    QList<QRect> occupied;
-};
+QHash<HWINEVENTHOOK, TaskbarMetrics *> taskbarWatchers;
 
-// Read Explorer's accessibility tree off the GUI thread. A cached request collects
-// button bounds in one cross-process query, including centered apps and Widgets.
-TaskbarSpace availableSpace()
+QRect visibleTaskbarArea(HWND bar)
 {
-    TaskbarSpace result;
-    HWND bar = FindWindowW(L"Shell_TrayWnd", nullptr);
     RECT frame{};
     MONITORINFO monitor{sizeof(monitor)};
     if (!bar || !IsWindowVisible(bar) || !GetWindowRect(bar, &frame) ||
@@ -46,7 +38,13 @@ TaskbarSpace availableSpace()
     if (foreground != bar && wcscmp(cls, L"Progman") && wcscmp(cls, L"WorkerW") &&
         GetWindowRect(foreground, &front) && bounds(front).contains(bounds(monitor.rcMonitor)))
         return {};
+    return area;
+}
 
+// Read Explorer's accessibility tree off the GUI thread. A cached request collects
+// button bounds in one cross-process query, including centered apps and Widgets.
+QList<QRect> occupiedSpace(HWND bar, const QRect &area)
+{
     const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(initialized))
         return {};
@@ -65,6 +63,7 @@ TaskbarSpace availableSpace()
         return {};
     int count = 0;
     children->get_Length(&count);
+    QList<QRect> result;
     for (int i = 0; i < count; ++i)
     {
         ComPtr<IUIAutomationElement> element;
@@ -77,15 +76,13 @@ TaskbarSpace availableSpace()
             continue;
         const QRect occupied = area.intersected(bounds(r));
         if (!occupied.isEmpty())
-            result.occupied.append(occupied);
+            result.append(occupied);
     }
-    if (result.occupied.isEmpty())
+    if (result.isEmpty())
         return {};
     RECT tray{};
     if (GetWindowRect(FindWindowExW(bar, nullptr, L"TrayNotifyWnd", nullptr), &tray))
-        result.occupied.append(bounds(tray));
-    result.area = area;
-    result.bar = bar;
+        result.append(bounds(tray));
     return result;
 }
 
@@ -334,10 +331,15 @@ TaskbarMetrics::TaskbarMetrics()
     face.setWeight(QFont::DemiBold);
     setFont(face);
     locator.setMaxThreadCount(1);
+    layoutRefresh.setInterval(8000);
+    layoutChanged.setSingleShot(true);
+    connect(&layoutRefresh, &QTimer::timeout, this, &TaskbarMetrics::positionOnTaskbar);
+    connect(&layoutChanged, &QTimer::timeout, this, &TaskbarMetrics::positionOnTaskbar);
 }
 
 TaskbarMetrics::~TaskbarMetrics()
 {
+    watchTaskbar(nullptr);
     locator.waitForDone();
 }
 
@@ -348,13 +350,24 @@ void TaskbarMetrics::setMetrics(QList<TaskMetric> items, TaskbarRows rows, Taskb
     metrics = std::move(items);
     rowPreference = rows;
     positionPreference = position;
+    ++layoutGeneration;
     if (metrics.isEmpty())
     {
+        layoutRefresh.stop();
+        layoutChanged.stop();
+        watchTaskbar(nullptr);
+        taskbarArea = {};
+        taskbarDpi = 0;
+        locateAgain = false;
         hide();
         sample = {};
     }
     else
+    {
+        if (!layoutRefresh.isActive())
+            layoutRefresh.start();
         positionOnTaskbar();
+    }
     update();
 }
 
@@ -368,111 +381,188 @@ void TaskbarMetrics::setSample(const SystemSample &value)
             readings.append(QString::fromUtf8(taskMetricOptions[size_t(metric)].label) + " " +
                             displayValue(metric, sampleValue(metric, sample)));
         setAccessibleDescription(readings.join("，"));
-        update();
-        positionOnTaskbar();
+        if (readTaskbarFrame())
+            positionOnTaskbar();
+        if (isVisible())
+            update();
     }
+}
+
+void CALLBACK TaskbarMetrics::taskbarEvent(HWINEVENTHOOK hook, DWORD event, HWND window, LONG, LONG, DWORD, DWORD)
+{
+    switch (event)
+    {
+    case EVENT_OBJECT_CREATE:
+    case EVENT_OBJECT_DESTROY:
+    case EVENT_OBJECT_SHOW:
+    case EVENT_OBJECT_HIDE:
+    case EVENT_OBJECT_REORDER:
+    case EVENT_OBJECT_LOCATIONCHANGE:
+        if (auto *self = taskbarWatchers.value(hook); self && window &&
+            (window == self->taskbar || GetAncestor(window, GA_ROOT) == self->taskbar))
+            self->layoutChanged.start(180);
+        break;
+    }
+}
+
+void TaskbarMetrics::watchTaskbar(HWND window)
+{
+    if (taskbarHook)
+    {
+        taskbarWatchers.remove(taskbarHook);
+        UnhookWinEvent(taskbarHook);
+        taskbarHook = nullptr;
+    }
+    taskbar = window;
+    DWORD process = 0;
+    if (window && GetWindowThreadProcessId(window, &process))
+    {
+        taskbarHook = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, taskbarEvent,
+                                      process, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        if (taskbarHook)
+            taskbarWatchers.insert(taskbarHook, this);
+    }
+}
+
+bool TaskbarMetrics::readTaskbarFrame()
+{
+    const HWND window = taskbar && IsWindow(taskbar) ? taskbar : FindWindowW(L"Shell_TrayWnd", nullptr);
+    const QRect area = visibleTaskbarArea(window);
+    const UINT dpi = area.isEmpty() ? 0 : GetDpiForWindow(window);
+    if (window == taskbar && area == taskbarArea && dpi == taskbarDpi)
+        return false;
+    if (window != taskbar)
+        watchTaskbar(window);
+    taskbarArea = area;
+    taskbarDpi = dpi;
+    ++layoutGeneration;
+    if (taskbarArea.isEmpty())
+        hide();
+    return true;
 }
 
 void TaskbarMetrics::positionOnTaskbar()
 {
-    if (locating)
+    if (metrics.isEmpty())
         return;
+    readTaskbarFrame();
+    if (taskbarArea.isEmpty())
+        return;
+    layoutChanged.stop();
+    if (locating)
+    {
+        locateAgain = true;
+        return;
+    }
     locating = true;
-    locator.start([this] {
-        const auto space = availableSpace();
-        QMetaObject::invokeMethod(this, [this, space] {
+    locator.start([this, bar = taskbar, area = taskbarArea, generation = layoutGeneration] {
+        auto occupied = occupiedSpace(bar, area);
+        QMetaObject::invokeMethod(this, [this, occupied = std::move(occupied), generation]() mutable {
             locating = false;
-            if (metrics.isEmpty() || !space.bar || !IsWindow(space.bar))
-            {
-                hide();
+            if (metrics.isEmpty())
                 return;
-            }
-            const double scale = GetDpiForWindow(space.bar) / 96.;
-            const int gap = qRound(4 * scale);
-            const int availableHeight = qFloor(space.area.height() / scale);
-            layoutRows = rowPreference;
-            displayFont = font();
-            if (rowPreference == TaskbarRows::Automatic && availableHeight < fontMetrics().height() * 2 + 2)
-                layoutRows = TaskbarRows::Single;
-            if (layoutRows != TaskbarRows::Single)
-                displayFont.setFamilies({"Segoe UI", "Microsoft YaHei UI"});
-            if (layoutRows == TaskbarRows::Double && metrics.size() > 1)
-            {
-                // Compact taskbars can still fit two lines with a smaller type size.
-                while (displayFont.pixelSize() > 1 && QFontMetrics(displayFont, this).height() * 2 > availableHeight)
-                    displayFont.setPixelSize(displayFont.pixelSize() - 1);
-            }
-            const QFontMetrics fm(displayFont, this);
-            const int lineHeight = fm.height();
-            auto blocks = space.occupied;
-            const bool fromLeft = positionPreference == TaskbarPosition::Left;
-            std::sort(blocks.begin(), blocks.end(), [fromLeft](QRect a, QRect b) {
-                return fromLeft ? a.left() < b.left() : a.right() > b.right();
-            });
-            auto findSlot = [&](int width) -> std::optional<int> {
-                if (fromLeft)
-                {
-                    int left = space.area.left() + gap;
-                    for (const QRect &block : blocks)
-                    {
-                        if (block.left() - left >= width + gap)
-                            break;
-                        left = qMax(left, block.right() + gap);
-                    }
-                    if (left + width - 1 <= space.area.right() - gap)
-                        return left;
-                    return std::nullopt;
-                }
-                // Default and explicit right placement both use Explorer's rightmost free space.
-                int right = space.area.right() - gap;
-                for (const QRect &block : blocks)
-                {
-                    if (right - block.right() >= width + gap)
-                        break;
-                    right = qMin(right, block.left() - gap);
-                }
-                const int left = right - width + 1;
-                if (left >= space.area.left() + gap)
-                    return left;
-                return std::nullopt;
-            };
-            allowMeters = true;
-            auto columns = layoutColumns(metrics, fm, layoutRows);
-            int width = qCeil(layoutWidth(columns) * scale);
-            auto x = findSlot(width);
-            const bool stacked = hasStackedColumn(columns);
-            if (stacked && !x)
-            {
-                allowMeters = false;
-                columns = layoutColumns(metrics, fm, layoutRows, allowMeters);
-                width = qCeil(layoutWidth(columns) * scale);
-                x = findSlot(width);
-            }
-            if (!x)
-            {
-                hide();
-                return;
-            }
-            const int h = qMin(space.area.height(), qCeil((stacked ? qMax(36, lineHeight * 2 + 2) : lineHeight + 8) * scale));
-            const int y = space.area.top() + (space.area.height() - h) / 2;
-            const HWND window = reinterpret_cast<HWND>(winId());
-            if (!isVisible())
-            {
-                SetWindowPos(window, nullptr, *x, y, width, h, SWP_NOACTIVATE | SWP_NOZORDER);
-                show();
-            }
-            // Explorer raises its taskbar on click. Keep the strip above its owner
-            // without promoting it over menus and other popups on every sample.
-            const bool attach = GetWindow(window, GW_OWNER) != space.bar;
-            if (attach)
-                SetWindowLongPtrW(window, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(space.bar));
-            UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER;
-            if (!attach && (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST))
-                flags |= SWP_NOZORDER;
-            SetWindowPos(window, HWND_TOPMOST, *x, y, width, h, flags);
-            update();
+            readTaskbarFrame();
+            if (generation == layoutGeneration)
+                applyLayout(std::move(occupied));
+            if (std::exchange(locateAgain, false) || generation != layoutGeneration)
+                positionOnTaskbar();
         }, Qt::QueuedConnection);
     });
+}
+
+void TaskbarMetrics::applyLayout(QList<QRect> blocks)
+{
+    if (blocks.isEmpty())
+    {
+        hide();
+        layoutChanged.start(1000);
+        return;
+    }
+    const double scale = taskbarDpi ? taskbarDpi / 96. : 1.;
+    const int gap = qRound(4 * scale);
+    const int availableHeight = qFloor(taskbarArea.height() / scale);
+    layoutRows = rowPreference;
+    displayFont = font();
+    if (rowPreference == TaskbarRows::Automatic && availableHeight < fontMetrics().height() * 2 + 2)
+        layoutRows = TaskbarRows::Single;
+    if (layoutRows != TaskbarRows::Single)
+        displayFont.setFamilies({"Segoe UI", "Microsoft YaHei UI"});
+    if (layoutRows == TaskbarRows::Double && metrics.size() > 1)
+    {
+        // Compact taskbars can still fit two lines with a smaller type size.
+        while (displayFont.pixelSize() > 1 && QFontMetrics(displayFont, this).height() * 2 > availableHeight)
+            displayFont.setPixelSize(displayFont.pixelSize() - 1);
+    }
+    const QFontMetrics fm(displayFont, this);
+    const int lineHeight = fm.height();
+    const bool fromLeft = positionPreference == TaskbarPosition::Left;
+    std::sort(blocks.begin(), blocks.end(), [fromLeft](QRect a, QRect b) {
+        return fromLeft ? a.left() < b.left() : a.right() > b.right();
+    });
+    auto findSlot = [&](int width) -> std::optional<int> {
+        if (fromLeft)
+        {
+            int left = taskbarArea.left() + gap;
+            for (const QRect &block : blocks)
+            {
+                if (block.left() - left >= width + gap)
+                    break;
+                left = qMax(left, block.right() + gap);
+            }
+            if (left + width - 1 <= taskbarArea.right() - gap)
+                return left;
+            return std::nullopt;
+        }
+        // Default and explicit right placement both use Explorer's rightmost free space.
+        int right = taskbarArea.right() - gap;
+        for (const QRect &block : blocks)
+        {
+            if (right - block.right() >= width + gap)
+                break;
+            right = qMin(right, block.left() - gap);
+        }
+        const int left = right - width + 1;
+        if (left >= taskbarArea.left() + gap)
+            return left;
+        return std::nullopt;
+    };
+    allowMeters = true;
+    auto columns = layoutColumns(metrics, fm, layoutRows);
+    int width = qCeil(layoutWidth(columns) * scale);
+    auto x = findSlot(width);
+    const bool stacked = hasStackedColumn(columns);
+    if (stacked && !x)
+    {
+        allowMeters = false;
+        columns = layoutColumns(metrics, fm, layoutRows, allowMeters);
+        width = qCeil(layoutWidth(columns) * scale);
+        x = findSlot(width);
+    }
+    if (!x)
+    {
+        hide();
+        return;
+    }
+    const int h = qMin(taskbarArea.height(), qCeil((stacked ? qMax(36, lineHeight * 2 + 2) : lineHeight + 8) * scale));
+    const int y = taskbarArea.top() + (taskbarArea.height() - h) / 2;
+    const QRect target(*x, y, width, h);
+    const HWND window = reinterpret_cast<HWND>(winId());
+    if (!isVisible())
+    {
+        SetWindowPos(window, nullptr, *x, y, width, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        show();
+    }
+    // Explorer raises its taskbar on click. Keep the strip above its owner
+    // without promoting it over menus and other popups on every sample.
+    const bool attach = GetWindow(window, GW_OWNER) != taskbar;
+    if (attach)
+        SetWindowLongPtrW(window, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(taskbar));
+    const bool topmost = GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST;
+    RECT current{};
+    if (attach || !topmost || !GetWindowRect(window, &current) || bounds(current) != target)
+        SetWindowPos(window, HWND_TOPMOST, *x, y, width, h,
+                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | (!attach && topmost ? SWP_NOZORDER : 0));
+    update();
 }
 
 void TaskbarMetrics::paintEvent(QPaintEvent *)

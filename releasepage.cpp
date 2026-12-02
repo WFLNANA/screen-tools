@@ -219,7 +219,7 @@ QLabel *label(const QString &text, const char *style = nullptr)
     return widget;
 }
 
-QPushButton *pluginButton(const QString &text, bool primary = false)
+QPushButton *actionButton(const QString &text, bool primary = false)
 {
     auto *button = new QPushButton(text);
     if (primary)
@@ -288,7 +288,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     catalogSpinner = PanelStyle::activityIndicator();
     catalogSpinner->hide();
     heading->addWidget(catalogSpinner);
-    reload = pluginButton("刷新目录");
+    reload = actionButton("刷新目录");
     heading->addWidget(reload);
     controls->addLayout(heading);
 
@@ -342,7 +342,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     empty->addWidget(initialSpinner, 0, Qt::AlignHCenter);
     empty->addWidget(emptyTitle);
     empty->addWidget(emptyDetail);
-    emptyAction = pluginButton({});
+    emptyAction = actionButton({});
     empty->addWidget(emptyAction, 0, Qt::AlignHCenter);
     results->addWidget(emptyState);
     results->addStretch();
@@ -408,8 +408,8 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     detailScroll->viewport()->setAutoFillBackground(false);
     detail->addWidget(detailScroll, 1);
     auto *detailActions = new QHBoxLayout;
-    drawerAction = pluginButton({}, true);
-    drawerRemove = pluginButton("卸载插件");
+    drawerAction = actionButton({}, true);
+    drawerRemove = actionButton("卸载插件");
     drawerRemove->setProperty("destructive", true);
     detailActions->addWidget(drawerAction);
     detailActions->addStretch();
@@ -654,7 +654,7 @@ QWidget *ReleasePage::makePluginCard(const QJsonObject &plugin)
     CardControls controls;
     controls.name = name;
     controls.canOpen = canOpen;
-    controls.details = pluginButton({});
+    controls.details = actionButton({});
     controls.details->setObjectName("pluginCardTarget");
     controls.details->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     controls.details->setAccessibleName("插件详情 " + name);
@@ -851,8 +851,8 @@ void ReleasePage::confirmUninstall(const QString &id, const QString &name)
 
     auto *buttons = new QHBoxLayout;
     buttons->addStretch();
-    auto *cancel = pluginButton("取消");
-    auto *confirm = pluginButton("卸载");
+    auto *cancel = actionButton("取消");
+    auto *confirm = actionButton("卸载");
     confirm->setProperty("destructive", true);
     buttons->addWidget(cancel);
     buttons->addWidget(confirm);
@@ -1078,50 +1078,111 @@ void ReleasePage::openPlugin(const QString &id, const QJsonObject &response)
     process->start();
 }
 
-void ReleasePage::addAbout(QVBoxLayout *layout)
+void ReleasePage::addUpdateSettings(QVBoxLayout *layout)
 {
-    auto *card = new QFrame;
-    card->setObjectName("card");
+    auto *card = PanelStyle::surfaceCard();
     auto *content = new QVBoxLayout(card);
-    content->addWidget(label("关于", "section"));
-    content->addWidget(label("当前版本 " + qApp->applicationVersion()));
-    auto *automatic = PanelStyle::toggle("自动检查更新");
-    automatic->setChecked(settings.value("updates/automatic", true).toBool());
-    connect(automatic, &QCheckBox::toggled, this, [this](bool checked) { settings.setValue("updates/automatic", checked); });
-    content->addWidget(automatic);
-    updateDescription = label({});
-    updateStatus = label({});
+    content->setContentsMargins(18, 12, 18, 12);
+    content->setSpacing(10);
+
+    auto *header = new QHBoxLayout;
+    header->setSpacing(10);
+    auto *icon = new QLabel;
+    icon->setPixmap(PanelStyle::icon(PanelStyle::Glyph::Refresh, true).pixmap(QSize(40, 40), card->devicePixelRatioF()));
+    header->addWidget(icon);
+    auto *version = new QVBoxLayout;
+    version->setSpacing(2);
+    version->addWidget(label("版本更新", "section"));
+    version->addWidget(label("当前版本 " + qApp->applicationVersion(), "muted"));
+    header->addLayout(version, 1);
+    checkButton = actionButton("检查更新");
+    checkButton->setObjectName("updateCheck");
+    applyButton = actionButton("下载更新", true);
+    for (auto *button : {checkButton, applyButton})
+    {
+        button->setProperty("updateAction", true);
+        header->addWidget(button);
+    }
+    applyButton->hide();
+    content->addLayout(header);
+
+    auto *statusPanel = new QFrame;
+    statusPanel->setObjectName("updateStatusPanel");
+    auto *statusLayout = new QVBoxLayout(statusPanel);
+    statusLayout->setContentsMargins(12, 8, 12, 8);
+    statusLayout->setSpacing(6);
+    auto *feedback = new QHBoxLayout;
+    feedback->setSpacing(6);
     updateSpinner = PanelStyle::activityIndicator();
     updateSpinner->hide();
-    updateProgress = new QProgressBar;
-    updateProgress->hide();
-    updateProgress->setAccessibleName("更新下载进度");
-    content->addWidget(updateDescription);
-    auto *feedback = new QHBoxLayout;
+    updateStatus = label({}, "updateStatus");
     feedback->addWidget(updateSpinner);
     feedback->addWidget(updateStatus, 1);
-    content->addLayout(feedback);
-    content->addWidget(updateProgress);
-    auto *buttons = new QHBoxLayout;
-    checkButton = new QPushButton("检查更新");
-    applyButton = new QPushButton("下载更新");
-    applyButton->hide();
-    buttons->addWidget(checkButton);
-    buttons->addWidget(applyButton);
-    buttons->addStretch();
-    content->addLayout(buttons);
+    statusLayout->addLayout(feedback);
+
+    updateProgressRow = new QWidget;
+    auto *progress = new QHBoxLayout(updateProgressRow);
+    progress->setContentsMargins(0, 0, 0, 0);
+    progress->setSpacing(8);
+    updateProgress = new QProgressBar;
+    updateProgress->setObjectName("updateProgress");
+    updateProgress->setAccessibleName("更新下载进度");
+    updateProgress->setTextVisible(false);
+    updateProgress->setFixedHeight(6);
+    updatePercent = label({}, "updatePercent");
+    updatePercent->setWordWrap(false);
+    updatePercent->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    updatePercent->setMinimumWidth(updatePercent->fontMetrics().horizontalAdvance("100%"));
+    progress->addWidget(updateProgress, 1);
+    progress->addWidget(updatePercent);
+    statusLayout->addWidget(updateProgressRow);
+    updateProgressRow->hide();
+    content->addWidget(statusPanel);
+
+    updateNotesSection = new QWidget;
+    auto *notes = new QVBoxLayout(updateNotesSection);
+    notes->setContentsMargins(0, 0, 0, 0);
+    notes->setSpacing(4);
+    notes->addWidget(label("更新说明", "section"));
+    updateNotes = label({}, "muted");
+    notes->addWidget(updateNotes);
+    content->addWidget(updateNotesSection);
+    updateNotesSection->hide();
+    updateWarning = label({}, "updateWarning");
+    content->addWidget(updateWarning);
+    updateWarning->hide();
+
     layout->addWidget(card);
     connect(checkButton, &QPushButton::clicked, this, [this] { checkUpdate(); });
     connect(applyButton, &QPushButton::clicked, this, [this] { updateAction(); });
     if (!qEnvironmentVariableIsSet("DESKTOOLS_INSTALLED") || helper().isEmpty())
     {
         checkButton->setEnabled(false);
-        automatic->setEnabled(false);
-        message(updateStatus, "安装版支持在线更新。");
+        setUpdateStatus("安装版支持在线更新。");
         return;
     }
+
+    auto *divider = new QFrame;
+    divider->setObjectName("updateDivider");
+    divider->setFixedHeight(1);
+    content->addWidget(divider);
+    auto *preferences = new QHBoxLayout;
+    preferences->setSpacing(8);
+    auto *automatic = PanelStyle::toggle("自动检查更新");
+    automatic->setChecked(settings.value("updates/automatic", true).toBool());
+    connect(automatic, &QCheckBox::toggled, this,
+            [this](bool checked) { settings.setValue("updates/automatic", checked); });
+    preferences->addWidget(label("自动检查更新"), 1);
+    preferences->addWidget(automatic);
+    content->addLayout(preferences);
+
+    const auto lastCheck = settings.value("updates/lastCheck").toDate();
     if (qEnvironmentVariableIsSet("DESKTOOLS_UPDATE_FAILED"))
-        message(updateStatus, "更新未完成，已保留上一个可用版本。");
+        setUpdateStatus("更新未完成，已保留上一个可用版本。");
+    else if (lastCheck.isValid())
+        setUpdateStatus(QStringLiteral("上次检查：%1").arg(QLocale().toString(lastCheck, QLocale::ShortFormat)));
+    else
+        setUpdateStatus("尚未检查更新。");
     QTimer::singleShot(4500, this, [this] {
         if (settings.value("updates/automatic", true).toBool() &&
             settings.value("updates/lastCheck").toDate() != QDate::currentDate())
@@ -1136,19 +1197,20 @@ void ReleasePage::checkUpdate(bool automatic)
     checkButton->setEnabled(false);
     applyButton->setEnabled(false);
     updateSpinner->show();
-    if (!automatic)
-        message(updateStatus, "正在检查更新…");
+    setUpdateStatus("正在检查更新…");
     run({"check"}, [this, automatic](const QJsonObject &response) {
         updateSpinner->hide();
-        message(updateStatus, response.value("message").toString());
         checkButton->setEnabled(true);
         applyButton->setEnabled(true);
         if (!response.value("ok").toBool())
+        {
+            setUpdateStatus(response.value("message").toString("检查更新失败，请重试。"));
             return;
+        }
         settings.setValue("updates/lastCheck", QDate::currentDate());
         showUpdate(response);
         if (automatic && !response.value("version").toString().isEmpty())
-            notify("简助手有新版本，可在「设置 → 关于」中查看。");
+            notify("简助手有新版本，可在「设置 → 版本更新」中查看。");
     });
 }
 
@@ -1157,29 +1219,34 @@ void ReleasePage::showUpdate(const QJsonObject &response)
     pendingUpdate = response;
     const auto version = response.value("version").toString();
     const bool available = !version.isEmpty();
+    const auto notes = available ? response.value("notes").toString().trimmed() : QString{};
+    updateNotes->setText(notes);
+    updateNotesSection->setVisible(!notes.isEmpty());
+    QStringList unavailable;
+    if (available)
+        for (const auto &item : response.value("incompatible").toArray())
+            unavailable.append(item.toString());
+    message(updateWarning, unavailable.isEmpty() ? QString{} :
+            QStringLiteral("更新后暂不可用的插件\n%1").arg(unavailable.join("、")));
     applyButton->setVisible(available);
     if (!available)
     {
-        updateDescription->clear();
-        message(updateStatus, "当前已是最新版本。");
+        setUpdateStatus("当前已是最新版本。");
         return;
     }
-    auto text = "可用版本 " + version;
-    const auto notes = response.value("notes").toString();
-    if (!notes.isEmpty())
-        text += "\n" + notes;
-    QStringList unavailable;
-    for (const auto &item : response.value("incompatible").toArray())
-        unavailable.append(item.toString());
-    if (!unavailable.isEmpty())
-        text += "\n更新后暂不可用的插件  " + unavailable.join("、");
-    updateDescription->setText(text);
+    const auto notice = response.value("message").toString();
     if (!response.value("installer").toString().isEmpty())
         applyButton->setText("下载新版安装包");
     else if (response.value("ready").toBool())
         applyButton->setText("重启并安装");
     else
         applyButton->setText("下载更新（" + sizeLabel(response.value("download").toInteger()) + "）");
+    if (response.value("ready").toBool())
+        setUpdateStatus(QStringLiteral("版本 %1 已准备好，可以重启安装。").arg(version));
+    else if (!notice.isEmpty())
+        setUpdateStatus(QStringLiteral("可用版本 %1。%2").arg(version, notice));
+    else
+        setUpdateStatus(QStringLiteral("发现可用版本 %1。").arg(version));
 }
 
 void ReleasePage::updateAction()
@@ -1192,30 +1259,42 @@ void ReleasePage::updateAction()
     }
     if (pendingUpdate.value("ready").toBool())
     {
-        if (PanelStyle::confirm(this, "安装更新", "现在重启简助手并安装更新？", "重启并安装") && !restart())
-            message(updateStatus, "请完成当前截图、录制或关闭插件窗口后，再试一次。");
+        if (PanelStyle::confirm(applyButton->window(), "安装更新", "现在重启简助手并安装更新？", "重启并安装") && !restart())
+            setUpdateStatus("请完成当前截图、录制或关闭插件窗口后，再试一次。");
         return;
     }
     checkButton->setEnabled(false);
     applyButton->setEnabled(false);
     updateSpinner->show();
-    message(updateStatus, "正在下载并校验更新…");
+    setUpdateStatus("正在下载并校验更新…");
     run({"prepare"}, [this](const QJsonObject &response) {
-        updateProgress->hide();
+        updateProgressRow->hide();
         updateSpinner->hide();
-        message(updateStatus, response.value("message").toString());
         checkButton->setEnabled(true);
         applyButton->setEnabled(true);
         if (response.value("ok").toBool())
-        {
             showUpdate(response);
-            if (response.value("ready").toBool())
-                message(updateStatus, "更新已准备好，可以重启安装。");
-        }
+        else
+            setUpdateStatus(response.value("message").toString("下载更新失败，请重试。"));
     }, [this](const QJsonObject &progress) {
-        updateProgress->setValue(qBound(0, qRound(progress.value("progress").toDouble() * 100), 100));
-        updateProgress->show();
+        const int value = qBound(0, qRound(progress.value("progress").toDouble() * 100), 100);
+        updateProgress->setValue(value);
+        updatePercent->setText(QStringLiteral("%1%").arg(value));
+        updateSpinner->hide();
+        updateProgressRow->show();
     });
+}
+
+void ReleasePage::setUpdateStatus(const QString &text)
+{
+    if (updateStatus->text() == text)
+        return;
+    updateStatus->setText(text);
+    if (updateStatus->isVisible())
+    {
+        QAccessibleEvent announcement(updateStatus, QAccessible::Alert);
+        QAccessible::updateAccessibility(&announcement);
+    }
 }
 
 void ReleasePage::message(QLabel *target, const QString &text)

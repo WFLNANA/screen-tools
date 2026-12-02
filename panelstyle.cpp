@@ -930,6 +930,13 @@ QToolButton#pluginStateControl:hover{background:#475f80;}
 QToolButton#pluginStateControl:pressed{background:#3d5272;}
 QToolButton#pluginStateControl:focus{border:2px solid #94b9ff;}
 QFrame#pluginDrawer{background:#252b35;border:1px solid #46566c;border-radius:14px;}
+QFrame#updateStatusPanel{background:#293543;border:1px solid #3b4b61;border-radius:10px;}
+QLabel#updateStatus,QLabel#updatePercent{font-size:13px;color:#d6e4f5;}
+QLabel#updateWarning{background:#46392e;color:#f3ce9d;border:1px solid #655141;border-radius:10px;padding:8px 12px;font-size:13px;}
+QFrame#updateDivider{background:#495565;border:0;}
+QPushButton[updateAction="true"]{min-height:30px;}
+QProgressBar#updateProgress{background:#40516a;border:0;border-radius:3px;}
+QProgressBar#updateProgress::chunk{background:#a2c1ff;border-radius:3px;}
 QPushButton#pluginDrawerScrim,QPushButton#pluginDrawerScrim:hover,QPushButton#pluginDrawerScrim:pressed{background:rgba(19,23,31,110);border:0;border-radius:12px;}
 QPushButton[destructive="true"]{color:#ffd7d2;}
 QPushButton#toolCard{padding:0;border:0;background:rgba(57,68,84,154);border-radius:16px;}
@@ -975,6 +982,13 @@ QToolButton#pluginStateControl:hover{background:#d8e7fa;}
 QToolButton#pluginStateControl:pressed{background:#c6dbf5;}
 QToolButton#pluginStateControl:focus{border-color:#487ac1;}
 QFrame#pluginDrawer{background:#f6faff;border:1px solid #cfdae8;}
+QFrame#updateStatusPanel{background:#edf3fa;border-color:#d6e1ef;}
+QLabel#updateStatus,QLabel#updatePercent{color:#344c67;}
+QLabel#updateWarning{background:#fff4e4;color:#7b4717;border-color:#eed6b2;}
+QFrame#updateDivider{background:#dbe4ee;}
+QProgressBar#updateProgress{background:#d6e2f0;}
+QProgressBar#updateProgress::chunk{background:#336ade;}
+QPushButton#updateCheck:focus{border-color:#487ac1;}
 QPushButton#pluginDrawerScrim,QPushButton#pluginDrawerScrim:hover,QPushButton#pluginDrawerScrim:pressed{background:rgba(33,54,81,62);border:0;}
 QPushButton[destructive="true"]{color:#9c3027;}
 QPushButton#toolCard,QFrame#whiteCard{background:rgba(255,255,255,136);border:0;} QPushButton#toolCard:focus{border:2px solid #487ac1;}

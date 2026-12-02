@@ -1,7 +1,71 @@
 #include "scrollstitch.h"
+#include <QFileDevice>
 #include <QHash>
+#include <QScopeGuard>
 #include <algorithm>
 #include <cstring>
+#include <limits>
+#include <wincodec.h>
+#include <wrl/implements.h>
+
+namespace
+{
+using Microsoft::WRL::ComPtr;
+
+// Let the WIC encoder write straight into the caller's atomic save file.
+class PngStream final : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+                                                            IStream>
+{
+    QFileDevice &file;
+
+  public:
+    explicit PngStream(QFileDevice &file) : file(file) {}
+
+    HRESULT STDMETHODCALLTYPE Write(const void *data, ULONG size, ULONG *written) override
+    {
+        const auto bytes = file.write(static_cast<const char *>(data), size);
+        if (written)
+            *written = ULONG(qMax<qint64>(0, bytes));
+        return bytes == size ? S_OK : STG_E_WRITEFAULT;
+    }
+
+    HRESULT STDMETHODCALLTYPE Seek(LARGE_INTEGER offset, DWORD from, ULARGE_INTEGER *position) override
+    {
+        qint64 start = 0;
+        switch (from)
+        {
+        case STREAM_SEEK_SET: break;
+        case STREAM_SEEK_CUR: start = file.pos(); break;
+        case STREAM_SEEK_END: start = file.size(); break;
+        default: return STG_E_INVALIDFUNCTION;
+        }
+        if (start < 0 || offset.QuadPart < -start || offset.QuadPart > std::numeric_limits<qint64>::max() - start ||
+            !file.seek(start + offset.QuadPart))
+            return STG_E_SEEKERROR;
+        if (position)
+            position->QuadPart = file.pos();
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE Stat(STATSTG *stat, DWORD flags) override
+    {
+        *stat = {};
+        stat->type = STGTY_STREAM;
+        stat->cbSize.QuadPart = file.size();
+        stat->grfMode = STGM_WRITE;
+        return flags == STATFLAG_NONAME ? S_OK : STG_E_INVALIDFLAG;
+    }
+
+    HRESULT STDMETHODCALLTYPE Commit(DWORD) override { return file.flush() ? S_OK : STG_E_WRITEFAULT; }
+    HRESULT STDMETHODCALLTYPE Read(void *, ULONG, ULONG *) override { return STG_E_ACCESSDENIED; }
+    HRESULT STDMETHODCALLTYPE SetSize(ULARGE_INTEGER) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE CopyTo(IStream *, ULARGE_INTEGER, ULARGE_INTEGER *, ULARGE_INTEGER *) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Revert() override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE LockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE UnlockRegion(ULARGE_INTEGER, ULARGE_INTEGER, DWORD) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE Clone(IStream **) override { return E_NOTIMPL; }
+};
+}
 
 StitchedImage::StitchedImage(const QImage &frame)
     : w(frame.width()), h(frame.height()), tileRows(qBound(1, 262144 / qMax(1, w), 128))
@@ -82,6 +146,59 @@ QImage StitchedImage::result() const
         paint(p, 0, height());
     }
     return out;
+}
+
+bool StitchedImage::writePng(QFileDevice &file, const std::function<void(QPainter &)> &annotate,
+                              const std::atomic_bool &canceled) const
+{
+    if (canceled || w <= 0 || height() <= 0)
+        return false;
+    const HRESULT apartment = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE)
+        return false;
+    const auto releaseApartment = qScopeGuard([apartment] {
+        if (SUCCEEDED(apartment))
+            CoUninitialize();
+    });
+    const auto stream = Microsoft::WRL::Make<PngStream>(file);
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmapEncoder> encoder;
+    ComPtr<IWICBitmapFrameEncode> frame;
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    if (!stream || FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                           IID_PPV_ARGS(&factory))) ||
+        FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
+        FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
+        FAILED(encoder->CreateNewFrame(&frame, nullptr)) || FAILED(frame->Initialize(nullptr)) ||
+        FAILED(frame->SetSize(UINT(w), UINT(height()))) || FAILED(frame->SetPixelFormat(&format)) ||
+        format != GUID_WICPixelFormat24bppBGR)
+        return false;
+
+    QImage strip(w, qMin(tileRows, height()), QImage::Format_RGB32);
+    if (strip.isNull())
+        return false;
+    for (int top = 0; top < height(); top += strip.height())
+    {
+        if (canceled)
+            return false;
+        const int rows = qMin(strip.height(), height() - top);
+        {
+            QPainter p(&strip);
+            p.translate(0, -top);
+            paint(p, top, top + rows);
+            // Annotations belong to the original selection, in document coordinates.
+            if (annotate && top < h - first && top + rows > -first)
+            {
+                p.translate(0, -first);
+                annotate(p);
+            }
+        }
+        auto bgr = strip.convertToFormat(QImage::Format_BGR888);
+        if (bgr.isNull() || FAILED(frame->WritePixels(UINT(rows), UINT(bgr.bytesPerLine()),
+                                                      UINT(rows * bgr.bytesPerLine()), bgr.bits())))
+            return false;
+    }
+    return !canceled && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
 }
 
 ScrollMatcher::Rows ScrollMatcher::signature(const QImage &frame)

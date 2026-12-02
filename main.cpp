@@ -801,7 +801,7 @@ class Panel final : public QWidget
             return true;
         }, [this](const QString &text) { tray.showMessage("简助手", text); }, tabs);
         tabs->addWidget(releases);
-        releases->addAbout(settingsLayout);
+        releases->addUpdateSettings(settingsLayout);
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
         preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
                                                         TaskbarPosition position) {

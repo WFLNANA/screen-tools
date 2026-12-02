@@ -3,7 +3,11 @@
 #include <QMap>
 #include <QPainter>
 #include <array>
+#include <atomic>
+#include <functional>
 #include <optional>
+
+class QFileDevice;
 
 enum class Match { Added, Revisited, Unchanged, Unmatched, Limit, ReadFailed };
 
@@ -28,6 +32,8 @@ class StitchedImage
     Match merge(const QImage &frame, int displacement);
     void paint(QPainter &p, int top, int bottom, bool preview = false) const;
     QImage result() const;
+    bool writePng(QFileDevice &file, const std::function<void(QPainter &)> &annotate,
+                  const std::atomic_bool &canceled) const;
 };
 
 class ScrollMatcher
