@@ -111,6 +111,125 @@ static void saveDialog(QString path)
         QMetaObject::invokeMethod(d, "accept", Qt::QueuedConnection);
     });
 }
+static QRect windowBounds(QWidget &window)
+{
+    RECT bounds{};
+    check(SUCCEEDED(DwmGetWindowAttribute(reinterpret_cast<HWND>(window.winId()), DWMWA_EXTENDED_FRAME_BOUNDS,
+                                          &bounds, sizeof bounds)), "visible window bounds");
+    return {bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top};
+}
+static void checkWindowSelection(Paper &paper, const QString &directory)
+{
+    QWidget upper(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    upper.setStyleSheet("background:#9b7fd1;");
+    upper.setAttribute(Qt::WA_ShowWithoutActivating);
+    upper.setGeometry(QRect(paper.mapToGlobal(QPoint(235, 45)), QSize(260, 180)));
+    upper.show();
+    const auto lowerHandle = reinterpret_cast<HWND>(paper.winId());
+    const auto upperHandle = reinterpret_cast<HWND>(upper.winId());
+    SetForegroundWindow(lowerHandle);
+    if (GetForegroundWindow() != lowerHandle)
+    {
+        QCursor::setPos(paper.mapToGlobal(QPoint(45, 105)));
+        INPUT click[2]{};
+        click[0].type = click[1].type = INPUT_MOUSE;
+        click[0].mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
+        click[1].mi.dwFlags = MOUSEEVENTF_LEFTUP;
+        check(SendInput(2, click, sizeof(INPUT)) == 2, "activate test window with a native click");
+        wait(80);
+    }
+    SetWindowPos(upperHandle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    const QPoint upperOnly = upper.mapToGlobal(QPoint(222, 80));
+    const QPoint overlap = upper.mapToGlobal(QPoint(45, 80));
+    QCursor::setPos(upperOnly);
+    wait(150);
+    DwmFlush();
+
+    check(GetForegroundWindow() == lowerHandle, "foreground window known before opening the overlay");
+    const auto frame = freezeDesktop();
+    const QRect lowerBounds = windowBounds(paper).intersected(frame.bounds);
+    const QRect upperBounds = windowBounds(upper).intersected(frame.bounds);
+    auto overlay = [&] {
+        auto *view = QApplication::widgetAt(overlap);
+        check(view && view->window()->objectName() == "captureOverlay", "selection overlay is visible");
+        return view->window();
+    };
+    auto enter = [&] {
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(overlay(), &key);
+    };
+    auto hoverOverlap = [&] {
+        QCursor::setPos(overlap);
+        auto *view = overlay();
+        QMouseEvent move(QEvent::MouseMove, QPointF(view->mapFromGlobal(overlap)), QPointF(overlap),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(view, &move);
+    };
+    QTimer::singleShot(125, enter);
+    check(pickRegion(frame) == lowerBounds, "stationary cursor keeps the foreground window selected for recording");
+
+    const QString path = QDir(directory).filePath("window.png");
+    QTimer::singleShot(125, [&] {
+        auto *view = overlay();
+        auto brightness = [view, upperOnly] {
+            const QPixmap preview = view->grab();
+            const auto sample = QPointF(view->mapFromGlobal(upperOnly)) * preview.devicePixelRatio();
+            return preview.toImage().pixelColor(sample.toPoint()).lightness();
+        };
+        const int dimmed = brightness();
+        hoverOverlap();
+        QTimer::singleShot(100, [&, view, brightness, dimmed] {
+            check(brightness() > dimmed + 30, "hover previews the uppermost overlapping window before click");
+            mouse(view, QEvent::MouseButtonPress, overlap);
+            mouse(view, QEvent::MouseButtonRelease, overlap + QPoint(1, 1));
+            auto *bar = view->findChild<QFrame *>("captureTools");
+            check(bar && bar->isVisible() && view->rect().contains(bar->geometry()), "confirmed selection docks its toolbar");
+            auto *adjust = button(bar, "调整选区");
+            check(adjust->isChecked() && adjust->focusPolicy() == Qt::StrongFocus && !adjust->toolTip().isEmpty(),
+                  "active selection tool has keyboard focus support and a tooltip");
+            QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+            QApplication::sendEvent(view, &tab);
+            check(adjust->hasFocus(), "Tab reaches the first command in the screenshot toolbar");
+            QCursor::setPos(paper.mapToGlobal(QPoint(42, 125)));
+            saveDialog(path);
+            QKeyEvent save(QEvent::KeyPress, Qt::Key_S, Qt::ControlModifier);
+            QApplication::sendEvent(adjust, &save);
+        });
+    });
+    captureScreenshot(frame, directory);
+    const auto expected = frame.image.copy(upperBounds.translated(-frame.bounds.topLeft()));
+    check(QImage(path) == expected, "confirmed window screenshot preserves its exact desktop pixels");
+
+    const QString longPath = QDir(directory).filePath("long-window.png");
+    QTimer::singleShot(125, [&] {
+        hoverOverlap();
+        QTimer::singleShot(100, enter);
+        QTimer::singleShot(280, [&] {
+            auto *bar = surface("滚动长截图");
+            auto *preview = bar ? bar->findChild<QAbstractScrollArea *>("longPreview") : nullptr;
+            check(preview && preview->isVisible() && preview->verticalScrollBar()->maximum() == 0,
+                  "window fits the initial long shot preview");
+            const auto shown = preview->viewport()->grab().toImage();
+            const QColor color = expected.pixelColor(expected.rect().center());
+            const QPoint center = shown.rect().center();
+            for (const QPoint point : {QPoint(2, center.y()), QPoint(shown.width() - 3, center.y()),
+                                       QPoint(center.x(), 2), QPoint(center.x(), shown.height() - 3)})
+            {
+                const QColor actual = shown.pixelColor(point);
+                if (actual != color)
+                    fprintf(stderr, "preview %dx%d at (%d,%d): %s, expected %s for source %dx%d\n",
+                            shown.width(), shown.height(), point.x(), point.y(), qPrintable(actual.name()),
+                            qPrintable(color.name()), expected.width(), expected.height());
+                check(actual == color, "initial long shot preview has no inset bands");
+            }
+            saveDialog(longPath);
+            button(bar, "保存 PNG")->click();
+        });
+    });
+    captureScreenshot(frame, directory, false, true);
+    check(QImage(longPath) == expected, "long shot opens the hovered window and saves its exact pixels");
+    upper.hide();
+}
 static void checkDocumentStitching()
 {
     QImage document(1280, 2500, QImage::Format_RGB32);
@@ -184,6 +303,8 @@ int main(int argc, char **argv)
     QPoint docStart = region.topLeft() - QPoint(client.x, client.y);
     const QPoint originalMouse = QCursor::pos();
     auto restoreMouse = qScopeGuard([&] { QCursor::setPos(originalMouse); });
+    checkWindowSelection(paper, temp.path());
+    fprintf(stderr, "Window selection and long shot preview checks passed.\n");
     QCursor::setPos(a);
     wait(80);
     auto selectionCursor = [&](bool recording) {
@@ -214,18 +335,47 @@ int main(int argc, char **argv)
     check(!shotCursor.isNull() && !recordCursor.isNull() && shotCursor != recordCursor,
           "screenshot and recording show distinct mode cursors before the first mouse move");
     {
+        PanelStyle::setTheme(true);
         RecordHud hud;
-        hud.prepare(region, false, false, [](bool, bool) {}, [] {});
+        bool started = false;
+        hud.prepare(region, false, false, [&](bool, bool) { started = true; }, [] {});
         wait(80);
+        auto visibleInDesktopCapture = [](QWidget *widget) {
+            DWORD affinity = WDA_NONE;
+            return !GetWindowDisplayAffinity(reinterpret_cast<HWND>(widget->winId()), &affinity) || affinity == WDA_NONE;
+        };
+        check(visibleInDesktopCapture(&hud), "recording preparation remains visible in desktop capture");
+        RECT toolbar{};
+        check(GetWindowRect(reinterpret_cast<HWND>(hud.winId()), &toolbar) &&
+                  !region.intersects(QRect(toolbar.left, toolbar.top, toolbar.right - toolbar.left,
+                                          toolbar.bottom - toolbar.top)),
+              "the recording controls dock clear of the selected area");
+        int recordingEdges = 0;
+        for (auto *edge : QApplication::topLevelWidgets())
+            if (edge->objectName() == "recordingEdge" && edge->isVisible())
+            {
+                RECT line{};
+                check(GetWindowRect(reinterpret_cast<HWND>(edge->winId()), &line) &&
+                          !region.intersects(QRect(line.left, line.top, line.right - line.left, line.bottom - line.top)),
+                      "recording border stays outside the capture pixels");
+                check(visibleInDesktopCapture(edge), "recording border remains visible in desktop capture");
+                ++recordingEdges;
+            }
+        check(recordingEdges == 4, "confirmed recording region remains outlined");
         auto *badge = surface("recordPointerBadge");
         check(badge && badge->windowFlags().testFlag(Qt::WindowTransparentForInput), "recording pointer in preparation");
+        check(visibleInDesktopCapture(badge), "preparation cursor indicator remains visible in desktop capture");
         auto startPos = badge->pos();
         QCursor::setPos(b);
         wait(80);
         check(badge->pos() != startPos && (badge->pos() - b).manhattanLength() < 60, "badge follows pointer");
         button(&hud, "开始录制")->click();
+        check(visibleInDesktopCapture(&hud) && visibleInDesktopCapture(badge),
+              "recording countdown remains visible in desktop capture");
         wait(3200);
+        check(started && !hud.preparing(), "countdown starts recording and exits preparation");
         hud.updateRecording(true, false, true, {});
+        check(hud.isVisible() && visibleInDesktopCapture(&hud), "recording controls outside the capture remain visible");
         DWORD affinity = 0;
         if (GetWindowDisplayAffinity(reinterpret_cast<HWND>(badge->winId()), &affinity) && affinity == 0x11)
         {
@@ -242,9 +392,11 @@ int main(int argc, char **argv)
         hud.finish();
         check(!badge->isVisible(), "stop removes recording pointer");
         hud.prepare(frame.bounds, false, false, [](bool, bool) {}, [] {});
-        check(badge->isVisible(), "fullscreen recording pointer");
+        check(badge->isVisible() && visibleInDesktopCapture(badge) && visibleInDesktopCapture(&hud),
+              "starting another preparation restores visibility to the controls and pointer");
         hud.cancelPreparation();
         check(!badge->isVisible(), "cancel removes recording pointer");
+        PanelStyle::setTheme(false);
     }
     auto select = [&](bool nativeDrag) {
         auto *w = surface("captureOverlay");
@@ -290,17 +442,32 @@ int main(int argc, char **argv)
                 QTimer::singleShot(260, [&] {
                     auto *bar = surface("滚动长截图");
                     check(bar != nullptr, "long shot controls");
-                    int edgeCount = 0;
-                    for (auto *edge : QApplication::topLevelWidgets())
-                        if (edge->objectName() == "longShotEdge" && edge->isVisible())
+                    int edgeCount = 0, shadeCount = 0;
+                    for (auto *layer : QApplication::topLevelWidgets())
+                        if (layer->isVisible() &&
+                            (layer->objectName() == "longShotEdge" || layer->objectName() == "longShotShade"))
                         {
                             RECT r{};
-                            GetWindowRect(reinterpret_cast<HWND>(edge->winId()), &r);
-                            check(!region.intersects(QRect(r.left, r.top, r.right-r.left, r.bottom-r.top)),
-                                  "outline outside capture pixels");
-                            ++edgeCount;
+                            check(GetWindowRect(reinterpret_cast<HWND>(layer->winId()), &r) &&
+                                      !region.intersects(QRect(r.left, r.top, r.right - r.left, r.bottom - r.top)) &&
+                                      layer->windowFlags().testFlag(Qt::WindowTransparentForInput),
+                                  "outline and shade stay outside capture pixels and pass through input");
+                            if (layer->objectName() == "longShotEdge")
+                                ++edgeCount;
+                            else
+                                ++shadeCount;
                         }
-                    check(edgeCount == 4, "selection remains marked while scrolling");
+                    check(edgeCount == 4 && shadeCount >= 4, "selection stays outlined and shaded while scrolling");
+                    const auto shaded = freezeDesktop();
+                    const QPoint outside = region.topLeft() - QPoint(13, 13) - frame.bounds.topLeft();
+                    int dimming = 0;
+                    for (int y = 0; y < 8; ++y)
+                    {
+                        const auto point = outside + QPoint(0, y);
+                        dimming = qMax(dimming, frame.image.pixelColor(point).lightness() -
+                                               shaded.image.pixelColor(point).lightness());
+                    }
+                    check(dimming > 30, "the mask dims the live desktop outside the selection");
                     auto *preview = bar->findChild<QAbstractScrollArea *>("longPreview");
                     check(preview && preview->isVisible(), "initial live preview");
                     initialPreview = preview->viewport()->grab().toImage();

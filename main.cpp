@@ -235,10 +235,11 @@ class Panel final : public QWidget
     }
     void capture(bool record, bool full, bool scrolling = false)
     {
-        if (selecting || rec.busy() || hud.preparing())
+        if (selecting || rec.busy())
             return;
         selecting = true;
         auto clear = qScopeGuard([this] { selecting = false; });
+        hud.cancelPreparation();
         bool reopen = isVisible();
         hide();
         QApplication::processEvents();
@@ -272,9 +273,11 @@ class Panel final : public QWidget
                 });
             },
             [this, reopen] {
+                recordingUI();
                 if (reopen)
                     showPanel();
             }, recordResolution(preset).encodedSize(region.size()));
+        recordingUI();
     }
     bool inPeriod() const
     {
@@ -828,6 +831,8 @@ class Panel final : public QWidget
             trayAction(Glyph::Video, "区域录屏", this, [this] { guard([this] { capture(true, false); }); });
         auto *fullRecordAction =
             trayAction(Glyph::EntireRecord, "全屏录制", this, [this] { guard([this] { capture(true, true); }); });
+        auto *cancelRecordAction =
+            trayAction(Glyph::Close, "取消录制准备", this, [this] { hud.cancelPreparation(); });
         pauseAction = trayAction(Glyph::Pause, "暂停录制", this, [this] { rec.setPaused(!rec.paused()); });
         stopAction = trayAction(Glyph::Stop, "停止并保存", this, [this] { rec.stop(); });
         trayAction(Glyph::Eye, "健康助手", this, [this] {
@@ -845,8 +850,8 @@ class Panel final : public QWidget
             showPanel();
         });
         trayAction(Glyph::Exit, "退出", this, [this] { requestExit(); });
-        connect(&trayMenu, &QMenu::aboutToShow, this, [this, shotAction, recordAction, fullRecordAction] {
-            bool busy = rec.busy(), available = !busy && !hud.preparing() && !selecting;
+        connect(&trayMenu, &QMenu::aboutToShow, this, [this, shotAction, recordAction, fullRecordAction, cancelRecordAction] {
+            const bool busy = rec.busy(), preparing = hud.preparing(), available = !busy && !selecting;
             shotAction->setEnabled(available);
             recordAction->setVisible(!busy);
             recordAction->setEnabled(available);
@@ -857,7 +862,9 @@ class Panel final : public QWidget
                 return key.isEmpty() ? text : text + "\t" + key;
             };
             shotAction->setText(keyLabel("区域截图", 1));
-            recordAction->setText(keyLabel("区域录屏", 2));
+            recordAction->setText(preparing ? "区域录屏" : keyLabel("区域录屏", 2));
+            cancelRecordAction->setVisible(preparing);
+            cancelRecordAction->setText(keyLabel("取消录制准备", 2));
             stopAction->setText(keyLabel("停止并保存", 2));
             pauseAction->setVisible(busy);
             stopAction->setVisible(busy);
@@ -929,11 +936,7 @@ class Panel final : public QWidget
             guard([this] { applyEyes(false); });
         });
         tick.start(1000);
-        // Give Windows a native resize loop while retaining the Qt frameless surface.
-        const auto hwnd = reinterpret_cast<HWND>(winId());
-        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_THICKFRAME);
-        SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
-                                                   SWP_NOACTIVATE);
+        PanelStyle::enablePanelResize(*this);
     }
     ~Panel()
     {
@@ -976,13 +979,9 @@ class Panel final : public QWidget
             }
             QTimer::singleShot(0, this, [this, id] {
                 guard([this, id] {
-                    if (hud.preparing())
-                    {
-                        if (id == 2)
-                            hud.cancelPreparation();
-                        return;
-                    }
-                    if (id == 2 && rec.busy())
+                    if (id == 2 && hud.preparing())
+                        hud.cancelPreparation();
+                    else if (id == 2 && rec.busy())
                         rec.stop();
                     else
                         capture(id == 2, false);
@@ -1005,45 +1004,7 @@ class Panel final : public QWidget
                 });
             });
         }
-        if (m->message == WM_NCCALCSIZE)
-        {
-            // Keep the full native window available for the custom surface and its shadow.
-            *result = 0;
-            return true;
-        }
-        if (m->message == WM_NCHITTEST && isVisible() && !isMaximized())
-        {
-            POINT hit{static_cast<short>(LOWORD(m->lParam)), static_cast<short>(HIWORD(m->lParam))};
-            ScreenToClient(m->hwnd, &hit);
-            RECT client{};
-            GetClientRect(m->hwnd, &client);
-            const qreal scale = devicePixelRatioF();
-            const QPointF pos(hit.x / scale, hit.y / scale);
-            constexpr int inset = PanelStyle::panelShadowMargin;
-            const QRectF face = QRectF(0, 0, client.right / scale, client.bottom / scale)
-                                    .adjusted(inset, inset, -inset, -inset);
-            if (!face.adjusted(-4, -4, 4, 4).contains(pos))
-            {
-                *result = HTTRANSPARENT;
-                return true;
-            }
-            constexpr int grip = 8;
-            constexpr int corner = 24;
-            const qreal left = pos.x() - face.left(), right = face.right() - pos.x();
-            const qreal top = pos.y() - face.top(), bottom = face.bottom() - pos.y();
-            if (left < grip)
-                *result = top < corner ? HTTOPLEFT : bottom < corner ? HTBOTTOMLEFT : HTLEFT;
-            else if (right < grip)
-                *result = top < corner ? HTTOPRIGHT : bottom < corner ? HTBOTTOMRIGHT : HTRIGHT;
-            else if (top < grip)
-                *result = left < corner ? HTTOPLEFT : right < corner ? HTTOPRIGHT : HTTOP;
-            else if (bottom < grip)
-                *result = left < corner ? HTBOTTOMLEFT : right < corner ? HTBOTTOMRIGHT : HTBOTTOM;
-            else
-                *result = HTCLIENT;
-            return true;
-        }
-        return QWidget::nativeEvent(kind, message, result);
+        return PanelStyle::panelResizeEvent(*this, message, result) || QWidget::nativeEvent(kind, message, result);
     }
 };
 int main(int argc, char **argv)
@@ -1064,7 +1025,8 @@ int main(int argc, char **argv)
     a.setFont(QFont("Microsoft YaHei UI", 10));
     const auto arguments = a.arguments();
     if (arguments.value(1) == "--builtin-plugin")
-        return runBuiltinPlugin(arguments.value(2), arguments.value(3) == "dark");
+        return runBuiltinPlugin(arguments.value(2), arguments.value(3) == "dark",
+                                arguments.value(4) == "--data-dir" ? arguments.value(5) : QString{});
     a.setQuitOnLastWindowClosed(false);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DeskTools.ScreenDesk.5643");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)

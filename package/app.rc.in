@@ -14,11 +14,11 @@ BEGIN
     BEGIN
         BLOCK "080404b0"
         BEGIN
-            VALUE "FileDescription", "简助手"
-            VALUE "ProductName", "简助手"
+            VALUE "FileDescription", "@DESKTOOLS_PRODUCT_NAME@"
+            VALUE "ProductName", "@DESKTOOLS_PRODUCT_NAME@"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
-            VALUE "OriginalFilename", "简助手.exe"
+            VALUE "OriginalFilename", "@DESKTOOLS_EXECUTABLE_NAME@"
         END
     END
     BLOCK "VarFileInfo"

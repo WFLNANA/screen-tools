@@ -9,6 +9,8 @@ using System.Windows.Forms;
 
 internal static class RenameFiles
 {
+    private const string Title = "批量重命名";
+
     private sealed class Rename
     {
         public string Source;
@@ -19,12 +21,12 @@ internal static class RenameFiles
     [STAThread]
     private static void Main(string[] args)
     {
-        PluginWindow.Run("batch-rename", args, Create);
+        PluginWindow.Run("batch-rename", Title, args, Create);
     }
 
     private static Form Create()
     {
-        var form = PluginWindow.Create("批量重命名");
+        var form = PluginWindow.Create(Title);
         form.AllowDrop = true;
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var list = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true };
@@ -36,7 +38,7 @@ internal static class RenameFiles
         var prefix = new TextBox { Width = 110, AccessibleName = "文件名前缀" };
         var find = new TextBox { Width = 105, AccessibleName = "查找文本" };
         var replace = new TextBox { Width = 105, AccessibleName = "替换文本" };
-        var tools = PluginWindow.Tools();
+        var tools = PluginWindow.Tools(form);
         var rules = PluginWindow.Tools();
         var renaming = false;
         var readingFolder = false;

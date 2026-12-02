@@ -19,12 +19,10 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Use a version like 1.0.0' }
-$vswhere = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft Visual Studio/Installer/vswhere.exe'
-$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
-if (!$vs) { throw 'Visual Studio with x64 C++ tools is required' }
-$generator = if ([version]$vs.installationVersion -ge [version]'18.0') { 'Visual Studio 18 2026' } else { 'Visual Studio 17 2022' }
-$cm = Get-Command cmake.exe -ErrorAction SilentlyContinue
-if ($cm) { $cm = $cm.Source } else { $cm = Join-Path $vs.installationPath 'Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe' }
+. (Join-Path $PSScriptRoot 'package/qt-runtime.ps1')
+$tools = Get-DeskToolsBuildTools
+$cm = $tools.CMake
+$generator = $tools.Generator
 
 function Sign-Binary([string]$File) {
     if (!$CertificateThumbprint) { return }
@@ -64,17 +62,12 @@ if ($LASTEXITCODE) { throw 'C++ build failed' }
 if (!((& $FFmpeg -hide_banner -encoders 2>&1 | Out-String) -match '\blibx264\b')) { throw 'FFmpeg needs libx264' }
 
 $stage = Join-Path $BuildDir ('stage-' + [guid]::NewGuid().ToString('n'))
-$null = New-Item -ItemType Directory -Path $stage,(Join-Path $stage 'platforms'),(Join-Path $stage 'licenses')
+$null = New-Item -ItemType Directory -Path $stage,(Join-Path $stage 'licenses')
 $desktop = Join-Path $stage 'ScreenDesk.exe'
 Copy-Item (Join-Path $BuildDir 'Release/ScreenDesk.exe') $desktop
 Sign-Binary $desktop
-foreach ($name in 'Qt6Core','Qt6Gui','Qt6Widgets') { Copy-Item (Join-Path $QtRoot "bin/$name.dll") $stage }
-Copy-Item (Join-Path $QtRoot 'plugins/platforms/qwindows.dll') (Join-Path $stage 'platforms')
+Copy-DeskToolsQtRuntime $QtRoot $stage $tools.VisualStudio
 Copy-Item $FFmpeg (Join-Path $stage 'ffmpeg.exe')
-$crt = Get-ChildItem (Join-Path $vs.installationPath 'VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT') -Directory |
-    Sort-Object FullName -Descending | Select-Object -First 1
-if (!$crt) { throw 'Visual C++ x64 Redistributable directory missing' }
-Copy-Item (Join-Path $crt.FullName '*.dll') $stage
 Copy-Item (Join-Path $PSScriptRoot 'package/licenses/*') (Join-Path $stage 'licenses')
 $portableExtras = @()
 if ($ReleaseTrust) {

@@ -1,4 +1,5 @@
 #include "panelstyle.h"
+#include <windows.h>
 namespace PanelStyle
 {
 bool darkTheme()
@@ -817,6 +818,59 @@ void roundWindow(QWidget &widget, int radius)
     widget.setAutoFillBackground(false);
     new RoundedSurface(widget, radius);
 }
+void enablePanelResize(QWidget &widget)
+{
+    if (QGuiApplication::platformName() != "windows")
+        return;
+    // Let Windows handle the resize loop while the widget draws its own frame.
+    const auto hwnd = reinterpret_cast<HWND>(widget.winId());
+    SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_THICKFRAME);
+    SetWindowPos(hwnd, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                                               SWP_NOACTIVATE);
+}
+
+bool panelResizeEvent(QWidget &widget, void *message, qintptr *result)
+{
+    const auto *event = static_cast<const MSG *>(message);
+    if (event->message == WM_NCCALCSIZE)
+    {
+        *result = 0;
+        return true;
+    }
+    if (event->message != WM_NCHITTEST || !widget.isVisible() || widget.isMaximized() || widget.isFullScreen())
+        return false;
+
+    POINT hit{static_cast<short>(LOWORD(event->lParam)), static_cast<short>(HIWORD(event->lParam))};
+    ScreenToClient(event->hwnd, &hit);
+    RECT client{};
+    GetClientRect(event->hwnd, &client);
+    const qreal scale = widget.devicePixelRatioF();
+    const QPointF pos(hit.x / scale, hit.y / scale);
+    constexpr int inset = panelShadowMargin;
+    const QRectF face = QRectF(0, 0, client.right / scale, client.bottom / scale)
+                            .adjusted(inset, inset, -inset, -inset);
+    if (!face.adjusted(-4, -4, 4, 4).contains(pos))
+    {
+        *result = HTTRANSPARENT;
+        return true;
+    }
+    constexpr int grip = 8;
+    constexpr int corner = 24;
+    const qreal left = pos.x() - face.left(), right = face.right() - pos.x();
+    const qreal top = pos.y() - face.top(), bottom = face.bottom() - pos.y();
+    if (left < grip)
+        *result = top < corner ? HTTOPLEFT : bottom < corner ? HTBOTTOMLEFT : HTLEFT;
+    else if (right < grip)
+        *result = top < corner ? HTTOPRIGHT : bottom < corner ? HTBOTTOMRIGHT : HTRIGHT;
+    else if (top < grip)
+        *result = left < corner ? HTTOPLEFT : right < corner ? HTTOPRIGHT : HTTOP;
+    else if (bottom < grip)
+        *result = left < corner ? HTBOTTOMLEFT : right < corner ? HTBOTTOMRIGHT : HTBOTTOM;
+    else
+        *result = HTCLIENT;
+    return true;
+}
+
 void styleMenu(QMenu &menu)
 {
     if (!menu.property("smoothCorners").toBool())

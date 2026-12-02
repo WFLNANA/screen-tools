@@ -2,8 +2,57 @@
 #include "longshot.h"
 #include "panelstyle.h"
 #include <QtGui/qscreen_platform.h>
+#include <dwmapi.h>
+#include <iterator>
 #include <stdexcept>
 #include <windows.h>
+
+namespace
+{
+QRect visibleWindow(HWND window, const DesktopFrame &frame)
+{
+    if (!IsWindowVisible(window) || IsIconic(window) || window == GetShellWindow() || window == GetDesktopWindow())
+        return {};
+    const auto style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    if ((style & WS_EX_NOACTIVATE) || ((style & WS_EX_LAYERED) && (style & WS_EX_TRANSPARENT)))
+        return {};
+    wchar_t className[64]{};
+    GetClassNameW(window, className, int(std::size(className)));
+    const auto name = QString::fromWCharArray(className);
+    if (name == "Progman" || name == "WorkerW" || name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" ||
+        name == "#32768")
+        return {};
+    DWORD cloaked = 0;
+    if (SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &cloaked, sizeof cloaked)) && cloaked)
+        return {};
+    RECT r{};
+    if (FAILED(DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r)) &&
+        !GetWindowRect(window, &r))
+        return {};
+    const QRect bounds(r.left, r.top, r.right - r.left, r.bottom - r.top);
+    QRect visible;
+    for (const auto &tile : frame.monitors)
+        visible = visible.united(bounds.intersected(tile.physical));
+    return visible;
+}
+
+void snapshotWindows(DesktopFrame &frame)
+{
+    const HWND foreground = GetForegroundWindow();
+    QSet<HWND> visited;
+    // Take the same front-to-back snapshot as the desktop image, before Qt shows its overlays.
+    for (HWND window = GetTopWindow(nullptr); window && !visited.contains(window); window = GetWindow(window, GW_HWNDNEXT))
+    {
+        visited.insert(window);
+        const QRect visible = visibleWindow(window, frame);
+        if (visible.isEmpty())
+            continue;
+        frame.windows.append(visible);
+        if (window == foreground)
+            frame.foregroundWindow = visible;
+    }
+}
+} // namespace
 
 DesktopFrame freezeDesktop()
 {
@@ -20,6 +69,7 @@ DesktopFrame freezeDesktop()
         f.monitors.append({screen, native});
         f.bounds = f.bounds.united(native);
     }
+    snapshotWindows(f);
     f.image = QImage(f.bounds.size(), QImage::Format_RGB32);
     if (f.image.isNull())
         throw std::runtime_error("无法分配桌面图像。");
@@ -59,14 +109,13 @@ enum class Tool
 enum class Gesture
 {
     None,
+    Pending,
     Select,
     Move,
     Resize,
     Draw
 };
-const QColor accent("#2049EE");
-
-QIcon icon(Tool tool, QColor color = QColor("#E5E5E5"))
+QIcon icon(Tool tool, QColor color)
 {
     QPixmap pix(48, 48);
     pix.fill(Qt::transparent);
@@ -103,7 +152,11 @@ QIcon icon(Tool tool, QColor color = QColor("#E5E5E5"))
     case Tool::Mosaic:
         for (int y = 0; y < 3; ++y)
             for (int x = 0; x < 3; ++x)
-                p.fillRect(QRectF(4 + x * 5, 4 + y * 5, 4.8, 4.8), (x + y) % 2 ? QColor("#cdd5df") : color);
+            {
+                QColor cell = color;
+                cell.setAlpha((x + y) % 2 ? 100 : 255);
+                p.fillRect(QRectF(4 + x * 5, 4 + y * 5, 4, 4), cell);
+            }
         break;
     case Tool::Sequence:
         p.drawEllipse(QRectF(4, 4, 16, 16));
@@ -121,7 +174,7 @@ QIcon icon(Tool tool, QColor color = QColor("#E5E5E5"))
         line(10, 14, 4, 20);
         break;
     case Tool::Color:
-        p.setPen(Qt::NoPen);
+        p.setPen(QPen(QColor("#7e8896"), 1));
         p.setBrush(color);
         p.drawEllipse(QRectF(4, 4, 16, 16));
         break;
@@ -260,8 +313,8 @@ struct Session
     QString directory;
     QEventLoop loop;
     QList<Overlay *> views;
-    QRect selection, originalRect;
-    QPoint anchor;
+    QRect selection, originalRect, target;
+    QPoint anchor, pointer;
     Tool tool = Tool::Select;
     Gesture gesture = Gesture::None;
     Qt::Edges edges;
@@ -275,13 +328,17 @@ struct Session
     int textWidth = 3;
     mutable QHash<int, QImage> mosaicLevels;
     bool scrolling = false;
-    QString selectionHint = "拖动选择区域    Esc 退出";
+    bool targeting = false;
+    bool targetIsWindow = false;
+    QString selectionHint = "单击或 Enter 选中 · 拖动框选 · Esc 退出";
     bool accepted = false;
     bool exiting = false;
 
     Session(const DesktopFrame &f, bool edit, QString dir) : frame(f), editing(edit), directory(std::move(dir))
     {
     }
+    void beginTargeting();
+    void updateTarget(QPoint point);
     void refresh();
     void placeBar();
     void finishText();
@@ -394,7 +451,6 @@ class Overlay final : public QWidget
     const MonitorTile tile;
     QCursor selector;
     QFrame *bar = nullptr;
-    QGridLayout *barLayout = nullptr;
     QToolButton *undoButton = nullptr;
     int cursorBrushRadius = 0;
     QCursor brushCursor;
@@ -566,74 +622,112 @@ class Overlay final : public QWidget
 
     void createBar()
     {
+        const bool dark = PanelStyle::darkTheme();
+        const QColor ink(dark ? "#e8edf6" : "#25364a");
+        const QString surface = dark ? "#222c3b" : "#f9fbfe";
+        const QString border = dark ? "#566680" : "#a7b8d0";
         bar = new QFrame(this);
         bar->setObjectName("captureTools");
         bar->setAccessibleName("截图工具栏");
         bar->setCursor(Qt::ArrowCursor);
-        const QString buttonStyle =
-            "QToolButton{background:transparent;border:none;border-radius:5px;padding:0;color:#e5e5e5;}"
-            "QToolButton:pressed,QToolButton:checked{background:#393c47;} "
-            "QToolButton:focus{border:1px solid #a5bafa;}";
-        bar->setStyleSheet("QFrame#captureTools{background:#202536;border:1px solid #4b536b;border-radius:9px;}" +
-                           buttonStyle);
-        barLayout = new QGridLayout(bar);
-        const int margin = qMin(20, qMax(0, (width() - 30) / 2));
-        barLayout->setContentsMargins(margin, 5, margin, 5);
-        barLayout->setSpacing(2);
-        const QList<QPair<Tool, QString>> tools = {{Tool::Rectangle, "矩形"},
-                                                   {Tool::Ellipse, "椭圆"},
-                                                   {Tool::Arrow, "箭头"},
-                                                   {Tool::Pen, "画笔"},
-                                                   {Tool::Text, "文字"},
-                                                   {Tool::Mosaic, "马赛克"},
-                                                   {Tool::Sequence, "序号"},
-                                                   {Tool::Undo, "撤销 (Ctrl+Z)"},
-                                                   {Tool::Scroll, "滚动长截图"},
-                                                   {Tool::Pin, "贴到桌面"},
-                                                   {Tool::Save, "保存 PNG (Ctrl+S)"},
-                                                   {Tool::Cancel, "取消 (Esc)"},
-                                                   {Tool::Copy, "复制并完成 (Enter)"}};
-        const int columns = qMax(1, (width() - 2 * margin + 2) / 32);
+        const QString buttonStyle = QString(
+            "QToolButton{background:transparent;border:2px solid transparent;border-radius:7px;padding:0;color:%1;}"
+            "QToolButton:enabled:hover{background:%2;}"
+            "QToolButton:checked,QToolButton:enabled:pressed{background:%3;border-color:%4;}"
+            "QToolButton#capturePrimary{background:#2359ba;color:white;font-weight:600;padding:0 10px;}"
+            "QToolButton#capturePrimary:hover{background:#1c4b9e;}"
+            "QToolButton#capturePrimary:pressed{background:#163b80;}"
+            "QToolButton:focus{border-color:%5;}"
+            "QToolButton#capturePrimary:focus{border-color:#cde2ff;}")
+            .arg(ink.name(), dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
+                 dark ? "#789ed8" : "#88a9d8", dark ? "#a8caff" : "#285bb0");
+        const QString frameStyle = QString("QFrame#%1{background:%2;border:1px solid %3;border-radius:10px;}");
+        bar->setStyleSheet(frameStyle.arg("captureTools", surface, border) + buttonStyle);
+        auto *rows = new QVBoxLayout(bar);
+        rows->setContentsMargins(6, 6, 6, 6);
+        rows->setSpacing(4);
+        const struct
+        {
+            Tool tool;
+            QString label;
+            bool divider;
+        } tools[] = {{Tool::Select, "调整选区", false},
+                     {Tool::Rectangle, "矩形", true},
+                     {Tool::Ellipse, "椭圆", false},
+                     {Tool::Arrow, "箭头", false},
+                     {Tool::Pen, "画笔", false},
+                     {Tool::Text, "文字", false},
+                     {Tool::Mosaic, "马赛克", false},
+                     {Tool::Sequence, "序号", false},
+                     {Tool::Undo, "撤销 (Ctrl+Z)", false},
+                     {Tool::Scroll, "滚动长截图", true},
+                     {Tool::Pin, "贴到桌面", false},
+                     {Tool::Save, "保存 PNG (Ctrl+S)", false},
+                     {Tool::Cancel, "取消 (Esc)", true},
+                     {Tool::Copy, "复制并完成 (Enter)", false}};
+        QHBoxLayout *commandRow = nullptr;
+        int rowWidth = 0;
         for (const auto &entry : tools)
         {
             auto *b = new QToolButton(bar);
-            QColor normal = entry.first == Tool::Copy     ? QColor("#00be63")
-                            : entry.first == Tool::Cancel ? QColor("#f24014")
-                                                          : QColor("#e5e5e5");
-            auto glyph = icon(entry.first, normal);
-            if (entry.first <= Tool::Sequence)
-                glyph.addPixmap(icon(entry.first, Qt::white).pixmap({20, 20}), QIcon::Normal, QIcon::On);
-            b->setIcon(glyph);
-            b->setIconSize({20, 20});
-            b->setFixedSize(30, 30);
-            b->setAccessibleName(entry.second);
-            b->setFocusPolicy(Qt::NoFocus);
-            b->setCheckable(entry.first <= Tool::Sequence);
-            const int index = buttons.size();
-            buttons.append({entry.first, b});
-            barLayout->addWidget(b, index / columns, index % columns);
-            connect(b, &QToolButton::clicked, this, [this, t = entry.first] { action(t); });
-            if (entry.first == Tool::Undo)
+            const bool primary = entry.tool == Tool::Copy;
+            b->setIcon(icon(entry.tool, primary ? Qt::white : ink));
+            b->setIconSize({19, 19});
+            b->setAccessibleName(entry.label);
+            b->setToolTip(entry.label);
+            b->setFocusPolicy(Qt::StrongFocus);
+            b->setCheckable(entry.tool <= Tool::Sequence);
+            if (primary)
+            {
+                b->setObjectName("capturePrimary");
+                b->setText("复制");
+                b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            }
+            const int itemWidth = primary ? qMax(72, b->sizeHint().width()) : 34;
+            b->setFixedSize(itemWidth, 34);
+            constexpr int spacing = 3, dividerWidth = 5;
+            if (!commandRow || rowWidth + spacing + (entry.divider ? dividerWidth + spacing : 0) + itemWidth > width() - 28)
+            {
+                commandRow = new QHBoxLayout;
+                commandRow->setSpacing(spacing);
+                rows->addLayout(commandRow);
+                rows->setAlignment(commandRow, Qt::AlignLeft);
+                rowWidth = 0;
+            }
+            if (rowWidth && entry.divider)
+            {
+                auto *divider = new QFrame(bar);
+                divider->setFixedSize(1, 18);
+                divider->setStyleSheet("background:" + border + ";");
+                commandRow->addSpacing(dividerWidth - 1);
+                commandRow->addWidget(divider, 0, Qt::AlignVCenter);
+                rowWidth += dividerWidth + spacing;
+            }
+            commandRow->addWidget(b);
+            rowWidth += rowWidth ? spacing + itemWidth : itemWidth;
+            buttons.append({entry.tool, b});
+            connect(b, &QToolButton::clicked, this, [this, t = entry.tool] { action(t); });
+            if (entry.tool == Tool::Undo)
                 undoButton = b;
         }
         bar->adjustSize();
         options = new QFrame(this);
         options->setObjectName("capturePenOptions");
+        options->setAccessibleName("标注选项");
         options->setCursor(Qt::ArrowCursor);
-        options->setStyleSheet(
-            "QFrame#capturePenOptions{background:#2c3245;border:1px solid #4b536b;border-radius:8px;}" + buttonStyle +
-            "QToolButton:checked{background:#535967;border:1px solid #717887;}");
+        options->setStyleSheet(frameStyle.arg("capturePenOptions", surface, border) + buttonStyle);
         auto *row = new QHBoxLayout(options);
         row->setContentsMargins(5, 3, 5, 3);
         row->setSpacing(2);
         auto option = [&](QString label, QIcon optIcon) {
             auto *b = new QToolButton(options);
             b->setAccessibleName(label);
+            b->setToolTip(label);
             b->setCheckable(true);
             b->setIcon(optIcon);
             b->setIconSize({16, 16});
-            b->setFixedSize(22, 24);
-            b->setFocusPolicy(Qt::NoFocus);
+            b->setFixedSize(27, 28);
+            b->setFocusPolicy(Qt::StrongFocus);
             row->addWidget(b);
             return b;
         };
@@ -644,7 +738,7 @@ class Overlay final : public QWidget
             QPainter p(&dot);
             p.setRenderHint(QPainter::Antialiasing);
             p.setPen(Qt::NoPen);
-            p.setBrush(Qt::white);
+            p.setBrush(ink);
             const int radius = 2 + size;
             p.drawEllipse(QPoint(16, 16), radius, radius);
             p.end();
@@ -678,6 +772,7 @@ class Overlay final : public QWidget
           selector(selectionCursor(!state.editing && !state.scrolling, monitor.screen->devicePixelRatio()))
     {
         setObjectName("captureOverlay");
+        setAccessibleName(s.editing ? "截图选区" : s.scrolling ? "长截图选区" : "录屏选区");
         setScreen(tile.screen);
         setGeometry(tile.screen->geometry());
         setCursor(selector);
@@ -691,7 +786,7 @@ class Overlay final : public QWidget
     }
     void sync()
     {
-        if (s.editing && this == s.barOwner && s.gesture == Gesture::None && !s.selection.isEmpty())
+        if (s.editing && this == s.barOwner && s.gesture == Gesture::None && !s.targeting && !s.selection.isEmpty())
         {
             if (!bar)
                 createBar();
@@ -709,31 +804,28 @@ class Overlay final : public QWidget
             undoButton->setEnabled(!s.strokes.isEmpty());
             const QRectF r = local(s.selection.intersected(tile.physical));
             const bool wantOptions = s.tool != Tool::Select;
-            const int extra = wantOptions ? options->height() + 2 : 0;
-            const int blockHeight = bar->height() + extra;
-            int x = qRound(r.right()) - bar->width(), y = qCeil(r.bottom()) + 6;
-            bool optionsAbove = false;
-            if (y + blockHeight > height() - 4)
-            {
-                y = qFloor(r.top()) - bar->height() - 6;
-                optionsAbove = true;
-                if (y - extra < 4)
-                {
-                    y = qCeil(r.bottom()) - bar->height() - 6;
-                }
-            }
-            y = qBound(optionsAbove ? extra : 0, y,
-                       qMax(optionsAbove ? extra : 0, height() - bar->height() - (optionsAbove ? 0 : extra)));
-            bar->move(qBound(0, x, qMax(0, width() - bar->width())), y);
+            constexpr int margin = 8, gap = 8, optionsGap = 4;
+            const int extra = wantOptions ? options->height() + optionsGap : 0;
+            const int below = qCeil(r.bottom()) + gap;
+            const int above = qFloor(r.top()) - gap - bar->height();
+            const bool optionsAbove = below + bar->height() + extra > height() - margin;
+            int y = below;
+            if (optionsAbove)
+                y = above >= margin + extra ? above : qCeil(r.bottom()) - bar->height() - gap;
+            const int minY = margin + (optionsAbove ? extra : 0);
+            const int maxY = height() - margin - bar->height() - (optionsAbove ? 0 : extra);
+            y = qBound(minY, y, qMax(minY, maxY));
+            const int x = qRound(r.right()) - bar->width();
+            bar->move(qBound(margin, x, qMax(margin, width() - margin - bar->width())), y);
             bar->show();
             bar->raise();
             if (wantOptions)
             {
                 auto selected = std::find_if(buttons.cbegin(), buttons.cend(),
                                              [this](const auto &item) { return item.first == s.tool; });
-                const int ox = selected == buttons.cend() ? bar->x() : selected->second->mapTo(this, QPoint()).x();
-                options->move(qBound(0, ox, qMax(0, width() - options->width())),
-                              optionsAbove ? y - options->height() - 2 : y + bar->height() + 2);
+                const int ox = selected == buttons.cend() ? bar->x() : selected->second->mapTo(this, QPoint()).x() - 5;
+                options->move(qBound(margin, ox, qMax(margin, width() - margin - options->width())),
+                              optionsAbove ? y - options->height() - optionsGap : y + bar->height() + optionsGap);
                 options->show();
                 options->raise();
             }
@@ -747,58 +839,106 @@ class Overlay final : public QWidget
         }
         update();
     }
+    void paintOutline(QPainter &p, QRectF area) const
+    {
+        const bool recording = !s.editing && !s.scrolling;
+        const QColor ink(recording ? "#ff8190" : "#71b7ff");
+        const QColor shadow("#243041");
+        const QRectF line = area.adjusted(1.5, 1.5, -1.5, -1.5);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setBrush(Qt::NoBrush);
+        if (line.isEmpty())
+        {
+            p.setPen(ink);
+            p.drawRect(area);
+            return;
+        }
+        p.setPen(QPen(shadow, 3, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawRect(line);
+        p.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        p.drawRect(line);
+
+        const qreal length = qMin(14.0, qMin(line.width(), line.height()) / 3);
+        QPainterPath corners;
+        for (const int x : {-1, 1})
+            for (const int y : {-1, 1})
+            {
+                const QPointF at(x > 0 ? line.left() : line.right(), y > 0 ? line.top() : line.bottom());
+                corners.moveTo(at + QPointF(length * x, 0));
+                corners.lineTo(at);
+                corners.lineTo(at + QPointF(0, length * y));
+            }
+        p.setPen(QPen(ink, 2.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(corners);
+
+        if (s.editing && !s.targeting && s.gesture != Gesture::Select && s.tool == Tool::Select)
+        {
+            const QRectF grips = area.adjusted(4, 4, -4, -4);
+            if (grips.width() < 10 || grips.height() < 10)
+                return;
+            p.setPen(QPen(shadow, 1.25));
+            p.setBrush(Qt::white);
+            for (auto x : {grips.left(), grips.center().x(), grips.right()})
+                for (auto y : {grips.top(), grips.center().y(), grips.bottom()})
+                    if (x != grips.center().x() || y != grips.center().y())
+                        p.drawEllipse(QPointF(x, y), 3.2, 3.2);
+        }
+    }
+    void paintBadge(QPainter &p, QRect box, const QString &text) const
+    {
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QColor("#5c6d85"));
+        p.setBrush(QColor("#202b3c"));
+        p.drawRoundedRect(box, 7, 7);
+        p.setPen(QColor("#f2f6fd"));
+        p.drawText(box, Qt::AlignCenter, text);
+    }
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
         p.drawImage(rect(), s.frame.image, tile.physical.translated(-s.frame.bounds.topLeft()));
-        p.fillRect(rect(), QColor(0, 0, 0, 100));
-        const QRect visible = s.selection.intersected(tile.physical);
-        if (visible.isEmpty())
+        p.fillRect(rect(), selectionShade);
+        const QRect current = s.targeting ? s.target : s.selection;
+        const QRect visible = current.intersected(tile.physical);
+        QRect badge;
+        if (!visible.isEmpty())
         {
-            if (s.selection.isEmpty())
+            p.drawImage(local(visible), s.frame.image, visible.translated(-s.frame.bounds.topLeft()));
+            if (!s.strokes.isEmpty() || s.gesture == Gesture::Draw)
             {
-                const QString &hint = s.selectionHint;
-                QRect box = p.fontMetrics().boundingRect(hint).adjusted(-10, -5, 10, 5);
-                box.moveTopLeft({15, 15});
-                p.fillRect(box, QColor(25, 28, 35, 215));
-                p.setPen(Qt::white);
-                p.drawText(box, Qt::AlignCenter, hint);
+                p.save();
+                p.scale(qreal(width()) / tile.physical.width(), qreal(height()) / tile.physical.height());
+                p.translate(-tile.physical.topLeft());
+                p.setClipRect(visible);
+                p.setRenderHint(QPainter::Antialiasing);
+                for (const auto &stroke : s.strokes)
+                    paintStroke(p, stroke, s.frame, s.mosaicLevels);
+                if (s.gesture == Gesture::Draw)
+                    paintStroke(p, s.live, s.frame, s.mosaicLevels);
+                p.restore();
             }
-            return;
+            const QRectF r = local(current);
+            paintOutline(p, r);
+            if (tile.physical.contains(current.topLeft()))
+            {
+                const QString kind = s.targeting ? (s.targetIsWindow ? "窗口" : "屏幕") : "选区";
+                const QString label = QString("%1  %2 × %3").arg(kind).arg(current.width()).arg(current.height());
+                badge = QRect(0, 0, p.fontMetrics().horizontalAdvance(label) + 20, p.fontMetrics().height() + 10);
+                const int above = qFloor(r.top()) - badge.height() - 7;
+                badge.moveTopLeft({qBound(8, qFloor(r.left()), qMax(8, width() - badge.width() - 8)),
+                                   above >= 8 ? above : qCeil(r.top()) + 8});
+                paintBadge(p, badge, label);
+            }
         }
-        p.drawImage(local(visible), s.frame.image, visible.translated(-s.frame.bounds.topLeft()));
-        p.save();
-        p.scale(qreal(width()) / tile.physical.width(), qreal(height()) / tile.physical.height());
-        p.translate(-tile.physical.topLeft());
-        p.setClipRect(visible);
-        p.setRenderHint(QPainter::Antialiasing);
-        for (const auto &stroke : s.strokes)
-            paintStroke(p, stroke, s.frame, s.mosaicLevels);
-        if (s.gesture == Gesture::Draw)
-            paintStroke(p, s.live, s.frame, s.mosaicLevels);
-        p.restore();
-        const QRectF r = local(s.selection);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(accent, 1.5));
-        p.drawRect(r.adjusted(.6, .6, -.6, -.6));
-        if (s.editing && s.gesture != Gesture::Select && s.tool == Tool::Select)
+        if ((s.targeting || current.isEmpty()) && s.gesture == Gesture::None &&
+            tile.physical.contains(current.isEmpty() ? s.pointer : current.topLeft()))
         {
-            p.setBrush(Qt::white);
-            for (auto x : {r.left(), r.center().x(), r.right()})
-                for (auto y : {r.top(), r.center().y(), r.bottom()})
-                    if (x != r.center().x() || y != r.center().y())
-                        p.drawRect(QRectF(x - 2, y - 2, 4, 4));
-        }
-        if (tile.physical.contains(s.selection.topLeft()))
-        {
-            QString size = QString("%1 × %2").arg(s.selection.width()).arg(s.selection.height());
-            QRect label = p.fontMetrics().boundingRect(size).adjusted(-7, -3, 7, 3);
-            int y = qFloor(r.top()) - label.height() - 4;
-            label.moveTopLeft(
-                {qBound(0, qFloor(r.left()), qMax(0, width() - label.width())), y < 0 ? qCeil(r.top()) + 5 : y});
-            p.fillRect(label, QColor(24, 29, 37, 212));
-            p.setPen(Qt::white);
-            p.drawText(label, Qt::AlignCenter, size);
+            const QString hint = p.fontMetrics().elidedText(s.selectionHint, Qt::ElideRight, qMax(0, width() - 36));
+            QRect hintBox(0, 0, p.fontMetrics().horizontalAdvance(hint) + 20, p.fontMetrics().height() + 10);
+            hintBox.moveTopRight({width() - 9, 8});
+            if (hintBox.intersects(badge))
+                hintBox.moveTop(hintBox.bottom() + 8);
+            paintBadge(p, hintBox, hint);
         }
     }
     void mousePressEvent(QMouseEvent *event) override
@@ -814,7 +954,12 @@ class Overlay final : public QWidget
         const QPoint where = bounded(physical(event), s.frame.bounds);
         s.anchor = where;
         s.originalRect = s.selection;
-        if (s.selection.isEmpty())
+        if (s.targeting)
+        {
+            s.updateTarget(where);
+            s.gesture = Gesture::Pending;
+        }
+        else if (s.selection.isEmpty())
         {
             s.gesture = Gesture::Select;
             s.selection = QRect(where, QSize(1, 1));
@@ -869,6 +1014,15 @@ class Overlay final : public QWidget
     void updateGesture(QPoint where)
     {
         where = bounded(where, s.frame.bounds);
+        if (s.gesture == Gesture::Pending)
+        {
+            const int dragDistance = qMax(2, qRound(QApplication::startDragDistance() * devicePixelRatioF()));
+            if ((where - s.anchor).manhattanLength() < dragDistance)
+                return;
+            s.targeting = false;
+            s.target = {};
+            s.gesture = Gesture::Select;
+        }
         if (s.gesture == Gesture::Select)
             s.selection = QRect(s.anchor, where).normalized();
         if (s.gesture == Gesture::Resize)
@@ -912,7 +1066,15 @@ class Overlay final : public QWidget
         if (s.gesture != Gesture::None)
         {
             updateGesture(pt);
-            s.refresh();
+            if (s.gesture != Gesture::Pending)
+                s.refresh();
+            return;
+        }
+        if (s.targeting)
+        {
+            POINT native{};
+            s.updateTarget(e->spontaneous() && GetCursorPos(&native) ? QPoint(native.x, native.y) : pt);
+            setCursor(selector);
             return;
         }
         if (s.tool == Tool::Mosaic && s.selection.contains(pt))
@@ -953,12 +1115,43 @@ class Overlay final : public QWidget
         }
         setCursor(cursor == Qt::CrossCursor ? selector : QCursor(cursor));
     }
+    void confirmSelection()
+    {
+        if (s.targeting)
+        {
+            s.selection = s.target;
+            s.targeting = s.selection.isEmpty();
+        }
+        if (!s.editing && !s.selection.isEmpty())
+        {
+            if (!s.scrolling || validLongShotRegion(s.selection))
+            {
+                s.finish(true);
+                return;
+            }
+            s.selection = {};
+            s.targeting = true;
+            s.selectionHint = "选区至少 40 × 80 像素，最多 4000 万像素 · 请重新选窗或框选";
+            s.updateTarget(s.pointer);
+        }
+        s.placeBar();
+        s.refresh();
+        if (s.barOwner && s.barOwner != this)
+        {
+            s.barOwner->activateWindow();
+            s.barOwner->setFocus();
+        }
+    }
     void mouseReleaseEvent(QMouseEvent *e) override
     {
         if (e->button() != Qt::LeftButton || s.gesture == Gesture::None)
             return;
-        updateGesture(physical(e));
-        if (s.gesture == Gesture::Select && (s.selection.width() < 2 || s.selection.height() < 2))
+        const QPoint where = physical(e);
+        updateGesture(where);
+        const bool emptyDrag = s.gesture == Gesture::Select && (s.selection.width() < 2 || s.selection.height() < 2);
+        if (s.gesture == Gesture::Select)
+            s.pointer = where;
+        if (emptyDrag)
             s.selection = {};
         if (s.gesture == Gesture::Draw &&
             (s.live.first != s.live.last || s.live.tool == Tool::Pen || s.live.tool == Tool::Mosaic))
@@ -966,20 +1159,13 @@ class Overlay final : public QWidget
         s.gesture = Gesture::None;
         if (QWidget::mouseGrabber() == this)
             releaseMouse();
-        if (!s.editing && !s.selection.isEmpty())
+        if (emptyDrag)
         {
-            if (s.scrolling && !validLongShotRegion(s.selection))
-            {
-                s.selection = {};
-                s.selectionHint = "请重新框选，至少 40 × 80 像素，面积不超过 4000 万像素    Esc 退出";
-                s.refresh();
-                return;
-            }
-            s.finish(true);
+            s.targeting = true;
+            s.updateTarget(where);
             return;
         }
-        s.placeBar();
-        s.refresh();
+        confirmSelection();
     }
     void mouseDoubleClickEvent(QMouseEvent *event) override
     {
@@ -994,13 +1180,21 @@ class Overlay final : public QWidget
             s.finish(false);
             return;
         }
-        if (!s.editing || s.selection.isEmpty() || s.gesture != Gesture::None)
+        if (s.gesture != Gesture::None)
+            return;
+        const bool enter = e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+        if (s.targeting && enter)
+        {
+            confirmSelection();
+            return;
+        }
+        if (!s.editing || s.selection.isEmpty())
             return;
         if (e->matches(QKeySequence::Undo))
             s.undo();
         else if (e->matches(QKeySequence::Save))
             save();
-        else if (e->matches(QKeySequence::Copy) || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
+        else if (e->matches(QKeySequence::Copy) || enter)
             copy();
     }
     void closeEvent(QCloseEvent *e) override
@@ -1010,6 +1204,41 @@ class Overlay final : public QWidget
     }
 };
 
+void Session::beginTargeting()
+{
+    targeting = true;
+    if (frame.foregroundWindow.isEmpty())
+        updateTarget(pointer);
+    else
+    {
+        target = frame.foregroundWindow;
+        targetIsWindow = true;
+    }
+}
+void Session::updateTarget(QPoint point)
+{
+    if (point == pointer && !target.isEmpty())
+        return;
+    pointer = point;
+    QRect next;
+    const auto window = std::find_if(frame.windows.cbegin(), frame.windows.cend(),
+                                     [point](const QRect &bounds) { return bounds.contains(point); });
+    const bool isWindow = window != frame.windows.cend();
+    if (isWindow)
+        next = *window;
+    else
+        for (const auto &tile : frame.monitors)
+            if (tile.physical.contains(point))
+            {
+                next = tile.physical;
+                break;
+            }
+    if (!target.isEmpty() && target == next && targetIsWindow == isWindow)
+        return;
+    target = next;
+    targetIsWindow = isWindow;
+    refresh();
+}
 void Session::finishText()
 {
     if (!editor)
@@ -1078,15 +1307,22 @@ void run(Session &s)
 {
     if (s.frame.monitors.isEmpty())
         return;
+    POINT cursor{};
+    s.pointer = GetCursorPos(&cursor) ? QPoint(cursor.x, cursor.y) : s.frame.monitors.first().physical.center();
+    if (s.selection.isEmpty())
+        s.beginTargeting();
+    Overlay *pointerView = nullptr;
     for (const auto &tile : s.frame.monitors)
     {
         auto *v = new Overlay(s, tile);
         s.views << v;
+        if (tile.physical.contains(s.pointer))
+            pointerView = v;
         v->showFullScreen();
     }
     s.placeBar();
     s.refresh();
-    auto *active = s.barOwner ? s.barOwner : s.views.first();
+    auto *active = s.barOwner ? s.barOwner : (pointerView ? pointerView : s.views.first());
     active->activateWindow();
     active->setFocus();
     // A changed monitor map invalidates the frozen coordinate space.
@@ -1122,7 +1358,7 @@ void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory
     {
         Session session(frame, false, {});
         session.scrolling = true;
-        session.selectionHint = "框选滚动内容，松开鼠标开始长截图    Esc 退出";
+        session.selectionHint = "单击或 Enter 选窗 · 拖动框选滚动内容 · Esc 退出";
         run(session);
         if (session.accepted)
             runLongShot(frame, session.selection, outputDirectory, {});

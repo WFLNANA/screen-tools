@@ -16,8 +16,13 @@ class LivePreview final : public QAbstractScrollArea
     bool overview = false;
     qreal scale() const
     {
-        const qreal fitWidth = qMax(1, viewport()->width() - 12) / qreal(stitch.width());
-        return overview ? qMin(fitWidth, qMax(1, viewport()->height() - 12) / qreal(stitch.height())) : fitWidth;
+        const QSize available = maximumViewportSize().expandedTo(QSize(1, 1));
+        const qreal fitWidth = available.width() / qreal(stitch.width());
+        const qreal fitHeight = available.height() / qreal(stitch.height());
+        // Measure both modes without depending on the currently visible scrollbar.
+        const int gutter = verticalScrollBar()->sizeHint().width();
+        const qreal scrollWidth = qMax(1, available.width() - gutter) / qreal(stitch.width());
+        return !overview && scrollWidth > fitHeight ? scrollWidth : qMin(fitWidth, fitHeight);
     }
     int liveValue = 0, previousFirst = 0;
     void layoutImage(bool follow)
@@ -25,7 +30,7 @@ class LivePreview final : public QAbstractScrollArea
         auto *sb = verticalScrollBar();
         const auto ratio = scale();
         const int oldValue = sb->value();
-        const int h = qCeil(stitch.height() * ratio) + 12;
+        const int h = qRound(stitch.height() * ratio);
         sb->setPageStep(viewport()->height());
         sb->setSingleStep(28);
         sb->setRange(0, overview ? 0 : qMax(0, h - viewport()->height()));
@@ -44,7 +49,8 @@ class LivePreview final : public QAbstractScrollArea
         setAccessibleName("长截图实时预览");
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setFrameShape(QFrame::NoFrame);
-        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        viewport()->setAutoFillBackground(false);
         setFocusPolicy(Qt::StrongFocus);
         setAccessibleDescription("可在此滚动查看已拼接的内容。切换回跟随拼接可返回当前滚动位置。");
     }
@@ -57,7 +63,6 @@ class LivePreview final : public QAbstractScrollArea
     void setOverview(bool on)
     {
         overview = on;
-        setVerticalScrollBarPolicy(on ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAlwaysOn);
         layoutImage(true);
     }
 
@@ -74,11 +79,10 @@ class LivePreview final : public QAbstractScrollArea
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(viewport());
-        p.fillRect(viewport()->rect(), QColor("#161616"));
         const qreal ratio = scale();
-        int offset = verticalScrollBar()->value();
+        const int offset = verticalScrollBar()->value();
         const qreal x = (viewport()->width() - stitch.width() * ratio) / 2;
-        const qreal y = 6 - offset;
+        const qreal y = -offset;
         p.translate(x, y);
         p.scale(ratio, ratio);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -203,36 +207,80 @@ QRect windowPixels(HWND h)
     return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
 }
 
-class SelectionOutline
+class SelectionSurface final : public QWidget
 {
-    std::vector<std::unique_ptr<QWidget>> edges;
+    const QColor color;
 
   public:
-    SelectionOutline(const DesktopFrame &frame, QRect region, QScreen *screen)
+    SelectionSurface(QColor fill, const char *name, QScreen *screen)
+        : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+                               Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput |
+                               Qt::NoDropShadowWindowHint), color(fill)
     {
-        const int line = qMax(2, qRound(2 * screen->devicePixelRatio()));
-        const QRect outer = region.adjusted(-line, -line, line, line);
-        for (QRect edge : {QRect(outer.left(), outer.top(), outer.width(), line),
-                           QRect(outer.left(), region.bottom() + 1, outer.width(), line),
-                           QRect(outer.left(), region.top(), line, region.height()),
-                           QRect(region.right() + 1, region.top(), line, region.height())})
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setObjectName(name);
+        setScreen(screen);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(rect(), color);
+    }
+};
+
+class SelectionOverlay
+{
+    std::vector<std::unique_ptr<SelectionSurface>> surfaces;
+
+    void add(const MonitorTile &tile, QRect area, QColor color, const char *name)
+    {
+        area = area.intersected(tile.physical);
+        if (area.isEmpty())
+            return;
+        auto surface = std::make_unique<SelectionSurface>(color, name, tile.screen);
+        const auto hwnd = reinterpret_cast<HWND>(surface->winId());
+        const auto position = [&] {
+            SetWindowPos(hwnd, HWND_TOPMOST, area.x(), area.y(), area.width(), area.height(), SWP_NOACTIVATE);
+        };
+        position();
+        surface->show();
+        // Windows may adjust the first mapped bounds of a frameless tool window.
+        position();
+        surfaces.push_back(std::move(surface));
+    }
+
+  public:
+    SelectionOverlay(const DesktopFrame &frame, QRect region)
+    {
+        // Split each display around the selection so no shade surface overlaps pixels read by BitBlt.
+        for (const auto &tile : frame.monitors)
         {
-            edge = edge.intersected(frame.bounds);
-            if (edge.isEmpty())
+            const QRect screen = tile.physical;
+            const QRect hole = screen.intersected(region);
+            if (hole.isEmpty())
+            {
+                add(tile, screen, selectionShade, "longShotShade");
                 continue;
-            auto w = std::make_unique<QWidget>(nullptr, Qt::Tool | Qt::FramelessWindowHint |
-                Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput |
-                Qt::NoDropShadowWindowHint);
-            w->setAttribute(Qt::WA_ShowWithoutActivating);
-            w->setObjectName("longShotEdge");
-            w->setStyleSheet("background:#3884ff;");
-            w->setScreen(screen);
-            const auto hwnd = reinterpret_cast<HWND>(w->winId());
-            SetWindowPos(hwnd, HWND_TOPMOST, edge.x(), edge.y(), edge.width(), edge.height(), SWP_NOACTIVATE);
-            w->show();
-            // Windows may adjust the first mapped bounds, particularly for thin tool windows.
-            SetWindowPos(hwnd, HWND_TOPMOST, edge.x(), edge.y(), edge.width(), edge.height(), SWP_NOACTIVATE);
-            edges.push_back(std::move(w));
+            }
+            for (const QRect shade : {QRect(screen.left(), screen.top(), screen.width(), hole.top() - screen.top()),
+                                      QRect(screen.left(), hole.bottom() + 1, screen.width(), screen.bottom() - hole.bottom()),
+                                      QRect(screen.left(), hole.top(), hole.left() - screen.left(), hole.height()),
+                                      QRect(hole.right() + 1, hole.top(), screen.right() - hole.right(), hole.height())})
+                add(tile, shade, selectionShade, "longShotShade");
+        }
+        for (const auto &tile : frame.monitors)
+        {
+            const int line = qMax(2, qRound(2 * tile.screen->devicePixelRatio()));
+            const QRect outer = region.adjusted(-line, -line, line, line);
+            for (const QRect edge : {QRect(outer.left(), outer.top(), outer.width(), line),
+                                     QRect(outer.left(), region.bottom() + 1, outer.width(), line),
+                                     QRect(outer.left(), region.top(), line, region.height()),
+                                     QRect(region.right() + 1, region.top(), line, region.height())})
+                add(tile, edge, QColor("#71b7ff"), "longShotEdge");
         }
     }
 };
@@ -288,8 +336,9 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     bar.setScreen(target);
     const QSize space = target->availableGeometry().size();
     bar.setFixedWidth(qMin(324, space.width()));
-    preview->setFixedHeight(
-        qBound(80, qRound(region.height() / target->devicePixelRatio()), qMax(80, qMin(372, space.height() - 170))));
+    const int previewWidth = qMax(1, bar.width() - col->contentsMargins().left() - col->contentsMargins().right());
+    const int maxPreviewHeight = qMax(80, qMin(372, space.height() - 170));
+    preview->setFixedHeight(qBound(1, qRound(previewWidth * qreal(region.height()) / region.width()), maxPreviewHeight));
     col->addWidget(preview);
     auto *details = new QHBoxLayout;
     col->addLayout(details);
@@ -352,7 +401,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         }
     }
     SetWindowPos(hwnd, HWND_TOPMOST, pos.x(), pos.y(), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-    SelectionOutline outline(frame, region, target);
+    SelectionOverlay selection(frame, region);
     bar.show();
     SetWindowPos(hwnd, HWND_TOPMOST, pos.x(), pos.y(), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     bool excluded = false;
