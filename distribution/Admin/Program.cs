@@ -58,7 +58,11 @@ var basePath = builder.Configuration["Release:PathBase"] ?? "";
 var development = builder.Environment.IsDevelopment();
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<CatalogRenewal>();
-builder.Services.AddRazorPages(options => options.Conventions.AuthorizeFolder("/"));
+builder.Services.AddRazorPages(options =>
+{
+    options.Conventions.AuthorizeFolder("/");
+    options.Conventions.AddPageRoute("/Index", "workspace");
+});
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
 {
     options.LoginPath = "/Login";
