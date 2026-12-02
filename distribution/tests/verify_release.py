@@ -153,7 +153,17 @@ def admin_pages(environment):
             form = urlencode({"user": "admin", "password": "test-only-release-password", "__RequestVerificationToken": token})
             page = session.open(Request(host + "/Login", data=form.encode())).read().decode("utf-8")
             assert "已验证版本" in page and "1.1.0" in page
-            listing = session.open(host + "/?tab=catalog").read().decode("utf-8")
+            from html import unescape
+            from urllib.parse import parse_qs, urlsplit
+
+            links = {}
+            for raw_href in re.findall(r'<a class="nav-link"[^>]*href="([^"]+)"', page):
+                href = unescape(raw_href)
+                target = urlsplit(href)
+                assert target.path == "/desktools/admin/workspace", href
+                links[parse_qs(target.query)["tab"][0]] = href
+            assert set(links) == {"tool", "catalog", "versions", "history", "users"}
+            listing = session.open(f"http://127.0.0.1:{port}" + links["catalog"]).read().decode("utf-8")
             assert "所选渠道预览" in listing and "sample" in listing
             try:
                 session.open(Request(host + "/", data=b"operation=refresh"))
