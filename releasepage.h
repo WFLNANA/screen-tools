@@ -100,7 +100,6 @@ class ReleasePage final : public QWidget
     QString activePlugin;
     QHash<QString, Activity> activityByPlugin;
     QHash<QString, CardControls> cardControls;
-    QHash<QString, QJsonObject> removedPlugins;
     QHash<QString, QProcess *> openProcesses;
     QJsonArray plugins;
     QJsonObject pendingUpdate;
