@@ -1,0 +1,187 @@
+@model IndexModel
+@{
+    var editing = Model.Edit != null;
+    var (title, description, returnId) = Model.Dialog switch
+    {
+        "plugin" => (editing ? "编辑插件" : "新建插件",
+            "保存目录草稿后，可在插件目录发布。", editing ? "edit-plugin-" + Model.Edit : "open-plugin"),
+        "preview" => ("所选渠道预览", "预览采用目录草稿与本渠道已发布的版本。", "open-preview"),
+        "account" => (editing ? "编辑账号" : "新建账号",
+            editing ? "保存时需设置一个新密码。" : "为新账号设置角色和密码。", editing ? "edit-account-" + Model.Edit : "open-account"),
+        _ => Model.Tab == "tool" ? ("上传工具版本", "选择构建生成的工具发布包。", "open-upload") :
+            ("更新插件版本", "上传同一版本的插件包与签名清单。校验后在版本列表发布。", "open-upload")
+    };
+}
+<dialog open class="management-dialog" aria-labelledby="management-dialog-title" aria-describedby="management-dialog-description"
+        data-management-dialog data-return-id="@returnId" data-close-url="@Model.DialogCloseUrl">
+    <header class="modal-heading">
+        <div>
+            <h2 id="management-dialog-title" tabindex="-1">@title</h2>
+            <p id="management-dialog-description">@description</p>
+        </div>
+        <a class="icon-button" href="@Model.DialogCloseUrl" data-close-dialog aria-label="关闭弹窗"><partial name="_Icon" model="@("close")" /></a>
+    </header>
+    @if (Model.DialogError != null)
+    {
+        <div class="notice notice-error modal-notice" role="alert" tabindex="-1" data-focus-on-load="true">
+            <partial name="_Icon" model="@("alert")" /><span>@Model.DialogError</span>
+        </div>
+    }
+    @switch (Model.Dialog)
+    {
+        case "plugin":
+            var plugin = Model.PluginDraft ?? Model.Editable;
+            <form method="post" enctype="multipart/form-data" class="modal-form" asp-page="/Index" asp-route-tab="catalog"
+                  asp-route-channel="@Model.Channel" asp-route-dialog="plugin" asp-route-edit="@Model.Edit"
+                  asp-route-q="@Model.Q" data-busy-text="正在保存…">
+                <input type="hidden" name="operation" value="listing">
+                <div class="modal-body">
+                    <div class="field-pair">
+                        <div class="field">
+                            <label for="plugin-id">插件 ID</label>
+                            <input id="plugin-id" name="id" value="@plugin?.Id" readonly="@editing" required maxlength="64"
+                                   pattern="[a-z0-9][a-z0-9\-]*" aria-describedby="plugin-id-help" spellcheck="false">
+                            <small id="plugin-id-help">与签名清单一致，使用小写字母、数字和连字符。</small>
+                        </div>
+                        <div class="field"><label for="plugin-name">插件名称</label><input id="plugin-name" name="name" value="@plugin?.Name" required maxlength="80"></div>
+                    </div>
+                    <div class="field-pair">
+                        <div class="field"><label for="plugin-category">分类</label><input id="plugin-category" name="category" value="@plugin?.Category" maxlength="40"></div>
+                        <div class="field"><label for="plugin-order">排序</label><input id="plugin-order" name="order" type="number" value="@(plugin?.Order ?? 0)" required></div>
+                    </div>
+                    <div class="field"><label for="plugin-description">描述</label><textarea id="plugin-description" name="description" maxlength="500" rows="3">@plugin?.Description</textarea></div>
+                    <div class="field">
+                        <label for="plugin-icon">PNG 图标</label>
+                        <input id="plugin-icon" type="file" name="icon" accept="image/png" aria-describedby="plugin-icon-help">
+                        <small id="plugin-icon-help">@(Model.Editable?.Icon != null ? "已上传图标。可选择新文件替换，最多 256 KiB。" : "可选，最多 256 KiB。")</small>
+                    </div>
+                    <label class="toggle-field" for="plugin-visible">
+                        <input id="plugin-visible" type="checkbox" name="visible" value="true" checked="@(plugin?.Visible ?? true)">
+                        <span>发布目录后在插件中心展示</span>
+                    </label>
+                </div>
+                <footer class="modal-footer">
+                    <a class="button button-secondary" href="@Model.DialogCloseUrl" data-close-dialog>取消</a>
+                    <button class="button button-primary" type="submit"><span data-button-label>保存草稿</span></button>
+                </footer>
+            </form>
+            break;
+        case "preview":
+            <div class="modal-body">
+                <div class="context-note"><strong>@Model.ChannelLabel</strong><span>@Model.Catalog.Length 个插件</span></div>
+                @if (Model.Catalog.Length == 0)
+                {
+                    <p class="secondary-text">本渠道暂无可展示的插件版本。</p>
+                }
+                else
+                {
+                    <ul class="preview-list">
+                        @foreach (var item in Model.Catalog)
+                        {
+                            <li>
+                                <span class="cell-body"><strong>@item.Name</strong><span class="secondary-text">@item.Description</span></span>
+                                <span class="version-tag numeral">@string.Join(" / ", item.Versions.Select(version => version.Version))</span>
+                            </li>
+                        }
+                    </ul>
+                }
+            </div>
+            <footer class="modal-footer"><a class="button button-secondary" href="@Model.DialogCloseUrl" data-close-dialog>完成</a></footer>
+            break;
+        case "account":
+            var accountName = Model.AccountDraft?.Name ?? Model.EditableAccount?.Name;
+            var accountRole = Model.AccountDraft?.Role ?? Model.EditableAccount?.Role ?? "maintainer";
+            <form class="modal-form" method="post" asp-page="/Index" asp-route-tab="users" asp-route-channel="@Model.Channel"
+                  asp-route-edit="@Model.Edit" asp-route-dialog="account" data-busy-text="正在保存…">
+                <input name="operation" type="hidden" value="user-save">
+                <div class="modal-body">
+                    <div class="field">
+                        <label for="account-id">账号</label>
+                        <input id="account-id" name="id" value="@accountName" readonly="@editing" autocomplete="off" required
+                               maxlength="64" pattern="[a-z0-9][a-z0-9\-]*">
+                    </div>
+                    <div class="field">
+                        <label for="account-role">角色</label>
+                        <select id="account-role" name="role" aria-describedby="account-role-help">
+                            <option value="maintainer" selected="@(accountRole == "maintainer")">维护者</option>
+                            <option value="admin" selected="@(accountRole == "admin")">发布管理员</option>
+                        </select>
+                        <small id="account-role-help">维护者可上传产物和编辑草稿。发布管理员还可发布版本及管理账号。</small>
+                    </div>
+                    <div class="field">
+                        <label for="account-password">新密码</label>
+                        <div class="input-action">
+                            <input id="account-password" name="password" type="password" autocomplete="new-password"
+                                   minlength="14" maxlength="128" required aria-describedby="account-password-help">
+                            <button class="button button-ghost password-toggle" type="button" data-password-toggle="account-password"
+                                    aria-controls="account-password" aria-label="显示密码" hidden>显示</button>
+                        </div>
+                        <small id="account-password-help">至少 14 个字符。</small>
+                    </div>
+                </div>
+                <footer class="modal-footer">
+                    <a class="button button-secondary" href="@Model.DialogCloseUrl" data-close-dialog>取消</a>
+                    <button class="button button-primary" type="submit"><span data-button-label>保存账号</span></button>
+                </footer>
+            </form>
+            break;
+        default:
+            var tool = Model.Tab == "tool";
+            var selected = Model.SelectedPlugin;
+            <form method="post" enctype="multipart/form-data" asp-page="/Index" asp-route-tab="@Model.Tab"
+                  asp-route-channel="@Model.Channel" asp-route-dialog="upload" asp-route-plugin="@Model.Plugin"
+                  class="modal-form" data-busy-text="正在上传并校验…">
+                <input type="hidden" name="operation" value="@(tool ? "tool-import" : "plugin-import")">
+                <div class="modal-body">
+                    <div class="context-note">
+                        <strong>@Model.ChannelLabel</strong>
+                        <span>通过校验后由管理员发布</span>
+                    </div>
+                    @if (!tool)
+                    {
+                        if (selected != null)
+                        {
+                            <input type="hidden" name="id" value="@selected.Id">
+                            <div class="field">
+                                <span class="field-label">插件</span>
+                                <strong>@selected.Name <small class="numeral">@selected.Id</small></strong>
+                                <small>当前发布版本 @(Model.LatestPluginVersion(selected.Id) ?? "暂无发布")</small>
+                            </div>
+                        }
+                        else if (Model.Plugins.Length > 0)
+                        {
+                            <div class="field">
+                                <label for="upload-plugin">插件</label>
+                                <select id="upload-plugin" name="id" required>
+                                    <option value="">选择要更新的插件</option>
+                                    @foreach (var item in Model.Plugins)
+                                    {
+                                        <option value="@item.Id">@item.Name (@item.Id)</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        else
+                        {
+                            <a asp-page="/Index" asp-route-tab="catalog" asp-route-channel="@Model.Channel" asp-route-dialog="plugin">先新建插件目录条目</a>
+                        }
+                        <div class="field">
+                            <label for="version-manifest">签名清单</label>
+                            <input id="version-manifest" type="file" name="manifest" accept=".json" required>
+                        </div>
+                    }
+                    <div class="field">
+                        <label for="version-bundle">@(tool ? "工具发布包 ZIP" : "插件 ZIP")</label>
+                        <input id="version-bundle" type="file" name="bundle" accept=".zip" required>
+                    </div>
+                </div>
+                <footer class="modal-footer">
+                    <a class="button button-secondary" href="@Model.DialogCloseUrl" data-close-dialog>取消</a>
+                    <button class="button button-primary" type="submit" disabled="@(!tool && Model.Plugins.Length == 0)">
+                        <span data-button-label>上传并校验</span>
+                    </button>
+                </footer>
+            </form>
+            break;
+    }
+</dialog>

@@ -1,144 +1,75 @@
 @model IndexModel
-@{
-    var editing = Model.Editable;
-    var channel = Model.Channel == "stable" ? "稳定渠道" : "预览渠道";
-}
-<div class="panel-grid catalog-grid">
-    <div class="panel-stack">
-        <section class="surface" aria-labelledby="catalog-heading">
-            <header class="surface-heading surface-heading-split">
-                <div><h2 id="catalog-heading">目录条目</h2><p>@Model.Plugins.Length 项草稿</p></div>
-                <a class="button button-primary" asp-page="/Index" asp-route-tab="catalog"
-                   asp-route-channel="@Model.Channel" asp-fragment="catalog-editor">
-                    <partial name="_Icon" model="@("plus")" />新建插件
-                </a>
-            </header>
-            @if (Model.Plugins.Length == 0)
+@{ var items = Model.MatchingPlugins.ToArray(); }
+<section class="surface" aria-labelledby="catalog-heading">
+    <header class="surface-heading toolbar">
+        <div class="section-title"><h2 id="catalog-heading">目录条目</h2><span class="result-count">@items.Length 项</span></div>
+        <form class="inline-filter" method="get" asp-page="/Index">
+            <input type="hidden" name="tab" value="catalog">
+            <input type="hidden" name="channel" value="@Model.Channel">
+            <label class="visually-hidden" for="catalog-search">插件名称或 ID</label>
+            <input id="catalog-search" name="q" value="@Model.Q" maxlength="80" placeholder="搜索插件名称或 ID">
+            <button class="button button-secondary" type="submit">搜索</button>
+            @if (!string.IsNullOrEmpty(Model.Q))
             {
-                <div class="empty-state">
-                    <span class="tile-icon tile-neutral"><partial name="_Icon" model="@("catalog")" /></span>
-                    <strong>暂无插件条目</strong>
-                    <p>添加条目后可发布对应的插件版本。</p>
-                </div>
+                <a class="button button-ghost" asp-page="/Index" asp-route-tab="catalog" asp-route-channel="@Model.Channel">清除</a>
             }
-            else
-            {
-                <ul class="record-list">
-                    @foreach (var item in Model.Plugins)
-                    {
-                        <li class="record-row @(editing?.Id == item.Id ? "record-selected" : "")">
-                            <span class="tile-icon"><partial name="_Icon" model="@("catalog")" /></span>
-                            <span class="record-info">
-                                <strong>@item.Name</strong>
-                                <span class="secondary-text">@item.Id @(!string.IsNullOrEmpty(item.Category) ? " · " + item.Category : "")</span>
-                            </span>
-                            <span class="status-badge @(item.Visible ? "status-accent" : "status-neutral")">
-                                <span class="status-dot"></span>@(item.Visible ? "上架草稿" : "隐藏草稿")
-                            </span>
-                            <a class="button button-ghost record-action" asp-page="/Index" asp-route-tab="catalog"
-                               asp-route-channel="@Model.Channel" asp-route-edit="@item.Id" asp-fragment="catalog-editor"
-                               aria-label="编辑 @item.Name">编辑</a>
-                        </li>
-                    }
-                </ul>
-            }
-        </section>
-        <section class="surface" aria-labelledby="preview-heading">
-            <header class="surface-heading surface-heading-split">
-                <div><h2 id="preview-heading">所选渠道预览</h2><p>@channel · 基于草稿和本渠道已发布版本。</p></div>
-                @if (Model.Admin)
-                {
-                    <form method="post" asp-page="/Index" asp-route-tab="catalog" asp-route-channel="@Model.Channel">
-                        <input name="operation" type="hidden" value="refresh">
-                        <button class="button button-secondary" type="submit"
-                                data-confirm="将当前目录草稿发布到@channel？" data-confirm-label="确认发布目录">发布目录</button>
-                    </form>
-                }
-            </header>
-            @if (Model.Catalog.Length == 0)
-            {
-                <div class="empty-state">
-                    <span class="tile-icon tile-neutral"><partial name="_Icon" model="@("versions")" /></span>
-                    <strong>暂无可显示的插件版本</strong>
-                    <p>插件在本渠道发布并设为可见后会出现在这里。</p>
-                    <a class="text-link" asp-page="/Index" asp-route-tab="versions" asp-route-channel="@Model.Channel">
-                        查看插件版本<partial name="_Icon" model="@("arrow")" />
-                    </a>
-                </div>
-            }
-            else
-            {
-                <ul class="record-list">
-                    @foreach (var item in Model.Catalog)
-                    {
-                        <li class="record-row preview-record">
-                            <span class="tile-icon tile-neutral"><partial name="_Icon" model="@("catalog")" /></span>
-                            <span class="record-info">
-                                <strong>@item.Name</strong>
-                                <span class="secondary-text">@item.Description</span>
-                            </span>
-                            <span class="version-tags" aria-label="可用版本">
-                                @foreach (var version in item.Versions)
-                                {
-                                    <span class="version-tag numeral">@version.Version</span>
-                                }
-                            </span>
-                        </li>
-                    }
-                </ul>
-            }
-        </section>
-    </div>
-    <section class="surface editor-panel" id="catalog-editor" aria-labelledby="editor-heading">
-        <header class="surface-heading">
-            <span class="tile-icon"><partial name="_Icon" model="@(editing == null ? "plus" : "catalog")" /></span>
-            <div><h2 id="editor-heading">@(editing == null ? "新建插件" : "编辑插件")</h2>
-            <p>草稿在发布目录后对客户端生效。</p></div>
-        </header>
-        <form method="post" enctype="multipart/form-data" class="stack-form surface-body" asp-page="/Index"
-              asp-route-tab="catalog" asp-route-channel="@Model.Channel" asp-route-edit="@Model.Edit" data-busy-text="正在保存…">
-            <input type="hidden" name="operation" value="listing">
-            <div class="field">
-                <label for="plugin-id">插件 ID</label>
-                <input id="plugin-id" name="id" value="@editing?.Id" readonly="@(editing != null)" required
-                       maxlength="64" pattern="[a-z0-9][a-z0-9\-]*" aria-describedby="plugin-id-help" spellcheck="false">
-                <small id="plugin-id-help">@(editing == null ? "限小写字母、数字和连字符。" : "插件 ID 与安装包中的标识一致。")</small>
-            </div>
-            <div class="field">
-                <label for="plugin-name">名称</label>
-                <input id="plugin-name" name="name" value="@editing?.Name" required maxlength="80">
-            </div>
-            <div class="field-pair">
-                <div class="field">
-                    <label for="plugin-category">分类</label>
-                    <input id="plugin-category" name="category" value="@editing?.Category" maxlength="40">
-                </div>
-                <div class="field">
-                    <label for="plugin-order">排序</label>
-                    <input id="plugin-order" type="number" name="order" value="@(editing?.Order ?? 0)" required>
-                </div>
-            </div>
-            <div class="field">
-                <label for="plugin-description">描述</label>
-                <textarea id="plugin-description" name="description" maxlength="500" rows="3">@editing?.Description</textarea>
-            </div>
-            <div class="field">
-                <label for="plugin-icon">PNG 图标</label>
-                <input id="plugin-icon" type="file" name="icon" accept="image/png" aria-describedby="plugin-icon-help">
-                <small id="plugin-icon-help">@(editing?.Icon != null ? "已有图标。选择文件可替换，最多 256 KiB。" : "可选，最多 256 KiB。")</small>
-            </div>
-            <label class="toggle-field" for="plugin-visible">
-                <input id="plugin-visible" type="checkbox" name="visible" value="true" checked="@(editing?.Visible ?? true)">
-                <span><strong>在目录中展示</strong><small>发布后在插件中心可见。</small></span>
-            </label>
-            <div class="form-actions">
-                <button class="button button-primary" type="submit"><span data-button-label>保存目录草稿</span></button>
-                @if (editing != null)
-                {
-                    <a class="button button-ghost" asp-page="/Index" asp-route-tab="catalog"
-                       asp-route-channel="@Model.Channel" asp-fragment="catalog-heading">取消编辑</a>
-                }
-            </div>
         </form>
-    </section>
-</div>
+    </header>
+    @if (items.Length == 0)
+    {
+        <div class="empty-state">
+            <span class="empty-icon"><partial name="_Icon" model="@("catalog")" /></span>
+            <strong>@(Model.Plugins.Length == 0 ? "暂无插件条目" : "找不到匹配的插件")</strong>
+            <p>@(Model.Plugins.Length == 0 ? "新建插件后，可从对应条目上传版本。" : "更换关键词或清除搜索。")</p>
+        </div>
+    }
+    else
+    {
+        <table class="data-table responsive-table" role="table">
+            <thead role="rowgroup"><tr role="row">
+                <th scope="col">插件</th><th scope="col">分类</th><th scope="col">目录草稿</th>
+                <th scope="col">渠道发布版本</th><th scope="col">操作</th>
+            </tr></thead>
+            <tbody role="rowgroup">
+                @foreach (var item in items)
+                {
+                    var live = Model.LatestPluginVersion(item.Id);
+                    <tr role="row">
+                        <td data-label="插件" role="cell">
+                            <div class="entity">
+                                <span class="entity-icon"><partial name="_Icon" model="@("catalog")" /></span>
+                                <span class="cell-body"><strong>@item.Name</strong><span class="secondary-text numeral">@item.Id</span></span>
+                            </div>
+                        </td>
+                        <td data-label="分类" role="cell">@(string.IsNullOrWhiteSpace(item.Category) ? "—" : item.Category)</td>
+                        <td data-label="目录草稿" role="cell">
+                            <span class="status-badge @(item.Visible ? "status-accent" : "status-neutral")">
+                                <span class="status-dot"></span>@(item.Visible ? "展示" : "隐藏")
+                            </span>
+                        </td>
+                        <td data-label="渠道发布版本" role="cell">
+                            @if (live != null)
+                            {
+                                <a class="text-link numeral" asp-page="/Index" asp-route-tab="versions" asp-route-channel="@Model.Channel"
+                                   asp-route-plugin="@item.Id" aria-label="查看 @item.Name 的版本">@live</a>
+                            }
+                            else
+                            {
+                                <span class="secondary-text">暂无</span>
+                            }
+                        </td>
+                        <td data-label="操作" role="cell">
+                            <div class="row-actions">
+                                <a class="button button-ghost" id="edit-plugin-@item.Id" asp-page="/Index" asp-route-tab="catalog"
+                                   asp-route-channel="@Model.Channel" asp-route-dialog="plugin" asp-route-q="@Model.Q" asp-route-edit="@item.Id"
+                                   aria-label="编辑 @item.Name">编辑</a>
+                                <a class="button button-secondary" asp-page="/Index" asp-route-tab="versions" asp-route-channel="@Model.Channel"
+                                   asp-route-plugin="@item.Id" asp-route-dialog="upload" aria-label="更新 @item.Name 的版本">更新版本</a>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</section>

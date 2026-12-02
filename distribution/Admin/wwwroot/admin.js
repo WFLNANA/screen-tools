@@ -1,13 +1,38 @@
 "use strict";
 
-const confirmDialog = document.getElementById("confirm-action");
-let pendingAction;
-let approvedButton;
+const formDialog = document.querySelector("[data-management-dialog]");
+if (formDialog && typeof formDialog.showModal === "function") {
+    formDialog.removeAttribute("open");
+    formDialog.showModal();
+    const focusedItem = formDialog.querySelector("[data-focus-on-load='true']") ??
+        formDialog.querySelector("h2");
+    focusedItem?.focus();
+
+    function dismissDialog() {
+        const form = formDialog.querySelector("form[aria-busy='true']");
+        if (form) return;
+
+        formDialog.close();
+        history.replaceState(null, "", formDialog.dataset.closeUrl);
+        document.getElementById(formDialog.dataset.returnId)?.focus();
+    }
+
+    formDialog.addEventListener("click", (event) => {
+        if (!event.target.closest("[data-close-dialog]") || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        dismissDialog();
+    });
+    formDialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        dismissDialog();
+    });
+} else {
+    document.querySelector("[data-focus-on-load='true']")?.focus();
+}
 
 for (const toggle of document.querySelectorAll("[data-password-toggle]")) {
     const password = document.getElementById(toggle.dataset.passwordToggle);
     if (!password) continue;
-
     toggle.hidden = false;
     toggle.addEventListener("click", () => {
         const show = password.type === "password";
@@ -17,7 +42,10 @@ for (const toggle of document.querySelectorAll("[data-password-toggle]")) {
     });
 }
 
-document.querySelector("[data-focus-on-load='true']")?.focus();
+const confirmDialog = document.getElementById("confirm-action");
+let pendingAction;
+let approvedButton;
+
 document.addEventListener("submit", (event) => {
     const form = event.target;
     const button = event.submitter;
@@ -44,7 +72,6 @@ document.addEventListener("submit", (event) => {
         event.preventDefault();
         return;
     }
-
     const label = form.querySelector("[data-button-label]");
     if (label) {
         label.dataset.readyLabel = label.textContent;
@@ -66,27 +93,10 @@ confirmDialog?.addEventListener("close", () => {
     if (!pendingAction) return;
     const { form, button } = pendingAction;
     pendingAction = undefined;
-
     if (confirmDialog.returnValue === "continue") {
         submitConfirmed(form, button);
     } else {
         button.focus();
-    }
-});
-
-document.addEventListener("click", (event) => {
-    if (confirmDialog?.open) return;
-    for (const menu of document.querySelectorAll("[data-action-menu][open]")) {
-        if (!menu.contains(event.target)) menu.open = false;
-    }
-});
-
-document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || confirmDialog?.open) return;
-    const menu = event.target.closest?.("[data-action-menu][open]");
-    if (menu) {
-        menu.open = false;
-        menu.querySelector("summary").focus();
     }
 });
 

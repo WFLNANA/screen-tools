@@ -1,56 +1,32 @@
 @model IndexModel
-<div class="panel-grid accounts-grid">
-    <section class="surface" aria-labelledby="accounts-heading">
-        <header class="surface-heading surface-heading-split">
-            <div><h2 id="accounts-heading">当前账号</h2><p>查看发布后台的账号与角色。</p></div>
-            <span class="table-count">@Model.Accounts.Length 个</span>
-        </header>
-        <ul class="record-list">
+<section class="surface" aria-labelledby="accounts-heading">
+    <header class="surface-heading toolbar">
+        <div class="section-title"><h2 id="accounts-heading">当前账号</h2><span class="result-count">@Model.Accounts.Length 个</span></div>
+    </header>
+    <table class="data-table responsive-table" role="table">
+        <thead role="rowgroup"><tr role="row"><th scope="col">账号</th><th scope="col">角色</th><th scope="col">操作</th></tr></thead>
+        <tbody role="rowgroup">
             @foreach (var account in Model.Accounts)
             {
-                <li class="record-row account-row">
-                    <span class="tile-icon tile-neutral"><partial name="_Icon" model="@("user")" /></span>
-                    <span class="record-info">
-                        <strong>@account.Name</strong>
-                        @if (account.Name == User.Identity?.Name) { <span class="secondary-text">当前登录</span> }
-                    </span>
-                    <span class="status-badge @(account.Role == "admin" ? "status-accent" : "status-neutral")">
+                <tr role="row">
+                    <td role="cell" data-label="账号">
+                        <div class="entity">
+                            <span class="entity-icon"><partial name="_Icon" model="@("user")" /></span>
+                            <span class="cell-body"><strong class="numeral">@account.Name</strong>
+                                @if (account.Name == User.Identity?.Name) { <span class="secondary-text">当前登录</span> }
+                            </span>
+                        </div>
+                    </td>
+                    <td role="cell" data-label="角色"><span class="status-badge @(account.Role == "admin" ? "status-accent" : "status-neutral")">
                         @(account.Role == "admin" ? "发布管理员" : "维护者")
-                    </span>
-                </li>
+                    </span></td>
+                    <td role="cell" data-label="操作">
+                        <a class="button button-secondary" id="edit-account-@account.Name" asp-page="/Index" asp-route-tab="users"
+                           asp-route-channel="@Model.Channel" asp-route-dialog="account" asp-route-edit="@account.Name"
+                           aria-label="编辑 @account.Name">编辑</a>
+                    </td>
+                </tr>
             }
-        </ul>
-    </section>
-    <section class="surface editor-panel" aria-labelledby="account-editor">
-        <header class="surface-heading">
-            <span class="tile-icon"><partial name="_Icon" model="@("users")" /></span>
-            <div><h2 id="account-editor">创建或重置账号</h2><p>填写已有账号名可更新角色和密码。</p></div>
-        </header>
-        <form class="stack-form surface-body" method="post" asp-page="/Index" asp-route-tab="users"
-              asp-route-channel="@Model.Channel" data-busy-text="正在保存…">
-            <input name="operation" type="hidden" value="user-save">
-            <div class="field">
-                <label for="account-id">账号</label>
-                <input id="account-id" name="id" autocomplete="off" required maxlength="64" pattern="[a-z0-9][a-z0-9\-]*">
-            </div>
-            <div class="field">
-                <label for="account-role">角色</label>
-                <select id="account-role" name="role" aria-describedby="account-role-help">
-                    <option value="maintainer">维护者</option><option value="admin">发布管理员</option>
-                </select>
-                <small id="account-role-help">维护者可上传产物和编辑草稿。发布管理员可发布版本及管理账号。</small>
-            </div>
-            <div class="field">
-                <label for="account-password">新密码</label>
-                <div class="input-action">
-                    <input id="account-password" name="password" type="password" autocomplete="new-password"
-                           minlength="14" maxlength="128" required aria-describedby="account-password-help">
-                    <button class="button button-ghost password-toggle" type="button" data-password-toggle="account-password"
-                            aria-controls="account-password" aria-label="显示密码" hidden>显示</button>
-                </div>
-                <small id="account-password-help">至少 14 个字符。</small>
-            </div>
-            <button class="button button-primary" type="submit"><span data-button-label>保存账号</span></button>
-        </form>
-    </section>
-</div>
+        </tbody>
+    </table>
+</section>
