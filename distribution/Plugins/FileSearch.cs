@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -96,6 +97,27 @@ internal static class FileSearch
                 status.Text = ex.Message;
             }
         };
+        Action copyPath = () =>
+        {
+            if (list.SelectedItems.Count == 0)
+                return;
+            try
+            {
+                Clipboard.SetText((string)list.SelectedItems[0].Tag);
+                status.Text = "已复制文件路径。";
+            }
+            catch (ExternalException)
+            {
+                status.Text = "剪贴板正在使用，请重试。";
+            }
+        };
+        list.KeyDown += (sender, e) =>
+        {
+            if (e.KeyData != (Keys.Control | Keys.C) || list.SelectedItems.Count == 0)
+                return;
+            copyPath();
+            e.SuppressKeyPress = true;
+        };
         list.DoubleClick += (sender, e) => open(false);
         toolbar.Controls.Add(choose);
         toolbar.Controls.Add(new Label { Text = "文件名", AutoSize = true, Margin = new Padding(9, 8, 3, 3) });
@@ -104,6 +126,7 @@ internal static class FileSearch
         toolbar.Controls.Add(stop);
         toolbar.Controls.Add(PluginWindow.Button("打开文件", (sender, e) => open(false)));
         toolbar.Controls.Add(PluginWindow.Button("打开目录", (sender, e) => open(true)));
+        toolbar.Controls.Add(PluginWindow.Button("复制路径", (sender, e) => copyPath()));
         form.AcceptButton = search;
         form.FormClosing += (sender, e) => { if (active != null) active.Cancel(); };
         form.Controls.Add(list);

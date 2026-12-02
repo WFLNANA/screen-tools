@@ -36,7 +36,7 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
     public IEnumerable<PluginEntry> MatchingPlugins => string.IsNullOrWhiteSpace(Q) ? Plugins :
         Plugins.Where(item => item.Name.Contains(Q, StringComparison.OrdinalIgnoreCase) ||
                               item.Id.Contains(Q, StringComparison.OrdinalIgnoreCase));
-    public string? DialogCloseUrl => Url.Page("/Index", new { tab = Tab, channel = Channel, plugin = Plugin, q = Q });
+    public string? DialogCloseUrl => Url.Page("/Index", new { tab = Tab, channel = Channel, plugin = Tab == "versions" ? Plugin : null, q = Q });
 
     public IActionResult OnGet()
     {
@@ -165,6 +165,8 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
             Notice = message;
             Failed = true;
         }
+        if (operation == "plugin-import")
+            return RedirectToPage(new { tab = "versions", channel = Channel, plugin = Plugin });
         return RedirectToPage(new { tab = Tab, channel = Channel, plugin = Plugin, q = Q });
     }
 
@@ -226,12 +228,13 @@ public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : Pa
         Channel = Channel == "preview" ? "preview" : "stable";
         Dialog = (Tab, Dialog) switch
         {
-            ("catalog", "plugin" or "preview") or ("tool" or "versions", "upload") or ("users", "account") => Dialog,
+            ("catalog", "plugin" or "preview" or "upload") or ("tool" or "versions", "upload") or ("users", "account") => Dialog,
             ("catalog", null) when !string.IsNullOrEmpty(Edit) => "plugin",
             _ => null
         };
         Edit = Dialog is ("plugin" or "account") && Edit?.Length is > 0 and <= 64 ? Edit : null;
-        Plugin = Tab == "versions" && Plugin?.Length is > 0 and <= 64 ? Plugin : null;
+        Plugin = (Tab == "versions" || (Tab, Dialog) == ("catalog", "upload")) &&
+            Plugin?.Length is > 0 and <= 64 ? Plugin : null;
         Q = Tab == "catalog" ? Clipped(Q?.Trim(), 80) : null;
     }
 
