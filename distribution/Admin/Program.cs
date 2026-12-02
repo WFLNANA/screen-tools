@@ -58,11 +58,7 @@ var basePath = builder.Configuration["Release:PathBase"] ?? "";
 var development = builder.Environment.IsDevelopment();
 builder.Services.AddSingleton(store);
 builder.Services.AddHostedService<CatalogRenewal>();
-builder.Services.AddRazorPages(options =>
-{
-    options.Conventions.AuthorizeFolder("/");
-    options.Conventions.AddPageRoute("/Index", "workspace");
-});
+builder.Services.AddAuthorization();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
 {
     options.LoginPath = "/Login";
@@ -71,6 +67,14 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.SecurePolicy = development ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+    options.Events.OnRedirectToLogin = context =>
+    {
+        if (context.Request.Path.StartsWithSegments("/api"))
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        else
+            context.Response.Redirect(context.RedirectUri);
+        return Task.CompletedTask;
+    };
     options.Events.OnRedirectToAccessDenied = context =>
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -87,6 +91,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 });
 builder.Services.AddAntiforgery(options =>
 {
+    options.HeaderName = AdminApi.CsrfHeader;
     options.Cookie.Name = "DeskTools.Csrf";
     options.Cookie.SameSite = SameSiteMode.Strict;
     options.Cookie.SecurePolicy = development ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
@@ -120,8 +125,6 @@ if (!string.IsNullOrEmpty(basePath))
         await next(context);
     });
 }
-if (!app.Environment.IsDevelopment())
-    app.UseExceptionHandler("/Error");
 app.Use(async (context, next) =>
 {
     context.Response.Headers.ContentSecurityPolicy = "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'";
@@ -130,21 +133,29 @@ app.Use(async (context, next) =>
     context.Response.Headers["Referrer-Policy"] = "same-origin";
     await next(context);
 });
-app.UseStatusCodePagesWithReExecute("/Error");
+if (!app.Environment.IsDevelopment())
+    app.UseExceptionHandler(exception => exception.Run(context =>
+        Results.Problem(statusCode: 500, title: "后台暂时无法处理请求。").ExecuteAsync(context)));
 app.UseStaticFiles(new StaticFileOptions
 {
     OnPrepareResponse = context =>
     {
-        if ((context.Context.Request.Path.Value is "/admin.css" or "/admin.js") &&
-            context.Context.Request.Query.ContainsKey("v"))
-            context.Context.Response.Headers.CacheControl = "private, max-age=86400";
+        if (context.Context.Request.Path.StartsWithSegments("/ui/assets"))
+            context.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
     }
 });
 app.UseRouting();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapRazorPages();
+var entry = File.ReadAllText(Path.Combine(app.Environment.WebRootPath, "ui", "index.html"));
+var shell = entry.Replace("./assets/", new PathString(basePath).ToUriComponent() + "/ui/assets/");
+IResult AdminShell() => Results.Content(shell, "text/html; charset=utf-8");
+app.MapGet("/Login", AdminShell);
+app.MapGet("/", AdminShell).RequireAuthorization();
+app.MapGet("/workspace", AdminShell).RequireAuthorization();
+app.MapGet("/Index", AdminShell).RequireAuthorization();
+app.MapAdminApi();
 app.Run();
 
 internal sealed class CatalogRenewal(ReleaseStore store, ILogger<CatalogRenewal> log) : BackgroundService

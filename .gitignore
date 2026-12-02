@@ -73,6 +73,8 @@ __pycache__/
 
 # Release output and private deployment data
 distribution/Admin/data/
+distribution/Admin/ClientApp/node_modules/
+distribution/Admin/wwwroot/ui/
 *.key.pem
 *.pfx
 release-trust.local.json

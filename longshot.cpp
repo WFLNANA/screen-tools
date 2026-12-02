@@ -291,7 +291,7 @@ bool validLongShotRegion(QRect region)
     return region.width() >= 40 && region.height() >= 80 && qint64(region.width()) * region.height() <= 40000000;
 }
 void runLongShot(const DesktopFrame &frame, QRect region, const QString &directory,
-                 const std::function<void(QPainter &)> &annotate)
+                 const std::function<void(QPainter &)> &annotate, const ExtractScreenshotText &extractText)
 {
     if (!validLongShotRegion(region))
     {
@@ -338,7 +338,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     const QSize space = target->availableGeometry().size();
     bar.setFixedWidth(qMin(324, space.width()));
     const int previewWidth = qMax(1, bar.width() - col->contentsMargins().left() - col->contentsMargins().right());
-    const int maxPreviewHeight = qMax(80, qMin(372, space.height() - 170));
+    const int maxPreviewHeight = qMax(80, qMin(372, space.height() - (extractText ? 206 : 170)));
     preview->setFixedHeight(qBound(1, qRound(previewWidth * qreal(region.height()) / region.width()), maxPreviewHeight));
     col->addWidget(preview);
     auto *details = new QHBoxLayout;
@@ -375,6 +375,13 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     auto *save = new QPushButton("保存 PNG");
     save->setObjectName("accent");
     row->addWidget(save);
+    QPushButton *ocr = nullptr;
+    if (extractText)
+    {
+        ocr = new QPushButton("提取文字");
+        ocr->setObjectName("longShotExtractText");
+        col->addWidget(ocr, 0, Qt::AlignRight);
+    }
     auto dimensions = [&] {
         summary->setText(QString("%1 × %2 px").arg(region.width()).arg(stitch.height()));
         preview->imageChanged();
@@ -525,11 +532,25 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
             hint->setText("请将选区所在窗口置于前台，或手动向下滚动");
         }
     });
-    auto finish = [&](bool toFile) {
+    enum class Output { Copy, Save, Text };
+    auto finish = [&](Output output) {
         if (saving)
             return;
+        const bool recognizing = output == Output::Text;
+        const bool resumeScrolling = recognizing && wheel.isActive();
+        const auto resumePreview = qScopeGuard([&] {
+            if (recognizing && bar.isVisible())
+            {
+                sample.start(30);
+                if (resumeScrolling)
+                    wheel.start();
+            }
+        });
         sample.stop();
-        autoScroll->setChecked(false);
+        if (recognizing)
+            wheel.stop();
+        else
+            autoScroll->setChecked(false);
         DwmFlush();
         ++generation;
         auto supplied = prepareCapture();
@@ -538,12 +559,13 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
             stitch = final.canvas;
         }, Qt::BlockingQueuedConnection);
         dimensions();
-        if (!toFile)
+        if (output != Output::Save)
         {
             auto image = stitch.result();
             if (image.isNull())
             {
-                sample.start(65);
+                if (!recognizing)
+                    sample.start(65);
                 hint->setText("内存不足，无法生成长图");
                 return;
             }
@@ -552,6 +574,11 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
                 QPainter p(&image);
                 p.translate(0, -stitch.firstRow());
                 annotate(p);
+            }
+            if (recognizing)
+            {
+                extractText(std::move(image), bar);
+                return;
             }
             QGuiApplication::clipboard()->setImage(image);
             bar.accept();
@@ -576,6 +603,8 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         save->setEnabled(false);
         copy->setEnabled(false);
         autoScroll->setEnabled(false);
+        if (ocr)
+            ocr->setEnabled(false);
         hint->setText("正在保存长截图…");
         // Give the encoder its own snapshot of the tiles and annotation cache.
         QMetaObject::invokeMethod(worker, [&, path, snapshot = stitch, paint = annotate] {
@@ -600,14 +629,18 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
                 save->setEnabled(true);
                 copy->setEnabled(true);
                 autoScroll->setEnabled(true);
+                if (ocr)
+                    ocr->setEnabled(true);
                 hint->setText("可继续滚动或重试保存");
                 if (bar.isVisible())
                     sample.start(30);
             }, Qt::QueuedConnection);
         }, Qt::QueuedConnection);
     };
-    QObject::connect(copy, &QPushButton::clicked, &bar, [&] { finish(false); });
-    QObject::connect(save, &QPushButton::clicked, &bar, [&] { finish(true); });
+    QObject::connect(copy, &QPushButton::clicked, &bar, [&] { finish(Output::Copy); });
+    QObject::connect(save, &QPushButton::clicked, &bar, [&] { finish(Output::Save); });
+    if (ocr)
+        QObject::connect(ocr, &QPushButton::clicked, &bar, [&] { finish(Output::Text); });
     QEventLoop loop;
     QObject::connect(&bar, &QDialog::finished, &loop, &QEventLoop::quit);
     for (const auto &tile : frame.monitors)

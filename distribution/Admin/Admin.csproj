@@ -1,6 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ClientApp/**;wwwroot/ui/**</DefaultItemExcludes>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Protocol/Protocol.csproj" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
   </ItemGroup>
+  <Target Name="RestoreAdminClient" Inputs="ClientApp/package.json;ClientApp/package-lock.json"
+          Outputs="ClientApp/node_modules/.package-lock.json" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="ClientApp" Command="npm ci --include=dev --no-audit --no-fund" />
+  </Target>
+  <Target Name="BuildAdminClient" DependsOnTargets="RestoreAdminClient"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec WorkingDirectory="ClientApp" Command="npm run build" />
+  </Target>
+  <Target Name="IncludeAdminClient" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildAdminClient">
+    <ItemGroup>
+      <Content Include="wwwroot/ui/**/*" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

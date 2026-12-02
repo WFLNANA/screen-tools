@@ -1,6 +1,7 @@
 #include "capture.h"
 #include "panelstyle.h"
 #include "recordhud.h"
+#include "screenshotocr.h"
 #include "scrollstitch.h"
 #include <QColorSpace>
 #include <QSaveFile>
@@ -295,6 +296,61 @@ static void checkDocumentStitching()
     check(samePixels(QImage(png.fileName()), expected),
           "strip boundaries and the original viewport preserve annotation pixels");
 }
+static void checkOcrDialog(const QString &program)
+{
+    QImage sample(930, 140, QImage::Format_RGB32);
+    sample.fill(Qt::white);
+    {
+        QPainter painter(&sample);
+        QFont font("Microsoft YaHei");
+        font.setPixelSize(46);
+        painter.setFont(font);
+        painter.drawText(14, 88, "截图文字识别  Offline OCR 12345");
+    }
+    for (bool dark : {false, true})
+    {
+        PanelStyle::setTheme(dark);
+        ScreenshotOcrDialog dialog(sample);
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, &dialog, [&] {
+            auto *result = dialog.findChild<QPlainTextEdit *>("ocrResult");
+            if (result->toPlainText().isEmpty())
+                return;
+            const auto text = result->toPlainText();
+            check(text.contains("截图文字识别") && text.contains("Offline OCR 12345"), "offline bilingual OCR");
+            auto *copy = button(&dialog, "复制全部");
+            auto *back = button(&dialog, "返回截图");
+            check(dialog.focusWidget() == back, "OCR keeps keyboard focus on its initial control");
+            QKeyEvent tab(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
+            QApplication::sendEvent(back, &tab);
+            check(dialog.focusWidget() == copy, "Tab moves from Back to Copy");
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+            QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+            QApplication::sendEvent(copy, &press);
+            QApplication::sendEvent(copy, &release);
+            check(QGuiApplication::clipboard()->text() == text, "Space on Copy copies OCR text");
+            check(dialog.isVisible(), "Copy leaves text visible");
+            QApplication::sendEvent(copy, &tab);
+            check(dialog.focusWidget() == result, "Tab moves from Copy into the selectable result");
+            QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(result, &escape);
+            check(!dialog.isVisible(), "Escape closes OCR");
+        });
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        QObject::connect(&timeout, &QTimer::timeout, &dialog, [&] {
+            auto *status = dialog.findChild<QLabel *>("ocrStatus");
+            fprintf(stderr, "OCR status: %s\n", qPrintable(status->text()));
+            check(false, "OCR result did not arrive");
+        });
+        poll.start(40);
+        timeout.start(10000);
+        dialog.recognize(program);
+        dialog.exec();
+    }
+    PanelStyle::setTheme(false);
+    fprintf(stderr, "Offline simplified Chinese and English OCR, both themes and keyboard passed.\n");
+}
 int main(int argc, char **argv)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -303,6 +359,9 @@ int main(int argc, char **argv)
     app.setQuitOnLastWindowClosed(false);
     app.setStyle("Fusion");
     PanelStyle::setTheme(false);
+    const auto args = app.arguments();
+    if (args.value(1) == "--ocr-program")
+        checkOcrDialog(args.value(2));
     checkDocumentStitching();
     QTemporaryDir temp;
     check(temp.isValid(), "temp dir");
@@ -454,6 +513,99 @@ int main(int argc, char **argv)
         }
         return w;
     };
+    QTimer::singleShot(120, [&] {
+        auto *overlay = select(false);
+        check(!overlay->findChild<QToolButton *>("captureExtractText"), "OCR button is absent without the plugin");
+        button(overlay, "取消 (Esc)")->click();
+    });
+    captureScreenshot(frame, temp.path());
+    auto checkResultOwner = [&](QImage image, QWidget &owner) {
+        ScreenshotOcrDialog dialog(std::move(image), &owner);
+        dialog.showError("请返回截图后重试。");
+        QTimer::singleShot(60, &dialog, [&] {
+            check(owner.isVisible() && QApplication::activeModalWidget() == &dialog, "OCR opens over the live capture");
+            const auto center = windowBounds(dialog).center();
+            const auto foreground = GetAncestor(WindowFromPoint(POINT{center.x(), center.y()}), GA_ROOT);
+            check(foreground == reinterpret_cast<HWND>(dialog.winId()), "OCR is in front of the screenshot overlay");
+            button(&dialog, "返回截图")->click();
+        });
+        dialog.exec();
+        check(owner.isVisible(), "closing OCR leaves its capture open");
+    };
+    for (const bool fullScreen : {false, true})
+    {
+        PanelStyle::setTheme(fullScreen);
+        QImage received;
+        const QString saved = temp.filePath("after-ocr.png");
+        QTimer::singleShot(120, [&] {
+            auto *overlay = fullScreen ? surface("captureOverlay") : select(false);
+            check(overlay != nullptr, "capture overlay for OCR");
+            if (fullScreen)
+                for (auto *top : QApplication::topLevelWidgets())
+                    if (top->isVisible() && top->findChild<QToolButton *>("captureExtractText"))
+                        overlay = top;
+            if (!fullScreen)
+            {
+                button(overlay, "矩形")->click();
+                mouse(overlay, QEvent::MouseButtonPress, a + QPoint(42, 44));
+                mouse(overlay, QEvent::MouseMove, a + QPoint(140, 116));
+                mouse(overlay, QEvent::MouseButtonRelease, a + QPoint(140, 116));
+                check(button(overlay, "撤销 (Ctrl+Z)")->isEnabled(), "annotation is ready before OCR");
+            }
+            auto *ocr = button(overlay, "提取文字");
+            ocr->setFocus();
+            QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+            QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+            QApplication::sendEvent(ocr, &press);
+            QApplication::sendEvent(ocr, &release);
+            check(overlay->isVisible() && overlay->focusWidget() == ocr, "screenshot focus is restored after OCR");
+            if (fullScreen)
+                button(overlay, "复制并完成 (Enter)")->click();
+            else
+            {
+                saveDialog(saved);
+                button(overlay, "保存 PNG (Ctrl+S)")->click();
+            }
+        });
+        captureScreenshot(frame, temp.path(), fullScreen, false, [&](QImage image, QWidget &owner) {
+            received = image;
+            checkResultOwner(std::move(image), owner);
+        });
+        const auto expected = fullScreen ? frame.image : frame.image.copy(region.translated(-frame.bounds.topLeft()));
+        const auto exported = fullScreen ? QGuiApplication::clipboard()->image() : QImage(saved);
+        check(received.size() == expected.size() && samePixels(exported, received),
+              "OCR and the subsequent screenshot output contain identical pixels");
+        check(samePixels(received, expected) == fullScreen, "annotations survive OCR and screenshot output");
+    }
+    PanelStyle::setTheme(false);
+    QImage longOcr;
+    const auto originalOffset = paper.offset;
+    QTimer::singleShot(120, [&] { select(false); });
+    QTimer::singleShot(420, [&] {
+        auto *bar = surface("滚动长截图");
+        check(bar != nullptr, "long shot preview for OCR");
+        button(bar, "查看全图")->click();
+        button(bar, "提取文字")->click();
+        check(bar->isVisible() && button(bar, "跟随拼接")->isChecked(), "OCR leaves the long shot preview mode intact");
+        paper.offset += 60;
+        paper.update();
+        QTimer::singleShot(400, bar, [&, bar] {
+            const auto dimensions = QString("%1 × %2 px").arg(region.width()).arg(region.height() + 60);
+            const auto labels = bar->findChildren<QLabel *>();
+            check(std::any_of(labels.cbegin(), labels.cend(), [&](auto *label) { return label->text() == dimensions; }),
+                  "long shot keeps stitching after OCR closes");
+            button(bar, "复制长图")->click();
+        });
+    });
+    captureScreenshot(frame, temp.path(), false, true, [&](QImage image, QWidget &owner) {
+        longOcr = image;
+        checkResultOwner(std::move(image), owner);
+    });
+    check(longOcr.size() == region.size() && QGuiApplication::clipboard()->image().height() == region.height() + 60,
+          "OCR reads the current long shot and the continued stitch can still be copied");
+    paper.offset = originalOffset;
+    paper.update();
+    fprintf(stderr, "Region, full screen and scrolling capture remain usable after OCR.\n");
     auto run = [&](bool longImage, bool direct = false, bool reverse = false) {
         paper.raise();
         paper.activateWindow();
@@ -470,6 +622,7 @@ int main(int argc, char **argv)
                 QTimer::singleShot(260, [&] {
                     auto *bar = surface("滚动长截图");
                     check(bar != nullptr, "long shot controls");
+                    check(!bar->findChild<QPushButton *>("longShotExtractText"), "long shot hides OCR without the plugin");
                     int edgeCount = 0, shadeCount = 0;
                     for (auto *layer : QApplication::topLevelWidgets())
                         if (layer->isVisible() &&

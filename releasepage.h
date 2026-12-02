@@ -8,13 +8,17 @@
 class QProcess;
 class PluginIconButton;
 class PluginStateButton;
+class ScreenshotOcrDialog;
 class ReleasePage final : public QWidget
 {
   public:
     ReleasePage(QSettings &settings, std::function<bool()> restart,
-                std::function<void(const QString &)> notify, QWidget *parent = nullptr);
+                std::function<void(const QString &)> notify, std::function<void()> startScreenshot,
+                QWidget *parent = nullptr);
     ~ReleasePage() override;
     void activate();
+    bool screenshotOcrAvailable() const { return ocrInstalled; }
+    void extractScreenshotText(QImage image, QWidget &owner);
     bool hasOpenPlugins() const { return !openProcesses.isEmpty(); }
     bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess && activePlugin.isEmpty(); }
     void addUpdateSettings(QVBoxLayout *layout);
@@ -42,6 +46,7 @@ class ReleasePage final : public QWidget
         bool canOpen = false;
     };
     QProcess *run(const QStringList &args, Completion done, Progress progress = {});
+    void readInstalledScreenshotOcr();
     void refresh();
     void renderPlugins(bool resetScroll = false);
     QWidget *makePluginCard(const QJsonObject &plugin);
@@ -56,6 +61,7 @@ class ReleasePage final : public QWidget
     void refreshAfterAction(const QString &id, bool uninstall, const QString &version);
     void pluginAction(const QString &command, const QString &id, const QStringList &extra = {});
     void openPlugin(const QString &id, const QJsonObject &response);
+    void verifyScreenshotOcr(ScreenshotOcrDialog *dialog);
     void checkUpdate(bool automatic = false);
     void showUpdate(const QJsonObject &response);
     void updateAction();
@@ -67,6 +73,7 @@ class ReleasePage final : public QWidget
     QSettings &settings;
     std::function<bool()> restart;
     std::function<void(const QString &)> notify;
+    std::function<void()> startScreenshot;
     QWidget *catalogView = nullptr;
     QWidget *drawerLayer = nullptr;
     QFrame *drawer = nullptr;
@@ -91,6 +98,7 @@ class ReleasePage final : public QWidget
     QLabel *emptyTitle = nullptr, *emptyDetail = nullptr;
     QPushButton *emptyAction = nullptr;
     bool hasCatalog = false, catalogUnavailable = false, catalogLoading = false;
+    bool ocrInstalled = false;
     int pluginColumns = 0;
     QPushButton *reload = nullptr;
     QLabel *updateStatus = nullptr, *updateNotes = nullptr, *updateWarning = nullptr, *updatePercent = nullptr;

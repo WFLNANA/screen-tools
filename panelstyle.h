@@ -27,10 +27,14 @@ enum class Glyph
     Network,
     Search,
     Rename,
+    TextScan,
     Download,
     Check,
     Refresh
 };
+inline constexpr int iconTileSize = 48;
+inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
+inline constexpr int iconTileRadius = 12;
 QIcon icon(Glyph glyph, bool tile = false, QColor ink = {});
 QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut = {});
 QCheckBox *toggle(const QString &name);

@@ -1,4 +1,4 @@
-"""Exercise the release CLI, HTTP client and Razor admin through their normal interfaces."""
+"""Exercise the release CLI, HTTP client and React admin through their normal interfaces."""
 import argparse
 from http.cookiejar import CookieJar
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -132,7 +132,7 @@ def checked_installation(temp, public, files, setup, operator):
     assert result("plugins", "1.0.0", "offline")["plugins"] == []
 
 
-def admin_pages(environment):
+def admin_pages(environment, signed_plugin, new_plugin, tool_bundle):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -142,54 +142,103 @@ def admin_pages(environment):
     with subprocess.Popen([options.dotnet, str(admin)], env=settings, cwd=admin.parents[3],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
         session = build_opener(HTTPCookieProcessor(CookieJar()))
+
+        def read(path, client=session):
+            return json.load(client.open(host + "/api/" + path, timeout=15))
+
+        def post(path, fields=None, token=None, client=session, status=200, files=None):
+            data = urlencode(fields or {}).encode()
+            headers = {"Content-Type": "application/x-www-form-urlencoded"}
+            if files:
+                boundary = "release-fixture-test-boundary"
+                parts = []
+                for name, value in (fields or {}).items():
+                    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+                for name, file in files.items():
+                    parts.append((f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; filename="{file.name}"\r\n'
+                                  'Content-Type: application/octet-stream\r\n\r\n').encode() + file.read_bytes() + b'\r\n')
+                data = b''.join(parts) + f'--{boundary}--\r\n'.encode()
+                headers["Content-Type"] = f"multipart/form-data; boundary={boundary}"
+            if token:
+                headers["X-DeskTools-CSRF"] = token
+            try:
+                with client.open(Request(host + "/api/" + path, data=data, headers=headers), timeout=20) as response:
+                    assert response.status == status, (path, response.status)
+                    return json.load(response) if status == 200 else None
+            except HTTPError as error:
+                assert error.code == status, (path, error.code, error.read())
+
         try:
             for attempt in range(80):
                 try:
-                    login = session.open(host + "/Login", timeout=2).read().decode("utf-8")
+                    shell = session.open(host + "/workspace?tab=catalog", timeout=2)
                     break
                 except (OSError, HTTPError):
                     if process.poll() is not None or attempt == 79:
                         raise
                     time.sleep(.1)
-            token = re.search('name="__RequestVerificationToken" type="hidden" value="([^"]+)"', login).group(1)
-            form = urlencode({"user": "admin", "password": "test-only-release-password", "__RequestVerificationToken": token})
-            page = session.open(Request(host + "/Login", data=form.encode())).read().decode("utf-8")
-            assert "已验证版本" in page and "1.1.0" in page
-            from html import unescape
-            from urllib.parse import parse_qs, urlsplit
+            with shell:
+                assert shell.url.startswith(host + "/Login?ReturnUrl=")
+                document = shell.read().decode("utf-8")
+            assets = re.findall(r'(?:src|href)="(/desktools/admin/ui/assets/[^\"]+)"', document)
+            assert '<div id="root"></div>' in document and len(assets) == 2
+            for asset in assets:
+                with session.open(f"http://127.0.0.1:{port}" + asset, timeout=5) as response:
+                    assert "immutable" in response.headers["Cache-Control"] and response.read(1)
 
-            links = {}
-            for raw_href in re.findall(r'<a class="nav-link"[^>]*href="([^"]+)"', page):
-                href = unescape(raw_href)
-                target = urlsplit(href)
-                assert target.path == "/desktools/admin/workspace", href
-                links[parse_qs(target.query)["tab"][0]] = href
-            assert set(links) == {"tool", "catalog", "versions", "history", "users"}
-            listing = session.open(f"http://127.0.0.1:{port}" + links["catalog"]).read().decode("utf-8")
-            assert "所选渠道预览" in listing and "sample" in listing
-            assert '<template data-dialog-template="upload">' in listing
-            assert not re.search(r'<dialog\b[^>]*\bopen=', listing)
-            base = f"http://127.0.0.1:{port}/desktools/admin/workspace?"
-            for query, heading in (
-                ("tab=catalog&dialog=plugin", "新建插件"),
-                ("tab=catalog&dialog=plugin&edit=sample", "编辑插件"),
-                ("tab=versions&dialog=upload&plugin=sample", "更新插件版本"),
-                ("tab=catalog&channel=preview&q=sample&dialog=upload&plugin=sample", "更新插件版本"),
-            ):
-                view = unescape(session.open(base + query).read().decode("utf-8"))
-                assert 'class="management-dialog"' in view and heading in view
-                if query.endswith("plugin=sample"):
-                    assert 'name="id" value="sample"' in view
-                if query.startswith("tab=catalog&channel=preview"):
-                    close_url = re.search(r'data-close-url="([^"]+)"', view).group(1)
-                    assert parse_qs(urlsplit(close_url).query) == {
-                        "tab": ["catalog"], "channel": ["preview"], "q": ["sample"]
-                    }
+            anonymous = read("session")
+            assert anonymous["user"] is None and anonymous["csrf"]
+            credentials = {"user": "admin", "password": "test-only-release-password"}
+            post("login", credentials, status=400)
+            post("login", dict(credentials, password="incorrect"), anonymous["csrf"], status=400)
+            post("login", credentials, anonymous["csrf"], status=204)
+            active = read("session")
+            csrf = active["csrf"]
+            assert active["user"] == "admin" and active["admin"]
+            expected_tool = "1.2.0" if os.name == "nt" else "1.1.0"
+            assert read("workspace?tab=tool")["currentTool"] == expected_tool
+            assert read("workspace?tab=catalog")["plugins"][0]["latestVersion"] == "1.0.0"
+            assert read("workspace?tab=versions&plugin=sample")["artifacts"][0]["live"]
+            assert read("catalog-preview?channel=stable")[0]["name"] == "不同的草稿名称"
+            assert read("workspace?tab=users")["accounts"] == [{"name": "admin", "role": "admin"}]
+
+            post("operations/refresh", status=400)
+            post("operations/tool-import", token=csrf, status=400, files={"bundle": tool_bundle})
+            post("operations/plugin-import", {"id": "sample"}, csrf, status=400,
+                 files={"manifest": signed_plugin / "manifest.json", "bundle": signed_plugin / "plugin.zip"})
+            for version, action in (("1.1.0", "publish"), ("1.0.0", "rollback"), ("1.0.0", "withdraw")):
+                post("operations/tool-publish?channel=preview", {"id": "tool", "version": version, "action": action}, csrf)
+            assert not read("workspace?tab=tool&channel=preview")["currentTool"]
+            assert read("workspace?tab=tool&channel=stable")["currentTool"] == expected_tool
+            releases = read("workspace?tab=history&author=admin&publishedChannel=preview&outcome=ok")["operations"]
+            assert len(releases) == 3 and all(item["result"] == "成功" for item in releases)
+
+            post("operations/plugin-import?channel=preview", {"id": "sample"}, csrf,
+                 files={"manifest": new_plugin / "manifest.json", "bundle": new_plugin / "plugin.zip"})
+            assert read("workspace?tab=versions&channel=preview&plugin=sample")["artifacts"][0]["version"] == "1.0.1"
+            for version, action in (("1.0.1", "publish"), ("1.0.0", "rollback"), ("1.0.0", "withdraw")):
+                post("operations/plugin-publish?channel=preview", {"id": "sample", "version": version, "action": action}, csrf)
+            assert read("catalog-preview?channel=preview") == []
+            post("operations/refresh?channel=preview", token=csrf)
+
+            fixture = {"id": "maintainer", "role": "maintainer", "password": "test-only-maintainer-password"}
+            post("operations/user-save", fixture, csrf)
+            maintainer = build_opener(HTTPCookieProcessor(CookieJar()))
+            post("login", {"user": fixture["id"], "password": fixture["password"]},
+                 read("session", maintainer)["csrf"], maintainer, status=204)
+            maintainer_csrf = read("session", maintainer)["csrf"]
+            post("operations/refresh", token=maintainer_csrf, client=maintainer, status=403)
+            post("operations/user-save", fixture, maintainer_csrf, maintainer, status=403)
             try:
-                session.open(Request(host + "/", data=b"operation=refresh"))
-                raise AssertionError("POST without antiforgery token accepted")
+                read("workspace?tab=users", maintainer)
+                raise AssertionError("Maintainer had access to account list")
             except HTTPError as error:
-                assert error.code == 400
+                assert error.code == 403
+            post("operations/listing?channel=preview", {"id": "draft", "name": "Draft", "order": "0", "visible": "true"},
+                 maintainer_csrf, maintainer)
+            assert any(item["id"] == "draft" for item in read("workspace?tab=catalog")["plugins"])
+            post("logout", token=csrf, status=204)
+            assert read("session")["user"] is None
         finally:
             process.terminate()
             process.wait(timeout=10)
@@ -264,5 +313,7 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
     assert (temp / "backup.db").is_file()
     checked_installation(temp, public, temp / "1.0.0", plugin, command)
     if not options.skip_admin_page:
-        admin_pages(environment)
+        run(agent, "pack-plugin", plugin, repo, "sample", "1.0.1", "Sample.exe", "1.0.0", "-",
+            temp / "artifact.key.pem", plugin_notes)
+        admin_pages(environment, signed_plugin, repo / "plugins/sample/1.0.1", bundle)
 print("Verified signed metadata, differential download with Range, rollback, plugin lifecycle and admin authentication.")

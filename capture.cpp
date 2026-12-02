@@ -100,6 +100,7 @@ enum class Tool
     Sequence,
     Scroll,
     Pin,
+    Ocr,
     Color,
     Undo,
     Save,
@@ -173,6 +174,8 @@ QIcon icon(Tool tool, QColor color)
         p.drawPolygon(QPolygonF{{11, 3}, {20, 11}, {17, 12}, {14, 15}, {14, 18}, {6, 10}, {9, 10}, {12, 7}});
         line(10, 14, 4, 20);
         break;
+    case Tool::Ocr:
+        return PanelStyle::icon(PanelStyle::Glyph::TextScan, false, color);
     case Tool::Color:
         p.setPen(QPen(QColor("#7e8896"), 1));
         p.setBrush(color);
@@ -333,8 +336,10 @@ struct Session
     QString selectionHint = "单击或 Enter 选中 · 拖动框选 · Esc 退出";
     bool accepted = false;
     bool exiting = false;
+    ExtractScreenshotText extractText;
 
-    Session(const DesktopFrame &f, bool edit, QString dir) : frame(f), editing(edit), directory(std::move(dir))
+    Session(const DesktopFrame &f, bool edit, QString dir, ExtractScreenshotText extract = {})
+        : frame(f), editing(edit), directory(std::move(dir)), extractText(std::move(extract))
     {
     }
     void beginTargeting();
@@ -600,6 +605,17 @@ class Overlay final : public QWidget
         case Tool::Copy:
             copy();
             break;
+        case Tool::Ocr: {
+            QPointer<QWidget> focus = focusWidget();
+            s.extractText(s.result(), *this);
+            if (!s.exiting)
+            {
+                activateWindow();
+                if (focus)
+                    focus->setFocus(Qt::OtherFocusReason);
+            }
+            return;
+        }
         case Tool::Cancel:
             s.finish(false);
             break;
@@ -662,6 +678,7 @@ class Overlay final : public QWidget
                      {Tool::Undo, "撤销 (Ctrl+Z)", false},
                      {Tool::Scroll, "滚动长截图", true},
                      {Tool::Pin, "贴到桌面", false},
+                     {Tool::Ocr, "提取文字", false},
                      {Tool::Save, "保存 PNG (Ctrl+S)", false},
                      {Tool::Cancel, "取消 (Esc)", true},
                      {Tool::Copy, "复制并完成 (Enter)", false}};
@@ -669,6 +686,8 @@ class Overlay final : public QWidget
         int rowWidth = 0;
         for (const auto &entry : tools)
         {
+            if (entry.tool == Tool::Ocr && !s.extractText)
+                continue;
             auto *b = new QToolButton(bar);
             const bool primary = entry.tool == Tool::Copy;
             b->setIcon(icon(entry.tool, primary ? Qt::white : ink));
@@ -677,13 +696,20 @@ class Overlay final : public QWidget
             b->setToolTip(entry.label);
             b->setFocusPolicy(Qt::StrongFocus);
             b->setCheckable(entry.tool <= Tool::Sequence);
+            if (entry.tool == Tool::Ocr)
+            {
+                b->setObjectName("captureExtractText");
+                b->setText(entry.label);
+                b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            }
             if (primary)
             {
                 b->setObjectName("capturePrimary");
                 b->setText("复制");
                 b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             }
-            const int itemWidth = primary ? qMax(72, b->sizeHint().width()) : 34;
+            const int itemWidth = primary ? qMax(72, b->sizeHint().width()) :
+                                  entry.tool == Tool::Ocr ? b->sizeHint().width() + 6 : 34;
             b->setFixedSize(itemWidth, 34);
             constexpr int spacing = 3, dividerWidth = 5;
             if (!commandRow || rowWidth + spacing + (entry.divider ? dividerWidth + spacing : 0) + itemWidth > width() - 28)
@@ -1352,7 +1378,8 @@ std::optional<QRect> pickRegion(const DesktopFrame &frame)
     return {};
 }
 
-void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling)
+void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling,
+                       const ExtractScreenshotText &extractText)
 {
     if (scrolling)
     {
@@ -1361,10 +1388,10 @@ void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory
         session.selectionHint = "单击或 Enter 选窗 · 拖动框选滚动内容 · Esc 退出";
         run(session);
         if (session.accepted)
-            runLongShot(frame, session.selection, outputDirectory, {});
+            runLongShot(frame, session.selection, outputDirectory, {}, extractText);
         return;
     }
-    Session session(frame, true, outputDirectory);
+    Session session(frame, true, outputDirectory, extractText);
     if (fullScreen)
         session.selection = frame.bounds;
     run(session);
@@ -1378,6 +1405,6 @@ void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory
                         p.setRenderHint(QPainter::Antialiasing);
                         for (const auto &stroke : strokes)
                             paintStroke(p, stroke, frame, levels);
-                    });
+                    }, extractText);
     }
 }
