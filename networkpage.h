@@ -8,26 +8,29 @@ class NetworkPage final : public QScrollArea
     explicit NetworkPage(QWidget *parent = nullptr);
     ~NetworkPage() override;
 
+  protected:
+    void showEvent(QShowEvent *event) override;
+
   private:
-    QStackedWidget *pages;
-    QComboBox *interfaces, *choices;
-    QLabel *speedStatus, *download, *upload, *repairStatus, *dnsStatus, *ranking;
-    QLabel *diagnostics;
-    QPushButton *speedButton, *diagnose, *rank, *apply, *restore, *renew, *flush, *refresh;
-    QWidget *adapterBar;
+    QComboBox *interfaces;
+    QLabel *repairStatus, *dnsStatus;
+    QHash<QString, QLabel *> checkValues;
+    QTableWidget *ranking;
+    bool rankingComplete = false;
+    QPushButton *diagnose, *rank, *apply, *restore, *renew, *flush, *refresh;
     QProcess *job = nullptr;
     bool changeInProgress = false;
     QJsonObject adapter() const;
     void loadAdapters();
     void syncActions();
-    void startSpeed();
-    void speedPhase(int phase, int bytes);
     void diagnoseAdapter();
     void rankDns();
+    QStringList candidateServers() const;
+    void displayRanking(const QList<QJsonObject> &rows);
+    QString selectedServer() const;
     void change(QString op);
     void stopJob();
-    void run(QString program, QStringList arguments, int timeout, QByteArray input,
-             std::function<void(QByteArray)> output, std::function<void(int, QString)> done);
-    void probe(QJsonObject request, std::function<void(QJsonObject)> output,
-               std::function<void(int, QString)> done);
+    void run(QString program, QStringList arguments, int timeout, std::function<void(QByteArray)> output,
+             std::function<void(int, QString)> done);
+    void probe(QJsonObject request, std::function<void(QJsonObject)> output, std::function<void(int, QString)> done);
 };
