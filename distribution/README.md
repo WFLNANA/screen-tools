@@ -1,0 +1,58 @@
+# 屏幕工具发布与维护
+
+适用于 Windows x64 安装版及 Linux x64 发布后台。客户端从固定 HTTPS 地址获取签名目录。安装包、更新对象、插件包和后台分别由各自的构建命令输出。
+
+## Windows 构建
+
+安装 VS 2022 或 VS 2026 的 x64 C++ 工作负载、CMake、Qt 6.8.3 MSVC x64、FFmpeg、Python、PowerShell 7、.NET 10 SDK、Inno Setup 6 和 Windows SignTool。便携版沿用 `build.ps1`，安装版使用同一份 Qt 暂存目录。
+
+先在仓库以外生成两套信任材料。产物私钥保留在受控构建机，服务器使用产物公钥和独立的目录私钥。以下为从仓库根目录执行的命令。
+
+```powershell
+dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\artifact
+dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
+@{
+  origin = 'https://likeme.cc/desktools/downloads/'
+  artifactKey = Get-Content -Raw C:\DeskToolsRelease\artifact.pub.pem
+  catalogKey = Get-Content -Raw C:\DeskToolsRelease\catalog.pub.pem
+  channel = 'preview'
+} | ConvertTo-Json | Set-Content -Encoding utf8 C:\DeskToolsRelease\release-trust.json
+```
+
+完整安装 EXE 和后台上传 ZIP 生成在发布目录。`-Development` 生成预览或测试包。正式渠道使用公开可信的代码签名证书，指定 `-CertificateThumbprint` 和 `-SignTool`，并将信任配置的渠道设为 `stable`。
+
+```powershell
+./build.ps1 -QtRoot C:\Qt\6.8.3\msvc2022_64 -FFmpeg C:\Tools\ffmpeg.exe -Setup `
+  -Version 1.0.0 -ReleaseRepository C:\DeskToolsRelease\repository `
+  -ReleaseTrust C:\DeskToolsRelease\release-trust.json `
+  -ArtifactKey C:\DeskToolsRelease\artifact.key.pem -NotesFile C:\DeskToolsRelease\notes.txt -Development
+
+./distribution/build-plugins.ps1 -Version 1.0.0 -MinHost 1.0.0 `
+  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem
+```
+
+工具发布包 `DeskTools-<版本>-release.zip` 在后台「工具版本」上传。插件分别上传 `plugins/<ID>/<版本>/manifest.json` 和 `plugin.zip`，并创建同 ID 的插件目录条目。可以在不同的构建中复用同一个发布目录，使相同的更新对象只保存一次。已经验证的版本号对应固定构建，重发改动使用新版本号。
+
+## 独立后台部署
+
+1. 构建自包含 Linux 版本。将输出安装到 `/opt/desktools-admin/<版本>`，设置 `/opt/desktools-admin/current` 指向该目录，确保 `Admin` 可执行。
+2. 创建权限独立的 `desktools-release` 系统账号。创建 `/srv/desktools/public` 和 `/srv/desktools/private`，由服务账号持有。公开目录权限 `0755`，私有目录与上传缓存权限 `0700`。将 `artifact.pub.pem` 和 `catalog.key.pem` 放入私有目录，目录私钥权限 `0600`。
+3. 首次启动前，以服务账号设置环境变量 `Release__Root=/srv/desktools`，执行 `Admin operator bootstrap <账号> <密码文件>` 后移除初始密码文件。通过 systemd 启动 `deploy/desktools-admin.service`。
+4. 将 `deploy/downloads.nginx.conf` 和 `deploy/admin.nginx.conf` 分别包含到下载站与管理站的 TLS `server`。先运行 `nginx -t`，成功后重载。站点使用现有证书，管理后台只监听回环接口。
+5. 登录后上传并校验产物，先发布到预览渠道。验证完成后再选择正式渠道。维护者可准备产物与目录草稿，管理员可发布、撤回、回退和重置账号。
+
+```sh
+dotnet publish distribution/Admin -c Release -r linux-x64 --self-contained true
+```
+
+部署时可通过 `Admin operator tool <发布包>`、`Admin operator plugin <清单> <插件 ZIP>` 导入产物。操作本地数据库的维护命令在后台服务停止时运行。恢复时一并还原 SQLite 快照、已验证文件和发布签名材料，并确保渠道序号高于客户端已接受的序号。使用 SQLite 在线备份或停服务备份数据库。持久保存签名私钥和异地备份的访问权限。
+
+## 验证
+
+```powershell
+dotnet build distribution/Agent -c Release
+dotnet build distribution/Admin -c Release
+python distribution/tests/verify_release.py --dotnet (Get-Command dotnet).Source
+```
+
+集成验证通过实际 CLI 和管理页面检查签名元数据、只下载变化对象、断点续传、启动失败回退、插件安装和离线启动、卸载与管理员认证。桌面工具的现有 CMake 测试沿用根目录 README 中的方法。

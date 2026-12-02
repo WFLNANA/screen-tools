@@ -1,0 +1,8 @@
+@page
+@attribute [Microsoft.AspNetCore.Authorization.AllowAnonymous]
+@{ ViewData["Title"] = "操作失败"; }
+<section class="card">
+    <h1>请求处理失败</h1>
+    <p>请返回后台重试。如果问题持续，可查看服务日志。</p>
+    <a asp-page="/Index">返回发布后台</a>
+</section>

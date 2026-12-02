@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(ScreenDesk LANGUAGES CXX)
+set(DESKTOOLS_VERSION "1.0.0" CACHE STRING "ScreenDesk release version")
+project(ScreenDesk VERSION ${DESKTOOLS_VERSION} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -9,7 +10,8 @@ qt_add_executable(ScreenDesk main.cpp systeminfopage.cpp systemsampler.cpp taskb
 target_link_libraries(ScreenDesk PRIVATE Qt6::Widgets pdh iphlpapi dwmapi ole32 oleaut32 uiautomationcore uuid ksuser gdi32 user32 advapi32 mfplay mfplat mfuuid )
 
 set_target_properties(ScreenDesk PROPERTIES WIN32_EXECUTABLE TRUE)
-target_sources(ScreenDesk PRIVATE networkpage.cpp)
+target_sources(ScreenDesk PRIVATE networkpage.cpp releasepage.cpp)
+target_compile_definitions(ScreenDesk PRIVATE DESKTOOLS_VERSION="${DESKTOOLS_VERSION}")
 target_link_libraries(ScreenDesk PRIVATE ws2_32)
 qt_add_resources(ScreenDesk "network_scripts" PREFIX "/network" FILES networkprobe.ps1 networkchange.ps1)
 option(DESK_TESTS "Build desktop smoke checks" OFF)

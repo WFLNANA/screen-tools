@@ -1,0 +1,122 @@
+using DeskTools.Releases;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
+
+namespace DeskTools.Admin;
+
+public sealed class IndexModel(ReleaseStore store, ILogger<IndexModel> log) : PageModel
+{
+    [BindProperty(SupportsGet = true)] public string Tab { get; set; } = "tool";
+    [BindProperty(SupportsGet = true)] public string Channel { get; set; } = "stable";
+    [BindProperty(SupportsGet = true)] public string? Edit { get; set; }
+    [TempData] public string? Notice { get; set; }
+    [TempData] public bool Failed { get; set; }
+    public bool Admin => User.IsInRole("admin");
+    public Artifact[] Artifacts { get; private set; } = [];
+    public PluginEntry[] Plugins { get; private set; } = [];
+    public Operation[] Operations { get; private set; } = [];
+    public UserAccount[] Accounts { get; private set; } = [];
+    public PluginListing[] Catalog { get; private set; } = [];
+    public ChannelRecord Published { get; private set; } = null!;
+    public PluginEntry? Editable => Plugins.SingleOrDefault(x => x.Id == Edit);
+
+    public IActionResult OnGet()
+    {
+        Normalize();
+        if (Tab == "users" && !Admin)
+            return Forbid();
+        Published = store.GetChannel(Channel);
+        switch (Tab)
+        {
+            case "tool":
+            case "versions":
+                Artifacts = store.Artifacts().Where(a => a.Kind == (Tab == "tool" ? "tool" : "plugin")).ToArray();
+                break;
+            case "catalog":
+                Plugins = store.Plugins();
+                Catalog = store.Preview(Channel).Plugins.Where(plugin => plugin.Versions.Length > 0).ToArray();
+                break;
+            case "history":
+                Operations = store.History();
+                break;
+            case "users":
+                Accounts = store.Users().ToArray();
+                break;
+        }
+        return Page();
+    }
+
+    public IActionResult OnPost(string operation, string? id, string? version, string? action, string? name,
+        string? description, string? category, int order, bool visible, string? role, string? password,
+        IFormFile? bundle, IFormFile? manifest, IFormFile? icon)
+    {
+        Normalize();
+        var author = User.Identity?.Name ?? throw new InvalidOperationException("会话无效。");
+        var adminOnly = operation is "tool-publish" or "plugin-publish" or "refresh" or "user-save";
+        if (adminOnly && !Admin)
+            return Forbid();
+        string target = string.Join("/", new[] { Channel, id, version }.Where(part => !string.IsNullOrEmpty(part)));
+        try
+        {
+            switch (operation)
+            {
+                case "tool-import":
+                    using (var input = Required(bundle).OpenReadStream())
+                        store.ImportTool(input);
+                    target = bundle!.FileName;
+                    break;
+                case "plugin-import":
+                    using (var signed = Required(manifest).OpenReadStream())
+                    using (var input = Required(bundle).OpenReadStream())
+                        store.ImportPlugin(signed, manifest!.Length, input);
+                    target = bundle!.FileName;
+                    break;
+                case "listing":
+                    using (var image = icon?.OpenReadStream())
+                        store.SavePlugin(new(id ?? "", name ?? "", description ?? "", category ?? "", order, visible),
+                            image, icon?.Length ?? 0);
+                    break;
+                case "tool-publish":
+                    store.SetTool(Channel, action ?? "", version ?? "");
+                    break;
+                case "plugin-publish":
+                    store.SetPlugin(Channel, action ?? "", id ?? "", version ?? "");
+                    break;
+                case "refresh":
+                    store.Republish(Channel);
+                    break;
+                case "user-save":
+                    store.SaveUser(id ?? "", role ?? "", password ?? "");
+                    break;
+                default:
+                    return BadRequest();
+            }
+            store.Log(author, operation + (action == null ? "" : "/" + action), target, "成功");
+            Notice = operation == "listing" ? "目录草稿已保存，由管理员发布到所选渠道后生效。" : "操作完成。";
+            Failed = false;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or InvalidOperationException or ArgumentException
+                                      or System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            log.LogWarning(ex, "发布操作 {Operation} 处理失败。", operation);
+            Notice = ex is UnauthorizedAccessException ? "服务没有足够的文件权限。" : ex.Message;
+            Failed = true;
+            store.Log(author, operation, target, "失败 · " + ex.GetType().Name);
+        }
+        return RedirectToPage(new { tab = Tab, channel = Channel, edit = Edit });
+    }
+
+    public bool Live(Artifact artifact) => artifact.Kind == "tool" ? Published.State.Tool == artifact.Version :
+        Published.State.Plugins.TryGetValue(artifact.Id, out var entry) && entry.Versions.Contains(artifact.Version);
+
+    public static string Size(long bytes) => (bytes / 1048576d).ToString("0.##") + " MiB";
+
+    private void Normalize()
+    {
+        Tab = Tab is "catalog" or "versions" or "history" or "users" ? Tab : "tool";
+        Channel = Channel == "preview" ? "preview" : "stable";
+    }
+
+    private static IFormFile Required(IFormFile? file) => file is { Length: > 0 } ? file :
+        throw new InvalidDataException("请选择需要上传的文件。");
+}
