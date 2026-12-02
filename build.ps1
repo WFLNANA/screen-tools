@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$QtRoot,
     [Parameter(Mandatory)][string]$FFmpeg,
     [string]$BuildDir=(Join-Path $env:LOCALAPPDATA 'DeskToolsBuild'),
-    [string]$Output=(Join-Path (Split-Path $PSScriptRoot) '屏幕工具.exe'),
+    [string]$Output=(Join-Path (Split-Path $PSScriptRoot) '简助手.exe'),
     [string]$Version='1.0.0',
     [ValidateRange(1,2147483647)][int]$MinBootstrap=1,
     [switch]$Setup,
@@ -33,13 +33,13 @@ function Sign-Binary([string]$File) {
     if ($LASTEXITCODE) { throw "Code signing failed: $File" }
 }
 
+if ($ReleaseTrust) { $ReleaseTrust = (Resolve-Path -LiteralPath $ReleaseTrust).Path }
 if ($Setup) {
     if (!$ReleaseRepository -or !$ReleaseTrust -or !$ArtifactKey -or !$NotesFile) {
         throw 'Setup requires ReleaseRepository, ReleaseTrust, ArtifactKey and NotesFile'
     }
     if (!$Development -and !$CertificateThumbprint) { throw 'A release setup requires a code signing certificate. Use -Development for local tests.' }
     $ReleaseRepository = [IO.Path]::GetFullPath($ReleaseRepository)
-    $ReleaseTrust = (Resolve-Path -LiteralPath $ReleaseTrust).Path
     $ArtifactKey = (Resolve-Path -LiteralPath $ArtifactKey).Path
     $NotesFile = (Resolve-Path -LiteralPath $NotesFile).Path
     if (!$InnoCompiler) {
@@ -50,6 +50,11 @@ if ($Setup) {
         $InnoCompiler = $candidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
     }
     if (!$InnoCompiler -or !(Test-Path -LiteralPath $InnoCompiler)) { throw 'Inno Setup 6 is required' }
+    if ($InnoChinese) {
+        $InnoChinese = (Resolve-Path -LiteralPath $InnoChinese).Path
+    } elseif (!(Test-Path -LiteralPath (Join-Path (Split-Path $InnoCompiler) 'Languages/ChineseSimplified.isl'))) {
+        throw '安装包需要 Inno Setup 的简体中文语言文件 ChineseSimplified.isl，请通过 -InnoChinese 指定。'
+    }
 }
 
 & $cm -S $PSScriptRoot -B $BuildDir -G $generator -A x64 "-DCMAKE_PREFIX_PATH=$QtRoot" "-DDESKTOOLS_VERSION=$Version"
@@ -71,18 +76,10 @@ $crt = Get-ChildItem (Join-Path $vs.installationPath 'VC/Redist/MSVC/*/x64/Micro
 if (!$crt) { throw 'Visual C++ x64 Redistributable directory missing' }
 Copy-Item (Join-Path $crt.FullName '*.dll') $stage
 Copy-Item (Join-Path $PSScriptRoot 'package/licenses/*') (Join-Path $stage 'licenses')
-$null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Output)))
-python (Join-Path $PSScriptRoot 'package/package.py') $stage $Output
-if ($LASTEXITCODE) { throw 'Portable packaging failed' }
-Sign-Binary $Output
-Get-Item $Output | Select-Object FullName,Length
-
-if ($Setup) {
+$portableExtras = @()
+if ($ReleaseTrust) {
     $distribution = Join-Path $PSScriptRoot 'distribution'
     $agent = Join-Path $distribution 'Agent/Agent.csproj'
-    & $Dotnet build $agent -c Release --nologo
-    if ($LASTEXITCODE) { throw 'Release command build failed' }
-    $cli = Join-Path $distribution 'Agent/bin/Release/net10.0/UpdateHelper.dll'
     $installerStage = Join-Path $BuildDir ('installer-' + [guid]::NewGuid().ToString('n'))
     $null = New-Item -ItemType Directory -Path $installerStage
     & $Dotnet publish $agent -c Release -r win-x64 -o $installerStage --self-contained true `
@@ -90,20 +87,39 @@ if ($Setup) {
         -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -p:DesktopBootstrap=true
     if ($LASTEXITCODE) { throw 'Update helper build failed' }
     $helper = Join-Path $installerStage 'UpdateHelper.exe'
+    Sign-Binary $helper
+    $portableTrust = Join-Path $installerStage 'release-trust.json'
+    Copy-Item -LiteralPath $ReleaseTrust -Destination $portableTrust
+    $portableExtras = @($helper, $portableTrust)
+}
+
+$null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Output)))
+python (Join-Path $PSScriptRoot 'package/package.py') $stage $Output @portableExtras
+if ($LASTEXITCODE) { throw 'Portable packaging failed' }
+Sign-Binary $Output
+Get-Item $Output | Select-Object FullName,Length
+
+if ($Setup) {
+    & $Dotnet build $agent -c Release --nologo
+    if ($LASTEXITCODE) { throw 'Release command build failed' }
+    $cli = Join-Path $distribution 'Agent/bin/Release/net10.0/UpdateHelper.dll'
+    Copy-Item -LiteralPath $desktop -Destination (Join-Path $stage '简助手.exe')
     $launcher = Join-Path $installerStage 'Launcher.exe'
     $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ /r:System.Windows.Forms.dll `
         "/win32icon:$(Join-Path $PSScriptRoot 'package/app.ico')" "/out:$launcher" (Join-Path $distribution 'Installer/Launcher.cs')
     if ($LASTEXITCODE) { throw 'Installed launcher build failed' }
     Sign-Binary $launcher
-    Sign-Binary $helper
 
     & $Dotnet $cli pack-tool $stage $ReleaseRepository $Version $NotesFile ([string]$MinBootstrap)
     if ($LASTEXITCODE) { throw 'Release objects could not be built' }
     $releaseFolder = Join-Path $ReleaseRepository "releases/$Version"
-    $extra = if ($InnoChinese) { @('/DHasChinese', "/DChinesePath=$InnoChinese") } else { @() }
-    & $InnoCompiler "/DBuildVersion=$Version" "/DAppStage=$stage" "/DOutputPath=$releaseFolder" `
-        "/DLauncherPath=$launcher" "/DHelperPath=$helper" "/DTrustPath=$ReleaseTrust" "/DInitialManifestPath=$(Join-Path $releaseFolder 'layout.json')" @extra (Join-Path $distribution 'Installer/Setup.iss')
+    $innoArgs = @("/DBuildVersion=$Version", "/DAppStage=$stage", "/DOutputPath=$releaseFolder",
+                  "/DLauncherPath=$launcher", "/DHelperPath=$helper", "/DTrustPath=$ReleaseTrust",
+                  "/DInitialManifestPath=$(Join-Path $releaseFolder 'layout.json')")
+    if ($InnoChinese) { $innoArgs += "/DChinesePath=$InnoChinese" }
+    $innoArgs += Join-Path $distribution 'Installer/Setup.iss'
+    & $InnoCompiler @innoArgs
     if ($LASTEXITCODE) { throw 'Inno Setup compilation failed' }
     $installer = Join-Path $releaseFolder "DeskTools-Setup-$Version-x64.exe"
     Sign-Binary $installer

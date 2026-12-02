@@ -513,7 +513,7 @@ class Overlay final : public QWidget
         if (file.open(QIODevice::WriteOnly) && s.result().save(&file, "PNG") && file.commit())
             s.finish(true);
         else
-            QMessageBox::warning(this, "保存截图失败", file.errorString());
+            PanelStyle::information(this, "保存截图失败", file.errorString(), QMessageBox::Warning);
     }
     void copy()
     {
@@ -529,7 +529,7 @@ class Overlay final : public QWidget
         case Tool::Scroll:
             if (!validLongShotRegion(s.selection))
             {
-                QMessageBox::information(this, "长截图", "请调整选区至至少 40 × 80 像素，面积不超过 4000 万像素。");
+                PanelStyle::information(this, "长截图", "请调整选区至至少 40 × 80 像素，面积不超过 4000 万像素。");
                 return;
             }
             s.scrolling = true;

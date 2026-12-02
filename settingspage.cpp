@@ -534,6 +534,7 @@ void SettingsPage::tick(QDateTime now)
     auto *box = new QMessageBox(QMessageBox::Information, "定时关机", "60 秒后关机，请保存正在编辑的文件。",
                                 QMessageBox::Cancel);
     warning = box;
+    PanelStyle::styleDialog(*box);
     box->setWindowFlag(Qt::WindowStaysOnTopHint);
     box->button(QMessageBox::Cancel)->setText("取消本次关机");
     connect(box, &QDialog::finished, this, [this, box] {

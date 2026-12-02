@@ -32,7 +32,8 @@ internal static class FileSearch
 
         var stop = PluginWindow.Button("取消", (sender, e) => { if (active != null) active.Cancel(); });
         stop.Enabled = false;
-        var search = new Button { Text = "搜索", Enabled = false, AutoSize = true, Height = 34 };
+        var search = PluginWindow.Button("搜索", primary: true);
+        search.Enabled = false;
         var choose = PluginWindow.Button("选择目录", (sender, e) =>
         {
             using (var dialog = new FolderBrowserDialog { SelectedPath = folder ?? "", ShowNewFolderButton = false })
@@ -50,6 +51,7 @@ internal static class FileSearch
             choose.Enabled = search.Enabled = false;
             stop.Enabled = true;
             status.Text = "正在搜索…";
+            status.Busy = true;
             list.Items.Clear();
             var directory = folder;
             var keyword = query.Text.Trim();
@@ -65,13 +67,18 @@ internal static class FileSearch
                 list.EndUpdate();
                 status.Text = paths.Count == Limit ? "已显示前 2000 项。请缩小搜索范围。" : "找到 " + paths.Count + " 项。";
             }
-            catch (OperationCanceledException) { status.Text = "搜索已取消。"; }
+            catch (OperationCanceledException)
+            {
+                if (!form.IsDisposed)
+                    status.Text = "搜索已取消。";
+            }
             finally
             {
                 active.Dispose();
                 active = null;
                 if (!form.IsDisposed)
                 {
+                    status.Busy = false;
                     choose.Enabled = true;
                     search.Enabled = query.Text.Trim().Length > 0;
                     stop.Enabled = false;

@@ -89,7 +89,7 @@ def checked_installation(temp, public, files, setup, operator):
         changed = next(item for item in files_in_release if item["path"] == "ScreenDesk.exe")
         digest = changed["sha256"]
         packed = public / "objects" / digest
-        partial = app.parent / "Cache/downloads" / (digest + ".partial")
+        partial = app / "Data/Cache/downloads" / (digest + ".partial")
         partial.parent.mkdir(parents=True)
         partial.write_bytes(packed.read_bytes()[:9])
         assert result("prepare")["ready"]
@@ -111,6 +111,7 @@ def checked_installation(temp, public, files, setup, operator):
 
         rows = result("plugins", "1.0.0", "online")["plugins"]
         assert len(rows) == 1 and rows[0]["installed"] is None and rows[0]["available"] == "1.0.0"
+        assert rows[0]["notes"] == "新增文件搜索。"
         result("plugin-install", "1.0.0", "sample", "1.0.0")
         if os.name == "nt":
             operator("publish-tool", "stable", "1.2.0")
@@ -123,6 +124,7 @@ def checked_installation(temp, public, files, setup, operator):
         server.server_close()
     assert result("plugins", "1.0.0", "offline")["plugins"][0]["installed"] == "1.0.0"
     opened = result("plugin-open", "1.0.0", "sample")
+    assert Path(opened["dataDir"]).is_relative_to(app / "Data/Plugins")
     assert Path(opened["program"]).read_bytes() == (setup / "Sample.exe").read_bytes()
     Path(opened["dataDir"], "settings.txt").write_text("keep")
     result("plugin-uninstall", "1.0.0", "sample", "keep")
@@ -239,7 +241,10 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
     plugin.mkdir()
     (plugin / "Sample.exe").write_bytes(b"plugin fixture")
     (plugin / "plugin.json").write_text("{}")
-    run(agent, "pack-plugin", plugin, repo, "sample", "1.0.0", "Sample.exe", "1.0.0", "-", temp / "artifact.key.pem")
+    plugin_notes = temp / "plugin-notes.txt"
+    plugin_notes.write_text("新增文件搜索。", encoding="utf-8")
+    run(agent, "pack-plugin", plugin, repo, "sample", "1.0.0", "Sample.exe", "1.0.0", "-",
+        temp / "artifact.key.pem", plugin_notes)
     signed_plugin = repo / "plugins/sample/1.0.0"
     command("listing", "sample", "样例插件", "描述", "文件工具")
     command("plugin", signed_plugin / "manifest.json", signed_plugin / "plugin.zip")

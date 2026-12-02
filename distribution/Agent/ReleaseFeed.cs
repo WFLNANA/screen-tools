@@ -68,7 +68,8 @@ internal sealed class ReleaseFeed
         return bytes;
     }
 
-    public async Task<string> Download(string relative, string key, long size, Action<long> progress)
+    public async Task<string> Download(string relative, string key, long size, Action<long> progress,
+        CancellationToken cancellation = default)
     {
         Hash(key);
         if (size < 0 || size > FileLimit)
@@ -87,7 +88,7 @@ internal sealed class ReleaseFeed
         using var request = new HttpRequestMessage(HttpMethod.Get, Address(relative));
         if (offset > 0)
             request.Headers.Range = new RangeHeaderValue(offset, null);
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == HttpStatusCode.PartialContent)
         {
@@ -98,7 +99,8 @@ internal sealed class ReleaseFeed
         else
             offset = 0;
 
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(30));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromMinutes(30));
         using var input = await response.Content.ReadAsStreamAsync(deadline.Token);
         using var output = new FileStream(part, offset > 0 ? FileMode.Append : FileMode.Create);
         var buffer = new byte[128 * 1024];

@@ -14,14 +14,14 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
     {
         Version(version);
         using var gate = paths.Lock();
-        if (!File.Exists(SafePath(paths.Version(version), "ScreenDesk.exe")))
+        if (!File.Exists(paths.Program(version)))
             throw new FileNotFoundException("安装目录中没有主程序。");
         if (File.Exists(paths.State))
         {
             var state = State();
             if (state.Pending != null)
                 throw new InvalidOperationException("请等待当前更新完成。");
-            if (Version(state.Current) > Version(version) && File.Exists(SafePath(paths.Version(state.Current), "ScreenDesk.exe")))
+            if (Version(state.Current) > Version(version) && File.Exists(paths.Program(state.Current)))
                 return;
             Write(paths.State, new InstallState(version, state.Current == version ? state.Previous : state.Current), Json.InstallState);
         }
@@ -234,17 +234,18 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
     private Process Start(string version, bool startup, string? token = null, bool failure = false)
     {
         var directory = paths.Version(version);
-        var start = new ProcessStartInfo(SafePath(directory, "ScreenDesk.exe"))
+        var start = new ProcessStartInfo(paths.Program(version))
         {
             UseShellExecute = false, WorkingDirectory = directory
         };
         if (startup)
             start.ArgumentList.Add("--startup");
         foreach (var variable in new[] { "QT_QPA_PLATFORM", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
-                     "DESKTOOLS_READY_PATH", "DESKTOOLS_READY_TOKEN", "DESKTOOLS_UPDATE_FAILED" })
+                     "DESKTOOLS_READY_PATH", "DESKTOOLS_READY_TOKEN", "DESKTOOLS_UPDATE_FAILED", "DESKTOOLS_PORTABLE" })
             start.Environment.Remove(variable);
         start.Environment["DESKTOOLS_INSTALLED"] = "1";
-        start.Environment["DESKTOOLS_LAUNCHER_PATH"] = Path.Combine(paths.App, "Launcher.exe");
+        var launcher = Path.Combine(paths.App, "简助手.exe");
+        start.Environment["DESKTOOLS_LAUNCHER_PATH"] = File.Exists(launcher) ? launcher : Path.Combine(paths.App, "Launcher.exe");
         start.Environment["DESKTOOLS_RELEASE_HELPER"] = Path.Combine(paths.App, "UpdateHelper.exe");
         if (token != null)
         {
@@ -253,7 +254,7 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
         }
         if (failure)
             start.Environment["DESKTOOLS_UPDATE_FAILED"] = "1";
-        return Process.Start(start) ?? throw new InvalidOperationException("无法启动屏幕工具。");
+        return Process.Start(start) ?? throw new InvalidOperationException("无法启动简助手。");
     }
 
     private static bool ValidVersion(string root, PayloadFile[] files) =>

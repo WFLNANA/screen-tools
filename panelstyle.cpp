@@ -17,7 +17,9 @@ void setTheme(bool dark)
     pal.setColor(QPalette::Button, dark ? QColor("#414141") : QColor(Qt::white));
     pal.setColor(QPalette::Window, dark ? QColor("#202020") : QColor("#f4f9fd"));
     pal.setColor(QPalette::Highlight, dark ? QColor("#486288") : QColor("#336ade"));
+    pal.setColor(QPalette::Link, dark ? QColor("#a2c1ff") : QColor("#285cb3"));
     pal.setColor(QPalette::HighlightedText, Qt::white);
+    pal.setColor(QPalette::PlaceholderText, dark ? QColor("#c3c3c3") : QColor("#586570"));
     qApp->setPalette(pal);
     QApplication::setEffectEnabled(Qt::UI_AnimateCombo, false);
 }
@@ -164,6 +166,33 @@ QIcon icon(Glyph g, bool tile, QColor lineColor)
         p.drawLine(32, 39, 32, 11);
         p.drawPolyline(QPolygonF{{25, 18}, {32, 11}, {39, 18}});
     }
+    else if (g == Glyph::Search)
+    {
+        p.drawEllipse(QRectF(8, 8, 24, 24));
+        p.drawLine(29, 29, 40, 40);
+    }
+    else if (g == Glyph::Rename)
+    {
+        p.drawLine(8, 13, 28, 13);
+        p.drawLine(8, 23, 22, 23);
+        p.drawLine(8, 33, 16, 33);
+        p.drawPolygon(QPolygonF{{21, 34}, {35, 20}, {41, 26}, {27, 40}, {19, 42}});
+    }
+    else if (g == Glyph::Download)
+    {
+        p.drawLine(24, 8, 24, 30);
+        p.drawPolyline(QPolygonF{{16, 22}, {24, 30}, {32, 22}});
+        p.drawPolyline(QPolygonF{{9, 31}, {9, 39}, {39, 39}, {39, 31}});
+    }
+    else if (g == Glyph::Check)
+    {
+        p.drawPolyline(QPolygonF{{10, 25}, {20, 34}, {39, 15}});
+    }
+    else if (g == Glyph::Refresh)
+    {
+        p.drawArc(QRectF(9, 9, 30, 30), 35 * 16, 267 * 16);
+        p.drawPolyline(QPolygonF{{39, 9}, {39, 18}, {30, 18}});
+    }
     else if (g == Glyph::Activity)
     {
         p.drawRoundedRect(QRectF(5, 8, 38, 32), 5, 5);
@@ -285,6 +314,118 @@ QFrame *surfaceCard()
     return frame;
 }
 
+class SectionTabs final : public QTabBar
+{
+  protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        QTabBar::paintEvent(event);
+        if (!hasFocus() || !window()->testAttribute(Qt::WA_KeyboardFocusChange) || currentIndex() < 0)
+            return;
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(darkTheme() ? QColor(Qt::white) : palette().color(QPalette::WindowText),
+                            1, Qt::DotLine));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(tabRect(currentIndex()).adjusted(2, 2, -2, -4), 4, 4);
+    }
+};
+
+QTabBar *sectionTabs()
+{
+    auto *tabs = new SectionTabs;
+    tabs->setProperty("sectionTabs", true);
+    tabs->setExpanding(false);
+    tabs->setDrawBase(false);
+    tabs->setFocusPolicy(Qt::StrongFocus);
+    return tabs;
+}
+
+class ActivityIndicator final : public QWidget
+{
+  public:
+    ActivityIndicator()
+    {
+        setFixedSize(20, 20);
+        timer.setInterval(50);
+        connect(&timer, &QTimer::timeout, this, [this] {
+            if (!motionEnabled())
+            {
+                timer.stop();
+                return;
+            }
+            angle = (angle + 24) % 360;
+            update();
+        });
+    }
+
+  protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        if (motionEnabled())
+            timer.start();
+    }
+
+    void hideEvent(QHideEvent *event) override
+    {
+        timer.stop();
+        QWidget::hideEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const auto ring = QRectF(rect()).adjusted(3, 3, -3, -3);
+        auto ink = palette().color(QPalette::WindowText);
+        ink.setAlpha(50);
+        painter.setPen(QPen(ink, 2));
+        painter.drawEllipse(ring);
+        painter.setPen(QPen(palette().color(QPalette::Link), 2, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(ring, (90 - angle) * 16, 105 * 16);
+    }
+
+  private:
+    QTimer timer;
+    int angle = 0;
+};
+
+QWidget *activityIndicator()
+{
+    return new ActivityIndicator;
+}
+
+void styleDialog(QDialog &dialog)
+{
+    dialog.setStyleSheet(stylesheet());
+}
+
+void information(QWidget *parent, const QString &title, const QString &text, QMessageBox::Icon icon)
+{
+    QMessageBox box(icon, title, text, QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);
+    styleDialog(box);
+    auto *close = box.addButton("确定", QMessageBox::AcceptRole);
+    close->setObjectName("accent");
+    box.setDefaultButton(close);
+    box.setEscapeButton(close);
+    box.exec();
+}
+
+bool confirm(QWidget *parent, const QString &title, const QString &text, const QString &action)
+{
+    QMessageBox box(QMessageBox::Question, title, text, QMessageBox::NoButton, parent);
+    box.setTextFormat(Qt::PlainText);
+    styleDialog(box);
+    auto *accept = box.addButton(action, QMessageBox::AcceptRole);
+    auto *cancel = box.addButton("取消", QMessageBox::RejectRole);
+    accept->setObjectName("accent");
+    box.setDefaultButton(cancel);
+    box.setEscapeButton(cancel);
+    box.exec();
+    return box.clickedButton() == accept;
+}
 class RecordingAreaDiagram final : public QWidget
 {
     bool full;
@@ -707,14 +848,36 @@ QWidget#panel{color:#f4f4f4;background:transparent;border:0;}
 QFrame#sidebar,QFrame#panelBody{background:transparent;border:0;} QDialog{background:#242424;}
 QLabel{background:transparent;color:#f4f4f4;}
 QLabel#section,QLabel#cardName{font-size:15px;font-weight:600;} QLabel#featureName{font-size:20px;font-weight:650;}
-QLabel#muted,QLabel#pathLabel{font-size:13px;color:#c3c3c3;} QLabel#keycap{font-family:"Segoe UI";font-size:11px;color:#dadada;background:#444444;border-radius:8px;padding:3px 8px;}
+QLabel#muted,QLabel#pathLabel,QLabel#pluginActivityText{font-size:13px;color:#c3c3c3;} QLabel#keycap{font-family:"Segoe UI";font-size:11px;color:#dadada;background:#444444;border-radius:8px;padding:3px 8px;}
 QLabel#metricValue{font-family:"Segoe UI";font-size:34px;font-weight:700;}
 QLabel#speedValue{font-family:"Segoe UI";font-size:17px;font-weight:600;}
 QLabel#metricDetail{font-size:12px;color:#bdc9d7;}
 QPushButton{background:#414141;color:#f6f6f6;border:1px solid #525252;border-radius:9px;padding:6px 12px;min-height:19px;font-size:13px;}
  QPushButton:pressed{background:#323232;}
 QPushButton:focus,QToolButton:focus,QTimeEdit:focus{border:1px solid #94b9ff;} QPushButton:disabled{color:#9c9c9c;background:#363636;border-color:#454545;}
-QPushButton#accent{background:#3c68d8;color:white;border-color:#4c77e5;} QPushButton:checked{background:#34486c;color:white;border-color:#749ee0;}
+QPushButton#accent:enabled{background:#3c68d8;color:white;border-color:#4c77e5;} QPushButton:checked{background:#34486c;color:white;border-color:#749ee0;}
+QPushButton#accent:enabled:pressed{background:#3156b5;border-color:#4c77e5;}
+QPushButton#accent:enabled:focus{border-color:#94b9ff;}
+QLineEdit[searchField="true"]{background:palette(base);color:palette(text);border:1px solid #525252;border-radius:9px;padding:6px 10px;min-height:19px;font-size:13px;}
+QLineEdit[searchField="true"]:focus{border-color:#94b9ff;}
+QToolButton#pluginIcon{background:transparent;border:1px solid transparent;border-radius:12px;}
+QToolButton#pluginIcon:hover{background:#3b4658;}
+QToolButton#pluginIcon:pressed{background:#465676;}
+QToolButton#pluginIcon:focus{border:2px solid #94b9ff;}
+QFrame#pluginTile{background:#293543;border:1px solid #3b4b61;border-radius:16px;}
+QFrame#pluginTile[installed="true"]{background:#303e54;border-color:#566c8b;}
+QPushButton#pluginCardTarget{background:transparent;border:2px solid transparent;border-radius:16px;padding:0;min-height:0;}
+QPushButton#pluginCardTarget:hover{background:rgba(155,189,245,14);}
+QPushButton#pluginCardTarget:pressed{background:rgba(155,189,245,25);}
+QPushButton#pluginCardTarget:focus{border-color:#94b9ff;}
+QToolButton#pluginStateControl{background:#34445a;border:1px solid transparent;border-radius:10px;}
+QToolButton#pluginStateControl[accented="true"]{background:#384e70;border-color:#5877a1;}
+QToolButton#pluginStateControl:hover{background:#475f80;}
+QToolButton#pluginStateControl:pressed{background:#3d5272;}
+QToolButton#pluginStateControl:focus{border:2px solid #94b9ff;}
+QFrame#pluginDrawer{background:#252b35;border:1px solid #46566c;border-radius:14px;}
+QPushButton#pluginDrawerScrim,QPushButton#pluginDrawerScrim:hover,QPushButton#pluginDrawerScrim:pressed{background:rgba(19,23,31,110);border:0;border-radius:12px;}
+QPushButton[destructive="true"]{color:#ffd7d2;}
 QPushButton#toolCard{padding:0;border:0;background:rgba(57,68,84,154);border-radius:16px;}
 QPushButton#toolCard[tint="blue"]{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(45,71,111,162),stop:1 rgba(57,68,84,144));}
 QPushButton#toolCard[tint="violet"]{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(73,60,101,162),stop:1 rgba(57,68,84,144));}
@@ -736,10 +899,30 @@ QSlider::groove:horizontal{height:4px;background:#555;border-radius:2px;} QSlide
     if (!darkTheme())
         style += QStringLiteral(R"(
 QDialog{background:#f4f9fd;} QDialog#longShotPanel{background:transparent;}
-QLabel{color:#20252b;} QLabel#muted,QLabel#pathLabel{color:#586570;} QLabel#metricDetail{color:#5c6b7a;} QLabel#keycap{color:#4b5866;background:#ecf1f6;}
+QLabel{color:#20252b;} QLabel#muted,QLabel#pathLabel,QLabel#pluginActivityText{color:#586570;} QLabel#metricDetail{color:#5c6b7a;} QLabel#keycap{color:#4b5866;background:#ecf1f6;}
 QPushButton{background:#ffffff;color:#303943;border-color:#d4dfe7;} QPushButton:pressed{background:#e4edf7;}
 QPushButton:checked{background:#e1edff;color:#244f9c;border-color:#9bb8e9;} QPushButton:disabled{background:#eef2f5;color:#83909b;border-color:#dce2e6;}
-QPushButton#accent{background:#30353b;color:white;border-color:#30353b;}
+QPushButton#accent:enabled{background:#30353b;color:white;border-color:#30353b;}
+QPushButton#accent:enabled:pressed{background:#252a30;border-color:#30353b;}
+QPushButton#accent:enabled:focus{border-color:#487ac1;}
+QLineEdit[searchField="true"]{border-color:#d4dfe7;}
+QLineEdit[searchField="true"]:focus{border-color:#487ac1;}
+QToolButton#pluginIcon:hover{background:#e1edff;}
+QToolButton#pluginIcon:pressed{background:#cddffb;}
+QToolButton#pluginIcon:focus{border-color:#487ac1;}
+QFrame#pluginTile{background:#edf3fa;border-color:#d6e1ef;}
+QFrame#pluginTile[installed="true"]{background:#fbfdff;border-color:#c0d3eb;}
+QPushButton#pluginCardTarget:hover{background:rgba(74,123,198,13);}
+QPushButton#pluginCardTarget:pressed{background:rgba(74,123,198,24);}
+QPushButton#pluginCardTarget:focus{border-color:#487ac1;}
+QToolButton#pluginStateControl{background:#e5edf7;}
+QToolButton#pluginStateControl[accented="true"]{background:#e0ecff;border-color:#a1bce2;}
+QToolButton#pluginStateControl:hover{background:#d8e7fa;}
+QToolButton#pluginStateControl:pressed{background:#c6dbf5;}
+QToolButton#pluginStateControl:focus{border-color:#487ac1;}
+QFrame#pluginDrawer{background:#f6faff;border:1px solid #cfdae8;}
+QPushButton#pluginDrawerScrim,QPushButton#pluginDrawerScrim:hover,QPushButton#pluginDrawerScrim:pressed{background:rgba(33,54,81,62);border:0;}
+QPushButton[destructive="true"]{color:#9c3027;}
 QPushButton#toolCard,QFrame#whiteCard{background:rgba(255,255,255,136);border:0;} QPushButton#toolCard:focus{border:2px solid #487ac1;}
 QPushButton#toolCard[tint="blue"]{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(211,229,255,160),stop:1 rgba(255,255,255,138));}
 QPushButton#toolCard[tint="violet"]{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 rgba(229,221,251,160),stop:1 rgba(255,255,255,138));}
@@ -756,17 +939,17 @@ QScrollBar:vertical{background:transparent;} QScrollBar::handle:vertical{backgro
                              "solid #606060;border-radius:6px;padding:5px;}")
             : QStringLiteral("QKeySequenceEdit QLineEdit,QDateTimeEdit{background:#f8fbfd;color:#28313b;border:1px "
                              "solid #ccd7e1;border-radius:6px;padding:5px;}");
-    // Network navigation and data views use the same accent and foreground roles as the shell.
     const bool dark = darkTheme();
     style += QStringLiteral(R"(
-QTabBar#networkTabs::tab{background:transparent;color:%1;padding:7px 12px;border:1px solid transparent;border-bottom:3px solid transparent;}
-QTabBar#networkTabs::tab:selected{color:%2;border-bottom-color:%3;font-weight:600;}
-QTabBar#networkTabs::tab:hover{background:%4;}
-QTableWidget#dnsResults{background:transparent;border:0;color:%2;selection-color:%2;selection-background-color:%4;font-size:13px;}
-QTableWidget#dnsResults::item{padding:2px 6px;border:1px solid transparent;}
-QTableWidget#dnsResults::item:selected{background:%4;} QTableWidget#dnsResults::item:focus{border:1px solid %3;}
-QTableWidget#dnsResults QHeaderView{background:transparent;}
-QTableWidget#dnsResults QHeaderView::section{background:transparent;color:%1;border:0;padding:4px 6px;font-size:12px;font-weight:600;}
+QTabBar[sectionTabs="true"]::tab{background:transparent;color:%1;padding:7px 12px;border:1px solid transparent;border-bottom:3px solid transparent;}
+QTabBar[sectionTabs="true"]::tab:selected{color:%2;border-bottom-color:%3;font-weight:600;}
+QTabBar[sectionTabs="true"]::tab:hover{background:%4;}
+QTableWidget#dnsResults,QTableWidget#pluginResults{background:transparent;border:0;color:%2;selection-color:%2;selection-background-color:%4;font-size:13px;}
+QTableWidget#dnsResults::item,QTableWidget#pluginResults::item{padding:2px 6px;border:1px solid transparent;}
+QTableWidget#dnsResults::item:selected,QTableWidget#pluginResults::item:selected{background:%4;}
+QTableWidget#dnsResults::item:focus,QTableWidget#pluginResults::item:focus{border:1px solid %3;}
+QTableWidget#dnsResults QHeaderView,QTableWidget#pluginResults QHeaderView{background:transparent;}
+QTableWidget#dnsResults QHeaderView::section,QTableWidget#pluginResults QHeaderView::section{background:transparent;color:%1;border:0;padding:4px 6px;font-size:12px;font-weight:600;}
 )")
                  .arg(dark ? "#c3cfdd" : "#536374", dark ? "#f2f5fa" : "#202a35",
                       dark ? "#a2c1ff" : "#285cb3", dark ? "#364b67" : "#deebfc");

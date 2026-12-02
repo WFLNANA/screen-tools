@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 internal static class RenameFiles
@@ -30,12 +31,21 @@ internal static class RenameFiles
         list.Columns.Add("原文件名", 225);
         list.Columns.Add("新文件名", 225);
         list.Columns.Add("状态", 245);
-        var status = PluginWindow.Status("拖入文件，或点击「添加文件」。");
+        const string empty = "添加文件、选择目录，或将文件拖入此处。";
+        var status = PluginWindow.Status(empty);
         var prefix = new TextBox { Width = 110, AccessibleName = "文件名前缀" };
         var find = new TextBox { Width = 105, AccessibleName = "查找文本" };
         var replace = new TextBox { Width = 105, AccessibleName = "替换文本" };
         var tools = PluginWindow.Tools();
         var rules = PluginWindow.Tools();
+        var renaming = false;
+        var readingFolder = false;
+        var lastFolder = "";
+        Action<bool> setBusy = busy =>
+        {
+            tools.Enabled = rules.Enabled = !busy;
+            status.Busy = busy;
+        };
 
         Func<List<Rename>> preview = delegate
         {
@@ -73,12 +83,14 @@ internal static class RenameFiles
             }
             list.EndUpdate();
         };
-        Action redraw = () => { show(preview()); status.Text = files.Count + " 个文件"; };
-        Action<string[]> add = paths =>
+        Action redraw = () => { show(preview()); status.Text = files.Count == 0 ? empty : files.Count + " 个文件"; };
+        Func<string[], int> add = paths =>
         {
+            var previous = files.Count;
             foreach (var path in paths.Where(File.Exists))
                 files.Add(Path.GetFullPath(path));
             redraw();
+            return files.Count - previous;
         };
 
         tools.Controls.Add(PluginWindow.Button("添加文件", (sender, eventArgs) =>
@@ -87,8 +99,45 @@ internal static class RenameFiles
                 if (dialog.ShowDialog(form) == DialogResult.OK)
                     add(dialog.FileNames);
         }));
+        tools.Controls.Add(PluginWindow.Button("选择目录", async (sender, eventArgs) =>
+        {
+            string folder;
+            using (var dialog = new FolderBrowserDialog
+            {
+                Description = "选择要批量重命名的目录", SelectedPath = lastFolder, ShowNewFolderButton = false
+            })
+            {
+                if (dialog.ShowDialog(form) != DialogResult.OK)
+                    return;
+                folder = lastFolder = dialog.SelectedPath;
+            }
+            readingFolder = true;
+            setBusy(true);
+            status.Text = "正在读取目录…";
+            try
+            {
+                var paths = await Task.Run(() => Directory.GetFiles(folder));
+                if (form.IsDisposed)
+                    return;
+                if (paths.Length == 0)
+                    status.Text = "该目录下没有文件。";
+                else if (add(paths) == 0)
+                    status.Text = "该目录下的文件已在列表中。";
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                if (!form.IsDisposed)
+                    status.Text = "无法读取所选目录。";
+            }
+            finally
+            {
+                readingFolder = false;
+                if (!form.IsDisposed)
+                    setBusy(false);
+            }
+        }));
         tools.Controls.Add(PluginWindow.Button("清空", (sender, eventArgs) => { files.Clear(); redraw(); }));
-        tools.Controls.Add(PluginWindow.Button("执行重命名", (sender, eventArgs) =>
+        tools.Controls.Add(PluginWindow.Button("执行重命名", async (sender, eventArgs) =>
         {
             var rows = preview();
             var ready = rows.Count(row => row.Status == "待重命名");
@@ -97,25 +146,25 @@ internal static class RenameFiles
                 status.Text = "没有可以重命名的文件。";
                 return;
             }
-            if (MessageBox.Show(form, "确认修改 " + ready + " 个文件的名称？", form.Text,
-                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+            if (!PluginWindow.Confirm(form, "确认重命名", "修改 " + ready + " 个文件的名称？", "重命名"))
                 return;
-            var done = 0;
-            foreach (var row in rows.Where(item => item.Status == "待重命名"))
-                try
-                {
-                    File.Move(row.Source, row.Target);
-                    files.Remove(row.Source);
-                    row.Status = "已完成";
-                    done++;
-                }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-                {
-                    row.Status = "失败 · " + ex.Message;
-                }
-            show(rows);
-            status.Text = "完成 " + done + " 项，跳过或失败 " + (rows.Count - done) + " 项。";
-        }));
+            renaming = true;
+            setBusy(true);
+            status.Text = "正在重命名…";
+            try
+            {
+                var completed = await Task.Run(() => MoveFiles(rows));
+                foreach (var path in completed)
+                    files.Remove(path);
+                show(rows);
+                status.Text = "完成 " + completed.Count + " 项，跳过或失败 " + (rows.Count - completed.Count) + " 项。";
+            }
+            finally
+            {
+                renaming = false;
+                setBusy(false);
+            }
+        }, primary: true));
         foreach (var pair in new[] { Tuple.Create("前缀", prefix), Tuple.Create("查找", find), Tuple.Create("替换为", replace) })
         {
             rules.Controls.Add(new Label { Text = pair.Item1, AutoSize = true, Margin = new Padding(9, 8, 3, 3) });
@@ -124,15 +173,37 @@ internal static class RenameFiles
         }
         form.DragEnter += (sender, e) =>
         {
-            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            if (!renaming && !readingFolder && e.Data.GetDataPresent(DataFormats.FileDrop))
                 e.Effect = DragDropEffects.Copy;
         };
-        form.DragDrop += (sender, e) => add((string[])e.Data.GetData(DataFormats.FileDrop));
+        form.DragDrop += (sender, e) =>
+        {
+            if (!renaming && !readingFolder)
+                add((string[])e.Data.GetData(DataFormats.FileDrop));
+        };
+        form.FormClosing += (sender, e) => { if (renaming) e.Cancel = true; };
         form.Controls.Add(list);
         form.Controls.Add(status);
         form.Controls.Add(rules);
         form.Controls.Add(tools);
         return form;
+    }
+
+    private static List<string> MoveFiles(IEnumerable<Rename> rows)
+    {
+        var completed = new List<string>();
+        foreach (var row in rows.Where(item => item.Status == "待重命名"))
+            try
+            {
+                File.Move(row.Source, row.Target);
+                row.Status = "已完成";
+                completed.Add(row.Source);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                row.Status = "失败 · " + ex.Message;
+            }
+        return completed;
     }
 
     private static bool ValidName(string name)

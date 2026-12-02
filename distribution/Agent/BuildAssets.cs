@@ -46,7 +46,7 @@ internal static class BuildAssets
     }
 
     public static void Plugin(string stage, string repo, string id, string version, string entry,
-        string minHost, string? maxHost, string key)
+        string minHost, string? maxHost, string key, string? notes)
     {
         Id(id);
         Version(version);
@@ -70,7 +70,7 @@ internal static class BuildAssets
             File.Move(temporary, destination, overwrite: true);
         }
         finally { File.Delete(temporary); }
-        var release = new PluginRelease(id, version, entry, minHost, maxHost, files, Describe(destination, relative));
+        var release = new PluginRelease(id, version, entry, minHost, maxHost, files, Describe(destination, relative), Notes: notes);
         AtomicWrite(Path.Combine(folder, "manifest.json"), Sign(release, Json.PluginRelease, File.ReadAllText(key)));
     }
 

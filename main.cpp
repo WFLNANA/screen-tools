@@ -1,3 +1,4 @@
+#include "builtinplugins.h"
 #include "capture.h"
 #include "eyes.h"
 #include "networkpage.h"
@@ -386,6 +387,7 @@ class Panel final : public QWidget
             return;
         }
         QDialog dialog(this);
+        PanelStyle::styleDialog(dialog);
         dialog.setWindowTitle("恢复录像");
         dialog.setMinimumWidth(360);
         auto *layout = new QVBoxLayout(&dialog);
@@ -413,17 +415,17 @@ class Panel final : public QWidget
     {
         if (releases && releases->hasOpenPlugins())
         {
-            const QString text = "请先关闭插件窗口，再退出屏幕工具。";
+            const QString text = "请先关闭插件窗口，再退出简助手。";
             say(text);
             if (!isVisible())
-                tray.showMessage("屏幕工具", text);
+                tray.showMessage("简助手", text);
             return;
         }
         if (hud.preparing())
             hud.cancelPreparation();
         if (rec.busy())
         {
-            if (QMessageBox::question(this, "结束录制并退出", "保存当前录像后退出？") == QMessageBox::Yes)
+            if (PanelStyle::confirm(this, "结束录制并退出", "保存当前录像后退出？", "保存并退出"))
             {
                 quitting = true;
                 rec.stop();
@@ -438,18 +440,21 @@ class Panel final : public QWidget
     Panel() : tray(appIcon())
     {
         qApp->installEventFilter(new HoverTipFilter(this));
-        setWindowTitle("屏幕工具");
+        setWindowTitle("简助手");
         setWindowIcon(appIcon());
+        tray.setToolTip("简助手");
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinimizeButtonHint);
         setObjectName("panel");
         setStyleSheet(PanelStyle::stylesheet());
         constexpr int margin = PanelStyle::panelShadowMargin;
-        const QSize defaultSize(856 + 2 * margin, 526 + 2 * margin);
+        const QSize minimumSize(856 + 2 * margin, 556 + 2 * margin);
         PanelStyle::roundWindow(*this, 19);
-        setMinimumSize(defaultSize);
-        resize(defaultSize);
-        output = cfg.value("output", QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + "/屏幕工具")
-                     .toString();
+        setMinimumSize(minimumSize);
+        resize(minimumSize);
+        const auto movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
+        const auto legacyOutput = movies + "/屏幕工具";
+        const auto defaultOutput = QDir(legacyOutput).exists() ? legacyOutput : movies + "/简助手";
+        output = cfg.value("output", defaultOutput).toString();
         auto *shell = new QHBoxLayout(this);
         shell->setContentsMargins(margin, margin, margin, margin);
         shell->setSpacing(0);
@@ -772,7 +777,7 @@ class Panel final : public QWidget
             [this](QString msg) {
                 say(msg);
                 if (!isVisible())
-                    tray.showMessage("屏幕工具", msg);
+                    tray.showMessage("简助手", msg);
             });
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
@@ -784,7 +789,7 @@ class Panel final : public QWidget
             quitting = true;
             qApp->quit();
             return true;
-        }, [this](const QString &text) { tray.showMessage("屏幕工具", text); }, tabs);
+        }, [this](const QString &text) { tray.showMessage("简助手", text); }, tabs);
         tabs->addWidget(releases);
         releases->addAbout(settingsLayout);
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
@@ -890,7 +895,7 @@ class Panel final : public QWidget
             if (quitting)
             {
                 if (!msg.isEmpty())
-                    QMessageBox::information(this, "录制结果", msg.left(500));
+                    PanelStyle::information(this, "录制结果", msg.left(500));
                 qApp->quit();
             }
             else
@@ -1052,13 +1057,21 @@ int main(int argc, char **argv)
     QApplication a(argc, argv);
     a.setOrganizationName("DeskTools");
     a.setApplicationName("ScreenDesk");
+    a.setApplicationDisplayName("简助手");
     a.setApplicationVersion(QStringLiteral(DESKTOOLS_VERSION));
     a.setWindowIcon(appIcon());
+    a.setStyle("Fusion");
+    a.setFont(QFont("Microsoft YaHei UI", 10));
+    const auto arguments = a.arguments();
+    if (arguments.value(1) == "--builtin-plugin")
+        return runBuiltinPlugin(arguments.value(2), arguments.value(3) == "dark");
     a.setQuitOnLastWindowClosed(false);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DeskTools.ScreenDesk.5643");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
     {
-        HWND w = FindWindowW(nullptr, L"屏幕工具");
+        HWND w = FindWindowW(nullptr, L"简助手");
+        if (!w)
+            w = FindWindowW(nullptr, L"屏幕工具");
         if (w && !a.arguments().contains("--startup"))
         {
             DWORD processId = 0;
@@ -1074,8 +1087,8 @@ int main(int argc, char **argv)
                 CloseHandle(process);
                 if (other)
                 {
-                    QMessageBox::information(nullptr, "屏幕工具",
-                                             "另一版本正在运行。请先从系统托盘退出旧版，再打开此版本。");
+                    PanelStyle::information(nullptr, "简助手",
+                                            "另一版本正在运行。请先从系统托盘退出旧版，再打开此版本。");
                     CloseHandle(mutex);
                     return 0;
                 }
@@ -1086,8 +1099,6 @@ int main(int argc, char **argv)
         CloseHandle(mutex);
         return 0;
     }
-    a.setStyle("Fusion");
-    a.setFont(QFont("Microsoft YaHei UI", 10));
     QPalette palette = a.style()->standardPalette();
     palette.setColor(QPalette::Window, Qt::white);
     palette.setColor(QPalette::WindowText, QColor("#20283b"));

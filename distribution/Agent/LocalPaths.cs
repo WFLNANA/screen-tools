@@ -14,10 +14,20 @@ internal sealed class LocalPaths
     public string Ready => Path.Combine(App, "update-ready.json");
     public string Versions => Path.Combine(App, "versions");
     public string Version(string version) => SafePath(Versions, ReleaseIO.Version(version).ToString(3));
-    public LocalPaths(string app)
+    public LocalPaths(string app, bool portable)
     {
         App = Path.TrimEndingDirectorySeparator(Path.GetFullPath(app));
-        Root = Path.GetDirectoryName(App)!;
+        var local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskTools");
+        Root = portable ? Path.Combine(local, "Portable") :
+            string.Equals(App, Path.Combine(local, "App"), StringComparison.OrdinalIgnoreCase) ? local :
+            SafePath(App, "Data");
+    }
+
+    public string Program(string version)
+    {
+        var folder = Version(version);
+        var localized = SafePath(folder, "简助手.exe");
+        return File.Exists(localized) ? localized : SafePath(folder, "ScreenDesk.exe");
     }
 
     public IDisposable Lock()

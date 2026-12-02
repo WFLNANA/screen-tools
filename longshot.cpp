@@ -246,14 +246,14 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
 {
     if (!validLongShotRegion(region))
     {
-        QMessageBox::information(nullptr, "长截图", "请选择至少 40 × 80 像素且小于 4000 万像素的滚动内容区域。");
+        PanelStyle::information(nullptr, "长截图", "请选择至少 40 × 80 像素且小于 4000 万像素的滚动内容区域。");
         return;
     }
     const QImage first = frame.image.copy(region.translated(-frame.bounds.topLeft()));
     StitchedImage stitch(first);
     if (stitch.height() == 0)
     {
-        QMessageBox::warning(nullptr, "长截图", "内存不足，无法开始长截图。");
+        PanelStyle::information(nullptr, "长截图", "内存不足，无法开始长截图。", QMessageBox::Warning);
         return;
     }
     QDialog bar(nullptr, Qt::Tool | Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint);
@@ -518,7 +518,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
                 bar.accept();
                 return;
             }
-            QMessageBox::warning(&bar, "保存失败", file.errorString());
+            PanelStyle::information(&bar, "保存失败", file.errorString(), QMessageBox::Warning);
         }
         sample.start();
     };
