@@ -16,14 +16,14 @@ internal static class PluginWindow
     private static Color Accent => dark ? Color.FromArgb(60, 104, 216) : Color.FromArgb(48, 53, 59);
     private static Color FocusColor => dark ? Color.FromArgb(148, 185, 255) : Color.FromArgb(72, 122, 193);
 
-    internal static void Run(string id, string[] args, Func<Form> create)
+    internal static void Run(string id, string title, string[] args, Func<Form> create)
     {
         bool first;
         using (var instance = new Mutex(true, @"Local\DeskTools.Plugin." + id, out first))
         {
             if (!first)
             {
-                var window = FindWindow(null, id == "file-search" ? "文件快速搜索" : "批量重命名");
+                var window = FindWindow(null, title);
                 if (window != IntPtr.Zero)
                 {
                     ShowWindow(window, 9);
@@ -42,11 +42,6 @@ internal static class PluginWindow
             using (var form = create())
             {
                 ApplyTheme(form);
-                form.Controls.Add(new Label
-                {
-                    Text = form.Text, Dock = DockStyle.Top, Height = 34,
-                    Font = new Font(form.Font, FontStyle.Bold), ForeColor = Ink
-                });
                 Application.Run(form);
             }
         }
@@ -58,17 +53,37 @@ internal static class PluginWindow
         {
             Text = title, Font = new Font("Microsoft YaHei UI", 10), Size = new Size(780, 525),
             Icon = Icon.ExtractAssociatedIcon(typeof(PluginWindow).Assembly.Location),
+            ShowIcon = false,
+            SizeGripStyle = SizeGripStyle.Hide,
             Padding = new Padding(18, 14, 18, 14),
             MinimumSize = new Size(570, 400), StartPosition = FormStartPosition.CenterScreen
         };
     }
 
-    internal static FlowLayoutPanel Tools()
+    internal static FlowLayoutPanel Tools(Form form = null)
     {
-        return new FlowLayoutPanel
+        var row = new FlowLayoutPanel
         {
             Dock = DockStyle.Top, AutoSize = true, WrapContents = true, Padding = new Padding(0, 4, 0, 8)
         };
+        if (form == null)
+            return row;
+        if (form.Icon != null)
+        {
+            var image = form.Icon.ToBitmap();
+            var icon = new PictureBox
+            {
+                Image = image, Size = new Size(22, 22), SizeMode = PictureBoxSizeMode.Zoom,
+                Margin = new Padding(0, 9, 7, 0)
+            };
+            icon.Disposed += (sender, args) => image.Dispose();
+            row.Controls.Add(icon);
+        }
+        var font = new Font(form.Font, FontStyle.Bold);
+        var title = new Label { Text = form.Text, Font = font, AutoSize = true, Margin = new Padding(0, 11, 12, 0) };
+        title.Disposed += (sender, args) => font.Dispose();
+        row.Controls.Add(title);
+        return row;
     }
 
     internal static Button Button(string title, EventHandler action = null, bool primary = false)
@@ -113,9 +128,9 @@ internal static class PluginWindow
         }
     }
 
-    private static void ApplyTheme(Control control)
+    internal static void ApplyTheme(Control control)
     {
-        control.BackColor = control is TextBox || control is ListView ? Surface : Background;
+        control.BackColor = control is TextBox || control is ListView || control is ListBox ? Surface : Background;
         control.ForeColor = control is ActivityStatus ? Muted : Ink;
         if (control is TextBox)
             ((TextBox)control).BorderStyle = BorderStyle.FixedSingle;

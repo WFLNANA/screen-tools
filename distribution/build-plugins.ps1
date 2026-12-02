@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$ReleaseRepository,
     [Parameter(Mandatory)][string]$ArtifactKey,
+    [string]$QtRoot = $env:QT_ROOT,
     [string]$Version = '1.0.0',
     [string]$MinHost = '1.0.0',
     [string]$NotesFile,
@@ -11,6 +12,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $distribution = $PSScriptRoot
+$source = Split-Path $distribution
+if (!$QtRoot) { throw 'Provide the Qt MSVC x64 SDK through -QtRoot or QT_ROOT.' }
+. (Join-Path $source 'package/qt-runtime.ps1')
+$tools = Get-DeskToolsBuildTools
+$qtBuild = Join-Path $BuildDir 'qt'
+& $tools.CMake -S $source -B $qtBuild -G $tools.Generator -A x64 "-DCMAKE_PREFIX_PATH=$QtRoot" "-DDESKTOOLS_VERSION=$Version" -DDESK_BUILD_SEARCH_PLUGIN=ON
+if ($LASTEXITCODE) { throw 'Could not configure the file search plugin' }
+& $tools.CMake --build $qtBuild --config Release --target FileSearch --parallel 6
+if ($LASTEXITCODE) { throw 'Could not build the file search plugin' }
 $repo = [IO.Path]::GetFullPath($ReleaseRepository)
 $artifact = (Resolve-Path -LiteralPath $ArtifactKey).Path
 $agent = Join-Path $distribution 'Agent/Agent.csproj'
@@ -36,8 +46,18 @@ foreach ($plugin in @(@{Id='batch-rename'; Name='RenameFiles'}, @{Id='file-searc
     $directory = Join-Path $staging $plugin.Id
     $null = New-Item -ItemType Directory -Path $directory -Force
     $exe = Join-Path $directory ($plugin.Name + '.exe')
-    & $Dotnet $compiler /noconfig /nologo /nostdlib+ /optimize+ /target:winexe /platform:x64 "/out:$exe" "/win32icon:$icon" @references (Join-Path $distribution 'Plugins/PluginWindow.cs') (Join-Path $distribution ('Plugins/' + $plugin.Name + '.cs'))
-    if ($LASTEXITCODE) { throw "Could not build $($plugin.Id)" }
+    if ($plugin.Id -eq 'file-search') {
+        Copy-Item -LiteralPath (Join-Path $qtBuild 'Release/FileSearch.exe') -Destination $exe
+        Copy-DeskToolsQtRuntime $QtRoot $directory $tools.VisualStudio
+        $licenses = Join-Path $directory 'licenses'
+        $null = New-Item -ItemType Directory -Path $licenses
+        foreach ($file in 'LGPL-3.0.txt','GPL-3.0.txt') {
+            Copy-Item -LiteralPath (Join-Path $source "package/licenses/$file") -Destination $licenses
+        }
+    } else {
+        & $Dotnet $compiler /noconfig /nologo /nostdlib+ /optimize+ /target:winexe /platform:x64 "/out:$exe" "/win32icon:$icon" @references (Join-Path $distribution 'Plugins/PluginWindow.cs') (Join-Path $distribution 'Plugins/RenameFiles.cs')
+        if ($LASTEXITCODE) { throw "Could not build $($plugin.Id)" }
+    }
     if ($CertificateThumbprint) {
         if (!$SignTool) { throw 'SignTool is required with a signing certificate' }
         & $SignTool sign /sha1 $CertificateThumbprint /fd SHA256 /tr 'http://timestamp.digicert.com' /td SHA256 $exe

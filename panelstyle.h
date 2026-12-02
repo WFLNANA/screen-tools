@@ -45,6 +45,8 @@ QFrame *surfaceCard();
 inline constexpr QMargins cardShadowMargins{10, 10, 10, 13};
 constexpr int panelShadowMargin = 14;
 void roundWindow(QWidget &widget, int radius);
+void enablePanelResize(QWidget &widget);
+bool panelResizeEvent(QWidget &widget, void *message, qintptr *result);
 QScreen *controlScreen(const QWidget &trigger);
 QRect controlPopupBounds(const QWidget &anchor, QSize desired, const QScreen &screen);
 QComboBox *choiceBox();

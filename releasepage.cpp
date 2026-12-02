@@ -1045,7 +1045,7 @@ void ReleasePage::openPlugin(const QString &id, const QJsonObject &response)
     if (usesBuiltinPluginWindow(id, version))
     {
         process->setProgram(QCoreApplication::applicationFilePath());
-        process->setArguments({"--builtin-plugin", id, theme});
+        process->setArguments({"--builtin-plugin", id, theme, "--data-dir", response.value("dataDir").toString()});
     }
     else
     {

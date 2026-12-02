@@ -29,12 +29,14 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
   -ReleaseTrust C:\DeskToolsRelease\release-trust.json `
   -ArtifactKey C:\DeskToolsRelease\artifact.key.pem -NotesFile C:\DeskToolsRelease\notes.txt -Development
 
-./distribution/build-plugins.ps1 -Version 1.0.0 -MinHost 1.0.0 `
+./distribution/build-plugins.ps1 -QtRoot C:\Qt\6.8.3\msvc2022_64 -Version 1.2.0 -MinHost 1.0.0 `
   -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem `
   -NotesFile C:\DeskToolsRelease\plugin-notes.txt
 ```
 
 工具发布包 `DeskTools-<版本>-release.zip` 在后台「工具版本」上传。插件分别上传 `plugins/<ID>/<版本>/manifest.json` 和 `plugin.zip`，并创建同 ID 的插件目录条目。可以在不同的构建中复用同一个发布目录，使相同的更新对象只保存一次。已经验证的版本号对应固定构建，重发改动使用新版本号。
+
+文件快速搜索插件的 ZIP 包包含独立 Qt 运行时。早期的文件快速搜索安装包仍可在新版主程序中校验并打开，由主程序显示同一套搜索窗口。自动索引本地固定磁盘，默认跳过系统目录和常见开发依赖、缓存目录。自定义排除目录随插件数据保留。
 
 ## 独立后台部署
 
