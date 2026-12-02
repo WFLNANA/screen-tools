@@ -13,6 +13,7 @@ namespace DeskTools.Admin;
 public sealed class LoginModel(ReleaseStore store) : PageModel
 {
     public string? Error { get; private set; }
+    public string SubmittedUser { get; private set; } = "";
 
     public IActionResult OnGet() =>
         User.Identity?.IsAuthenticated == true ? RedirectToPage("/Index") : Page();
@@ -24,6 +25,7 @@ public sealed class LoginModel(ReleaseStore store) : PageModel
             Error = "请输入有效的账号和密码。";
             return Page();
         }
+        SubmittedUser = user;
         var account = store.Authenticate(user, password);
         if (account == null)
         {
