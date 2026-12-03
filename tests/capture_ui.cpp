@@ -425,7 +425,9 @@ int main(int argc, char **argv)
         PanelStyle::setTheme(true);
         RecordHud hud;
         bool started = false;
-        hud.prepare(region, false, false, [&](bool, bool) { started = true; }, [] {});
+        hud.prepare(region, false, false, [&](RecordingOptions settings) {
+            started = !settings.startAt.isValid() && settings.durationMs == 0;
+        }, [] {});
         wait(80);
         auto visibleInDesktopCapture = [](QWidget *widget) {
             DWORD affinity = WDA_NONE;
@@ -452,6 +454,8 @@ int main(int argc, char **argv)
         auto *badge = surface("recordPointerBadge");
         check(badge && badge->windowFlags().testFlag(Qt::WindowTransparentForInput), "recording pointer in preparation");
         check(visibleInDesktopCapture(badge), "preparation cursor indicator remains visible in desktop capture");
+        QCursor::setPos(a);
+        wait(80);
         auto startPos = badge->pos();
         QCursor::setPos(b);
         wait(80);
@@ -478,12 +482,37 @@ int main(int argc, char **argv)
         }
         hud.finish();
         check(!badge->isVisible(), "stop removes recording pointer");
-        hud.prepare(frame.bounds, false, false, [](bool, bool) {}, [] {});
+        hud.prepare(frame.bounds, false, false, [](RecordingOptions) {}, [] {});
         check(badge->isVisible() && visibleInDesktopCapture(badge) && visibleInDesktopCapture(&hud),
               "starting another preparation restores visibility to the controls and pointer");
         hud.cancelPreparation();
         check(!badge->isVisible(), "cancel removes recording pointer");
         PanelStyle::setTheme(false);
+        RecordingOptions confirmed;
+        hud.prepare(region, true, false, [&](RecordingOptions settings) { confirmed = settings; }, [] {});
+        const auto choices = hud.findChildren<QComboBox *>();
+        auto *date = hud.findChild<QDateTimeEdit *>();
+        auto *duration = hud.findChild<QSpinBox *>();
+        check(choices.size() == 2 && date && duration, "preparation offers start and duration settings");
+        check(!date->isVisible() && !duration->isVisible(), "default timing keeps extra fields collapsed");
+        choices[0]->setFocus();
+        QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+        QApplication::sendEvent(choices[0], &down);
+        choices[1]->setCurrentIndex(1);
+        check(date->isVisible() && duration->isVisible(), "scheduled start and a time limit reveal their editors");
+        date->setDateTime(QDateTime::currentDateTime().addSecs(-300));
+        button(&hud, "确认计划")->click();
+        check(hud.preparing() && hud.findChild<QLabel *>("recordingTimeError")->isVisible(),
+              "a past start stays in preparation and explains the field error");
+        date->setDateTime(QDateTime::currentDateTime().addSecs(120));
+        duration->setValue(3);
+        button(&hud, "确认计划")->click();
+        check(confirmed.startAt > QDateTime::currentDateTime() && confirmed.durationMs == 180000 && confirmed.speaker &&
+                  !hud.preparing() && !hud.isVisible() && !badge->isVisible(),
+              "confirming a future plan stores the settings and removes preparation overlays");
+        hud.beginScheduled(region, confirmed);
+        check(hud.isVisible() && !hud.preparing(), "scheduled recording enters the recording controls directly");
+        hud.finish();
     }
     auto select = [&](bool nativeDrag) {
         auto *w = surface("captureOverlay");

@@ -74,6 +74,51 @@ int main(int argc, char **argv)
         session.exec();
         if (saved.isEmpty())
             throw std::runtime_error(message.toStdString());
+        for (const bool withPause : {false, true})
+        {
+            Recorder limited;
+            QString timedFile;
+            QEventLoop timedSession;
+            QElapsedTimer sinceFirstFrame;
+            const qint64 limitMs = withPause ? 4200 : 2200;
+            qint64 elapsedWhilePaused = 0;
+            bool resumed = false, stayedPaused = false;
+            limited.status = [&](const QString &) {
+                if (!withPause || !limited.ready() || sinceFirstFrame.isValid())
+                    return;
+                sinceFirstFrame.start();
+                QTimer::singleShot(250, &limited, [&] {
+                    limited.setPaused(true);
+                    elapsedWhilePaused = limited.elapsedMs();
+                });
+                QTimer::singleShot(4650, &limited, [&] {
+                    stayedPaused = limited.paused() && limited.elapsedMs() == elapsedWhilePaused;
+                    resumed = true;
+                    limited.setPaused(false);
+                });
+            };
+            limited.done = [&](QString file, QString) {
+                timedFile = file;
+                timedSession.quit();
+            };
+            limited.start(sample, false, false, dir, {}, limitMs);
+            QTimer::singleShot(20000, &timedSession, &QEventLoop::quit);
+            timedSession.exec();
+            require(!withPause || (resumed && stayedPaused), "a paused recording holds its remaining time");
+            require(limited.automaticStop() && QFileInfo(timedFile).size() > 0,
+                    "a limited recording stops and exports automatically");
+            QProcess duration;
+            duration.start(QCoreApplication::applicationDirPath() + "/ffmpeg.exe",
+                {"-hide_banner", "-loglevel", "error", "-i", timedFile, "-map", "0:v:0", "-c", "copy", "-progress",
+                 "pipe:1", "-f", "null", "-"});
+            require(duration.waitForFinished(10000) && duration.exitCode() == 0, "read limited recording duration");
+            auto timestamps = QRegularExpression("out_time_us=([0-9]+)")
+                .globalMatch(QString::fromUtf8(duration.readAllStandardOutput()));
+            qint64 videoMs = 0;
+            while (timestamps.hasNext())
+                videoMs = timestamps.next().captured(1).toLongLong() / 1000;
+            require(videoMs >= limitMs - 250 && videoMs <= limitMs + 150, "export duration matches the limit");
+        }
         chart.hide();
         printf("PNG and silent recording OK: %s\n", qPrintable(saved));
         // Supply known synthetic stereo tracks to the same recovery and mixing path.

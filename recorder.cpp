@@ -1,5 +1,6 @@
 #include "recorder.h"
 #include "recordresolution.h"
+#include <limits>
 #include <stdexcept>
 #include <windows.h>
 
@@ -30,6 +31,9 @@ Recorder::Recorder(QObject *p) : QObject(p), ffmpeg(QCoreApplication::applicatio
         }
     });
     health->start(500);
+    durationTimer.setSingleShot(true);
+    durationTimer.setTimerType(Qt::PreciseTimer);
+    connect(&durationTimer, &QTimer::timeout, this, &Recorder::checkRecordingLimit);
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
         if (proc.state() != QProcess::NotRunning)
@@ -92,7 +96,8 @@ void Recorder::launch(QStringList args)
     proc.setWorkingDirectory(dir);
     proc.start();
 }
-void Recorder::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution)
+void Recorder::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution,
+                     qint64 durationMs)
 {
     if (live)
         return;
@@ -111,6 +116,9 @@ void Recorder::start(QRect r, bool speaker, bool mic, const QString &output, con
     speakerMuted = micMuted = includeAudio = false;
     warnings.clear();
     segments.clear();
+    recordingLimitMs = qMax(qint64(0), durationMs);
+    recordedMs = 0;
+    stoppedAtLimit = false;
     pauseRequested = resumePending = recovering = joining = stopping = false;
     startSegment();
 }
@@ -125,7 +133,7 @@ void Recorder::startSegment()
     tracks.clear();
     firstFrame = false;
     closingSegment = finishing = false;
-    qint64 origin = clock100ns();
+    segmentOrigin100ns = clock100ns();
     double utc = unixNow();
     info = {{"version", 1}, {"origin", utc}, {"videoOffset", 0}, {"output", outputName}};
     QJsonArray audio;
@@ -136,7 +144,7 @@ void Recorder::startSegment()
         QString file = i ? "mic.pcm" : "speaker.pcm";
         auto t = std::make_unique<AudioTrack>();
         t->setMuted(i ? micMuted : speakerMuted);
-        AudioFormat f = t->start(!i, dir + "/" + file, origin);
+        AudioFormat f = t->start(!i, dir + "/" + file, segmentOrigin100ns);
         if (!f.error.isEmpty())
         {
             warnings << (i ? "麦克风：" : "系统声音：") + f.error;
@@ -233,7 +241,8 @@ void Recorder::readLog()
             continue;
         // gdigrab time base is 1/1000000. Use integer PTS, as pts_time is rounded.
         double delta = match.captured(1).toLongLong() / 1000000. - info["origin"].toDouble();
-        if (delta >= 0 && delta < 60)
+        const bool validOffset = delta >= 0 && delta < 60;
+        if (validOffset)
             info["videoOffset"] = delta;
         try
         {
@@ -245,18 +254,45 @@ void Recorder::readLog()
         }
         firstFrame = true;
         if (!closingSegment)
+        {
             deadline.stop();
-        if (status && !closingSegment)
-            status("录制中" + (warnings.isEmpty() ? QString() : " · " + warnings.join("；")));
+            // FFmpeg can buffer early frames before reporting the first one.
+            if (validOffset)
+                recordedMs += qMax(qint64(0), (clock100ns() - segmentOrigin100ns) / 10000 - qRound64(delta * 1000));
+            activeTime.start();
+            checkRecordingLimit();
+            if (status && !stopping)
+                status("录制中" + (warnings.isEmpty() ? QString() : " · " + warnings.join("；")));
+        }
     }
     if (lines.size() > 10000)
         lines = lines.right(5000);
+}
+void Recorder::checkRecordingLimit()
+{
+    if (!recordingLimitMs || !activeTime.isValid() || !capturing())
+        return;
+    const auto remaining = recordingLimitMs - elapsedMs();
+    if (remaining > 0)
+    {
+        durationTimer.start(int(qMin(remaining, qint64(std::numeric_limits<int>::max()))));
+        return;
+    }
+    stoppedAtLimit = true;
+    stop();
+}
+void Recorder::stopRecordingClock()
+{
+    recordedMs = elapsedMs();
+    activeTime.invalidate();
+    durationTimer.stop();
 }
 void Recorder::stop()
 {
     if (!capturing())
         return;
     stopping = true;
+    stopRecordingClock();
     resumePending = false;
     if (status)
         status("正在保存录屏…");
@@ -277,6 +313,10 @@ void Recorder::setPaused(bool pause)
         return;
     if (pause && ready())
     {
+        checkRecordingLimit();
+        if (!capturing())
+            return;
+        stopRecordingClock();
         pauseRequested = true;
         closeSegment();
         if (status)
@@ -361,6 +401,8 @@ void Recorder::recover(QString session)
             segments.append(sessionRoot + "/" + sub);
     segmentIndex = 0;
     joining = finishing = stopping = pauseRequested = resumePending = false;
+    recordingLimitMs = recordedMs = 0;
+    stoppedAtLimit = false;
     recovering = true;
     live = true;
     warnings.clear();
@@ -448,8 +490,12 @@ void Recorder::joinSegments()
         end({}, "无法写入合并列表，可从面板恢复录像。");
         return;
     }
-    launch({"-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", "clips.txt", "-c", "copy",
-            "-movflags", "+faststart", "joined.mp4"});
+    QStringList args = {"-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "1", "-i", "clips.txt",
+                        "-c", "copy", "-movflags", "+faststart"};
+    if (stoppedAtLimit)
+        args << "-t" << QString::number(recordingLimitMs / 1000.0, 'f', 3);
+    args << "joined.mp4";
+    launch(args);
 }
 void Recorder::publish(QString file)
 {
@@ -523,12 +569,15 @@ void Recorder::mux()
     }
     else
         a << "-map" << "0:v:0" << "-an";
+    if (stoppedAtLimit && segments.size() == 1)
+        a << "-t" << QString::number(recordingLimitMs / 1000.0, 'f', 3);
     a << "-c:v" << "copy" << "-movflags" << "+faststart" << "export.mp4";
     launch(a);
 }
 void Recorder::end(QString path, QString msg)
 {
     deadline.stop();
+    stopRecordingClock();
     for (auto &t : tracks)
         t->stop();
     tracks.clear();

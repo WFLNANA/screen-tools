@@ -122,8 +122,19 @@ class NavigationButton final : public QToolButton
 
 class Panel final : public QWidget
 {
+    struct RecordingPlan
+    {
+        RecordingOptions options;
+        bool fullScreen;
+        QRect area;
+        QRegion selectedDisplays;
+        QString resolution, directory;
+    };
+
     RecordingClient rec;
     RecordHud hud;
+    std::optional<RecordingPlan> recordingPlan;
+    bool scheduledSession = false;
     Eyes eyes;
     QSettings cfg;
     QSystemTrayIcon tray;
@@ -142,11 +153,9 @@ class Panel final : public QWidget
     QFrame *timeRow = new QFrame;
     QLabel *docSample = new QLabel;
     QButtonGroup *levels = new QButtonGroup(this);
-    QPushButton *startArea = nullptr, *startFull = nullptr, *stop = nullptr, *openLast = nullptr;
+    QPushButton *startArea = nullptr, *startFull = nullptr, *stop = nullptr, *openLast = nullptr,
+                *cancelPlanButton = nullptr;
     QAction *stopAction = nullptr, *pauseAction = nullptr;
-    QElapsedTimer elapsed;
-    qint64 pausedTime = 0;
-    bool counting = false;
     QString output, last, statusText;
     int strength = 3;
     bool selecting = false, quitting = false, lastActive = false, greenActive = false, wasFull = false;
@@ -268,40 +277,115 @@ class Panel final : public QWidget
     }
     void recordingUI()
     {
-        bool busy = rec.busy();
-        startArea->setEnabled(!busy);
-        startFull->setEnabled(!busy);
-        resolution->setEnabled(!busy && !hud.preparing());
+        const bool busy = rec.busy(), pending = recordingPlan.has_value();
+        startArea->setEnabled(!busy && !pending);
+        startFull->setEnabled(!busy && !pending);
+        resolution->setEnabled(!busy && !pending && !hud.preparing());
         stop->setEnabled(rec.capturing());
         stop->setVisible(busy);
+        cancelPlanButton->setVisible(pending);
         stopAction->setEnabled(rec.capturing());
-        speaker->setEnabled(!busy);
-        mic->setEnabled(!busy);
-        pauseAction->setEnabled(rec.ready() || rec.paused());
+        speaker->setEnabled(!busy && !pending);
+        mic->setEnabled(!busy && !pending);
+        pauseAction->setEnabled(rec.capturing() && (rec.ready() || rec.paused()));
         pauseAction->setText(rec.paused() ? "继续录制" : "暂停录制");
-        bool running = rec.ready() && !rec.paused();
-        if (running && !counting)
-        {
-            elapsed.start();
-            counting = true;
-        }
-        if (!running && counting)
-        {
-            pausedTime += elapsed.elapsed();
-            counting = false;
-        }
-        QString value = statusText;
-        if (busy && (running || rec.paused()))
-        {
-            auto sec = (pausedTime + (counting ? elapsed.elapsed() : 0)) / 1000;
-            value += QString("   %1:%2").arg(sec / 60, 2, 10, QChar('0')).arg(sec % 60, 2, 10, QChar('0'));
-        }
+        QString value = pending ? planSummary() : statusText;
+        const auto clock = rec.capturing() ? rec.timeText() : QString();
+        hud.setRecordingTime(clock);
+        if (!clock.isEmpty())
+            value += "   " + clock;
         recordState->setText(value);
+    }
+    QString planSummary() const
+    {
+        const auto &plan = *recordingPlan;
+        const auto duration = plan.options.durationMs > 0
+            ? QString("%1 分钟").arg(plan.options.durationMs / 60000) : QStringLiteral("不限时长");
+        return QString("%1 开始 · %2 · %3").arg(plan.options.startAt.toLocalTime().toString("yyyy-MM-dd HH:mm"),
+            plan.fullScreen ? QStringLiteral("全屏") : QStringLiteral("选区"), duration);
+    }
+    void clearRecordingPlan(const QString &message, bool notify = false)
+    {
+        if (!recordingPlan)
+            return;
+        recordingPlan.reset();
+        statusText = message;
+        recordingUI();
+        if (notify)
+            tray.showMessage("定时录屏", message);
+    }
+    void startRecording(const RecordingPlan &plan, const QRect &area)
+    {
+        speaker->setChecked(plan.options.speaker);
+        mic->setChecked(plan.options.microphone);
+        rec.start(area, plan.options.speaker, plan.options.microphone, plan.directory, plan.resolution,
+                  plan.options.durationMs);
+        recordingUI();
+    }
+    void checkRecordingPlan(const QDateTime &now)
+    {
+        if (!recordingPlan || now < recordingPlan->options.startAt)
+            return;
+        if (sessionLocked || suspended)
+        {
+            clearRecordingPlan("计划未执行，电脑处于锁屏或睡眠状态。", true);
+            return;
+        }
+        if (recordingPlan->options.startAt.msecsTo(now) > 3000)
+        {
+            clearRecordingPlan("计划未执行，已错过开始时间。", true);
+            return;
+        }
+        if (selecting || rec.busy() || QApplication::activeModalWidget())
+        {
+            clearRecordingPlan("计划未执行，到点时简助手正在处理其他操作。", true);
+            return;
+        }
+        auto desktop = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+        wchar_t desktopName[32]{};
+        const bool desktopAvailable = desktop &&
+            GetUserObjectInformationW(desktop, UOI_NAME, desktopName, sizeof desktopName, nullptr) &&
+            _wcsicmp(desktopName, L"Default") == 0;
+        if (desktop)
+            CloseDesktop(desktop);
+        if (!desktopAvailable)
+        {
+            clearRecordingPlan("计划未执行，当前桌面不可录制。", true);
+            return;
+        }
+
+        QRegion displays;
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT rect, LPARAM data) -> BOOL {
+            auto &region = *reinterpret_cast<QRegion *>(data);
+            region += QRect(rect->left, rect->top, rect->right - rect->left, rect->bottom - rect->top);
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&displays));
+        const auto &pending = *recordingPlan;
+        if (displays.isEmpty() || (!pending.fullScreen && (displays & pending.area) != pending.selectedDisplays))
+        {
+            clearRecordingPlan("计划未执行，显示器布局已变化。", true);
+            return;
+        }
+        auto plan = std::move(*recordingPlan);
+        recordingPlan.reset();
+        const QRect area = plan.fullScreen ? displays.boundingRect() : plan.area;
+        scheduledSession = true;
+        const auto handle = reinterpret_cast<HWND>(winId());
+        if (!SetWindowDisplayAffinity(handle, 0x11) || QOperatingSystemVersion::current().microVersion() < 19041)
+            hide();
+        hud.beginScheduled(area, plan.options);
+        startRecording(plan, area);
     }
     void capture(bool record, bool full, bool scrolling = false)
     {
         if (selecting || rec.busy())
             return;
+        if (record && recordingPlan)
+        {
+            go(1);
+            showPanel();
+            return;
+        }
         selecting = true;
         auto clear = qScopeGuard([this] { selecting = false; });
         hud.cancelPreparation();
@@ -329,18 +413,26 @@ class Panel final : public QWidget
             return;
         const QRect region = *selected;
         const QString preset = resolution->currentData().toString();
+        QRegion selectedDisplays;
+        if (!full)
+            for (const auto &monitor : frame.monitors)
+                selectedDisplays += region.intersected(monitor.physical);
         DwmFlush();
         hud.prepare(
             region, speaker->isChecked(), mic->isChecked(),
-            [this, region, preset](bool system, bool microphone) {
-                guard([this, region, system, microphone, preset] {
-                    speaker->setChecked(system);
-                    mic->setChecked(microphone);
-                    pausedTime = 0;
-                    counting = false;
-                    rec.start(region, system, microphone, output, preset);
+            [this, region, preset, full, selectedDisplays, reopen](RecordingOptions options) {
+                RecordingPlan plan{options, full, region, selectedDisplays, preset, output};
+                if (options.startAt.isValid())
+                {
+                    recordingPlan = std::move(plan);
+                    go(1);
                     recordingUI();
-                });
+                    tray.showMessage("已安排定时录屏", planSummary());
+                    if (reopen)
+                        showPanel();
+                }
+                else
+                    guard([this, &plan] { startRecording(plan, plan.area); });
             },
             [this, reopen] {
                 recordingUI();
@@ -515,6 +607,12 @@ class Panel final : public QWidget
                 rec.stop();
             }
             return;
+        }
+        if (recordingPlan)
+        {
+            if (!PanelStyle::confirm(this, "退出简助手", "退出将取消等待中的录屏计划。", "取消计划并退出"))
+                return;
+            clearRecordingPlan("已取消录屏计划");
         }
         quitting = true;
         qApp->quit();
@@ -738,6 +836,7 @@ class Panel final : public QWidget
         current->addWidget(text("录制状态", "cardName"));
         current->addStretch();
         stop = button(current, "停止并保存", [this] { rec.stop(); });
+        cancelPlanButton = button(current, "取消计划", [this] { clearRecordingPlan("已取消录屏计划"); });
         recordState->setObjectName("featureName");
         files->addWidget(recordState, 1);
         auto *actions = row(files);
@@ -883,7 +982,7 @@ class Panel final : public QWidget
         tabs->addWidget(systemInfo);
         tabs->addWidget(new NetworkPage(tabs));
         releases = new ReleasePage(cfg, [this] {
-            if (rec.busy() || hud.preparing() || selecting || !releases->canRestart() ||
+            if (rec.busy() || hud.preparing() || recordingPlan || selecting || !releases->canRestart() ||
                 !ReleasePage::restartForUpdate())
                 return false;
             quitting = true;
@@ -952,6 +1051,10 @@ class Panel final : public QWidget
             trayAction(Glyph::EntireRecord, "全屏录制", this, [this] { guard([this] { capture(true, true); }); });
         auto *cancelRecordAction =
             trayAction(Glyph::Close, "取消录制准备", this, [this] { hud.cancelPreparation(); });
+        auto *planInfo = trayMenu.addAction(QString());
+        planInfo->setEnabled(false);
+        auto *cancelPlanAction = trayAction(Glyph::Close, "取消录屏计划", this,
+                                           [this] { clearRecordingPlan("已取消录屏计划", true); });
         pauseAction = trayAction(Glyph::Pause, "暂停录制", this, [this] { rec.setPaused(!rec.paused()); });
         stopAction = trayAction(Glyph::Stop, "停止并保存", this, [this] { rec.stop(); });
         trayAction(Glyph::Eye, "健康助手", this, [this] {
@@ -969,12 +1072,14 @@ class Panel final : public QWidget
             showPanel();
         });
         trayAction(Glyph::Exit, "退出", this, [this] { requestExit(); });
-        connect(&trayMenu, &QMenu::aboutToShow, this, [this, shotAction, recordAction, fullRecordAction, cancelRecordAction] {
+        connect(&trayMenu, &QMenu::aboutToShow, this,
+                [this, shotAction, recordAction, fullRecordAction, cancelRecordAction, planInfo, cancelPlanAction] {
             const bool busy = rec.busy(), preparing = hud.preparing(), available = !busy && !selecting;
+            const bool pending = recordingPlan.has_value();
             shotAction->setEnabled(available);
-            recordAction->setVisible(!busy);
+            recordAction->setVisible(!busy && !pending);
             recordAction->setEnabled(available);
-            fullRecordAction->setVisible(!busy);
+            fullRecordAction->setVisible(!busy && !pending);
             fullRecordAction->setEnabled(available);
             auto keyLabel = [this](QString text, int id) {
                 QString key = preferences->shortcutText(id);
@@ -984,6 +1089,10 @@ class Panel final : public QWidget
             recordAction->setText(preparing ? "区域录屏" : keyLabel("区域录屏", 2));
             cancelRecordAction->setVisible(preparing);
             cancelRecordAction->setText(keyLabel("取消录制准备", 2));
+            planInfo->setVisible(pending);
+            if (pending)
+                planInfo->setText(planSummary());
+            cancelPlanAction->setVisible(pending);
             stopAction->setText(keyLabel("停止并保存", 2));
             pauseAction->setVisible(busy);
             stopAction->setVisible(busy);
@@ -1005,6 +1114,7 @@ class Panel final : public QWidget
             recordingUI();
         };
         rec.done = [this](QString path, QString msg) {
+            const bool fromPlan = std::exchange(scheduledSession, false);
             hud.finish();
             SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), WDA_NONE);
             if (!path.isEmpty())
@@ -1023,6 +1133,10 @@ class Panel final : public QWidget
                 if (!msg.isEmpty())
                     PanelStyle::information(this, "录制结果", msg.left(500));
                 qApp->quit();
+            }
+            else if (rec.automaticStop() || (fromPlan && path.isEmpty()))
+            {
+                tray.showMessage("录屏", path.isEmpty() && !msg.isEmpty() ? msg.left(240) : statusText);
             }
             else
             {
@@ -1050,8 +1164,10 @@ class Panel final : public QWidget
         });
         preferences->restore();
         connect(&tick, &QTimer::timeout, this, [this] {
+            const auto now = QDateTime::currentDateTime();
+            checkRecordingPlan(now);
             recordingUI();
-            preferences->tick(QDateTime::currentDateTime());
+            preferences->tick(now);
             guard([this] { applyEyes(false); });
         });
         tick.start(1000);
@@ -1135,6 +1251,8 @@ class Panel final : public QWidget
             }
             else if (m->wParam == WTS_SESSION_UNLOCK)
             {
+                if (sessionLocked && recordingPlan && recordingPlan->options.startAt <= QDateTime::currentDateTime())
+                    clearRecordingPlan("计划未执行，开始时间已在锁屏期间错过。", true);
                 sessionLocked = false;
                 queueEyeRecovery();
             }
@@ -1144,6 +1262,9 @@ class Panel final : public QWidget
             if (m->wParam == PBT_APMSUSPEND || m->wParam == PBT_APMRESUMEAUTOMATIC ||
                 m->wParam == PBT_APMRESUMESUSPEND)
             {
+                if (suspended && m->wParam != PBT_APMSUSPEND && recordingPlan &&
+                    recordingPlan->options.startAt <= QDateTime::currentDateTime())
+                    clearRecordingPlan("计划未执行，开始时间已在睡眠期间错过。", true);
                 suspended = m->wParam == PBT_APMSUSPEND;
                 if (suspended)
                     eyeRecovery.stop();
