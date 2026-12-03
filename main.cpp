@@ -53,9 +53,9 @@ class HoverTipFilter final : public QObject
 {
   public:
     using QObject::QObject;
-    bool eventFilter(QObject *object, QEvent *event) override
+    bool eventFilter(QObject *, QEvent *event) override
     {
-        return event->type() == QEvent::ToolTip && object->objectName() != "lockWindow";
+        return event->type() == QEvent::ToolTip;
     }
 };
 
@@ -122,6 +122,16 @@ class NavigationButton final : public QPushButton
 
 class Panel final : public QWidget
 {
+    enum Page
+    {
+        CaptureTools,
+        Health,
+        Settings,
+        SystemInfo,
+        Network,
+        Plugins
+    };
+
     struct RecordingPlan
     {
         RecordingOptions options;
@@ -198,6 +208,14 @@ class Panel final : public QWidget
         else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(file.absoluteFilePath())))
             say("无法播放录像，请检查 Windows 的 MP4 默认应用设置。");
     }
+    void openOutputDirectory()
+    {
+        const QDir directory(output);
+        if (!directory.exists() && !QDir().mkpath(directory.absolutePath()))
+            say("无法创建保存目录，请检查目录权限或更改保存位置。");
+        else if (!QDesktopServices::openUrl(QUrl::fromLocalFile(directory.absolutePath())))
+            say("无法打开保存目录。");
+    }
     QPushButton *button(QBoxLayout *row, QString title, std::function<void()> fn, bool accent = false)
     {
         auto *b = new QPushButton(title);
@@ -240,7 +258,7 @@ class Panel final : public QWidget
         l->setSpacing(8);
         return l;
     }
-    void go(int index)
+    void go(Page index)
     {
         const bool changed = tabs->currentIndex() != index;
         tabs->setCurrentIndex(index);
@@ -388,7 +406,7 @@ class Panel final : public QWidget
         if (options.startAt.isValid())
         {
             recordingPlan = std::move(plan);
-            go(1);
+            go(CaptureTools);
             recordingUI();
             tray.showMessage("已安排定时录屏", planSummary());
             if (reopen)
@@ -403,7 +421,7 @@ class Panel final : public QWidget
             return;
         if (record && recordingPlan)
         {
-            go(1);
+            go(CaptureTools);
             showPanel();
             return;
         }
@@ -653,10 +671,12 @@ class Panel final : public QWidget
         auto *shell = new QVBoxLayout(this);
         shell->setContentsMargins(margin, margin, margin, margin);
         shell->setSpacing(0);
-        auto *titleBar = new PanelStyle::TitleBar(this, [this] {
+        const auto openFolderShortcut = [this] { guard([this] { openOutputDirectory(); }); };
+        const auto lockScreen = [this] {
             if (!LockWorkStation())
                 PanelStyle::information(this, "锁屏", "Windows 无法启动锁屏，请稍后重试。", QMessageBox::Warning);
-        });
+        };
+        auto *titleBar = new PanelStyle::TitleBar(this, lockScreen, openFolderShortcut);
         auto *brand = new QWidget;
         brand->setAttribute(Qt::WA_TransparentForMouseEvents);
         auto *brandRow = new QHBoxLayout(brand);
@@ -693,7 +713,7 @@ class Panel final : public QWidget
         auto *nav = new QVBoxLayout(navBody);
         nav->setContentsMargins(8, 8, 8, 14);
         nav->setSpacing(3);
-        auto navItem = [&](int index, Glyph graphic, QString title) {
+        auto navItem = [&](Page index, Glyph graphic, QString title) {
             auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
             b->setObjectName("navItem");
@@ -706,23 +726,13 @@ class Panel final : public QWidget
             navigation->addButton(b, index);
             nav->addWidget(b);
         };
-        navItem(0, Glyph::Toolbox, "工具箱");
-        navItem(1, Glyph::Video, "录屏");
-        navItem(2, Glyph::Eye, "健康助手");
-        navItem(4, Glyph::Activity, "系统信息");
-        navItem(5, Glyph::Network, "网络");
-        navItem(6, Glyph::Device, "插件中心");
+        navItem(CaptureTools, Glyph::Toolbox, "截图录屏");
+        navItem(Health, Glyph::Eye, "健康助手");
+        navItem(SystemInfo, Glyph::Activity, "系统信息");
+        navItem(Network, Glyph::Network, "网络");
+        navItem(Plugins, Glyph::Device, "插件中心");
         nav->addStretch();
-        navItem(3, Glyph::Settings, "设置");
-        QPushButton *folderShortcut = button(nav, "打开保存目录", [this] {
-            QDir().mkpath(output);
-            QDesktopServices::openUrl(QUrl::fromLocalFile(output));
-        });
-        folderShortcut->setObjectName("folderShortcut");
-        folderShortcut->setAccessibleName("打开保存目录");
-        folderShortcut->setText({});
-        folderShortcut->setIcon(PanelStyle::icon(Glyph::Folder, false, QColor("#d0d0d0")));
-        folderShortcut->setIconSize({22, 22});
+        navItem(Settings, Glyph::Settings, "设置");
         auto *body = new QFrame;
         body->setObjectName("panelBody");
         content->addWidget(body, 1);
@@ -749,70 +759,44 @@ class Panel final : public QWidget
         root->addWidget(updateNotice);
         updateNotice->hide();
         root->addWidget(tabs, 1);
-        connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(i); });
-        auto *home = page("工具箱");
+        connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
+        auto *home = page("截图录屏");
 
         auto *grid = new QGridLayout;
         grid->setSpacing(12);
         home->addLayout(grid, 1);
-        for (int r = 0; r < 4; ++r)
-            grid->setRowStretch(r, 1);
+        grid->setRowStretch(0, 1);
         grid->setColumnStretch(0, 1);
         grid->setColumnStretch(1, 1);
-        auto tile = [&](int i, Glyph glyph, QString name, QString detail, std::function<void()> fn) {
-            const QString key = i == 0 ? "Ctrl + Alt + A" : i == 1 ? "Ctrl + Alt + R" : "";
-            auto *b = PanelStyle::toolCard(glyph, name, detail, i < 2, key);
-            if (i < 2)
-                grid->addWidget(b, i * 2, 0, 2, 1);
-            else
-                grid->addWidget(b, i - 2, 1);
-            if (!key.isEmpty())
-                shortcutTiles.insert(i == 0 ? 1 : 2, b);
-            connect(b, &QPushButton::clicked, this, [this, fn] { guard(fn); });
+        auto tile = [&](Glyph glyph, const QString &name, const QString &detail, std::function<void()> action,
+                        int shortcut = 0) {
+            const QString key = shortcut == 1 ? "Ctrl + Alt + A" : shortcut == 2 ? "Ctrl + Alt + R" : "";
+            auto *b = PanelStyle::toolCard(glyph, name, detail, shortcut != 0, key);
+            if (shortcut)
+                shortcutTiles.insert(shortcut, b);
+            connect(b, &QPushButton::clicked, this, [this, action] { guard(action); });
+            return b;
         };
-        tile(0, Glyph::Screenshot, "截图", "框选、标注与复制", [this] { capture(false, false); });
-        tile(2, Glyph::Fullscreen, "截全屏", "一键截取全部屏幕", [this] { capture(false, true); });
-        tile(3, Glyph::LongShot, "长截图", "框选后上下滚动，自动拼接", [this] { capture(false, false, true); });
-        tile(1, Glyph::Video, "录屏", "录制选区画面与声音", [this] { capture(true, false); });
-        tile(4, Glyph::EntireRecord, "全屏录制", "直接录制整个桌面", [this] { capture(true, true); });
-        tile(5, Glyph::Eye, "健康助手", "护眼与定时关机", [this] { go(2); });
+        grid->addWidget(tile(Glyph::Screenshot, "区域截图", "框选、标注与复制", [this] { capture(false, false); }, 1),
+                        0, 0);
+        startArea = tile(Glyph::Video, "区域录制", "录制选区画面与声音", [this] { capture(true, false); }, 2);
+        grid->addWidget(startArea, 0, 1);
+        auto *moreShots = new QHBoxLayout;
+        moreShots->setSpacing(12);
+        moreShots->addWidget(tile(Glyph::Fullscreen, "全屏截图", "截取所有屏幕", [this] { capture(false, true); }), 1);
+        moreShots->addWidget(tile(Glyph::LongShot, "长截图", "滚动拼接长图", [this] { capture(false, false, true); }), 1);
+        grid->addLayout(moreShots, 1, 0);
+        startFull = tile(Glyph::EntireRecord, "全屏录制", "录制整个桌面", [this] { capture(true, true); });
+        grid->addWidget(startFull, 1, 1);
 
-        auto *saveBox = card(home);
-        auto *path = row(saveBox);
-        auto *folderMark = new QLabel;
-        folderMark->setPixmap(PanelStyle::icon(Glyph::Folder, false, QColor("#d0d0d0")).pixmap(20, 20));
-        path->addWidget(folderMark);
-        path->addWidget(text("保存位置", "cardName"));
-        where->setObjectName("pathLabel");
-        where->setPath(output);
-        path->addWidget(where, 1);
-        button(path, "更改", [this] {
-            if (rec.busy() || hud.preparing())
-            {
-                say("录制结束后可更改目录");
-                return;
-            }
-            auto dir = QFileDialog::getExistingDirectory(this, "选择保存目录", output);
-            if (!dir.isEmpty())
-            {
-                output = dir;
-                cfg.setValue("output", dir);
-                where->setPath(dir);
-            }
-        });
-        auto *v = page("录屏");
-        auto *modes = row(v);
-        startArea = PanelStyle::toolCard(Glyph::RegionRecord, "区域录制", "拖动选取录制区域", true);
-        modes->addWidget(startArea);
-        startFull = PanelStyle::toolCard(Glyph::EntireRecord, "全屏录制", "录制整个桌面", true);
-        modes->addWidget(startFull);
-        connect(startArea, &QPushButton::clicked, this, [this] { guard([this] { capture(true, false); }); });
-        connect(startFull, &QPushButton::clicked, this, [this] { guard([this] { capture(true, true); }); });
-        auto *video = card(v);
+        auto *details = row(home);
+        details->setSpacing(12);
+        auto *video = card(details);
+        video->addWidget(text("录制设置", "cardName"));
         auto *format = row(video);
         auto *labels = new QVBoxLayout;
         labels->setSpacing(3);
-        auto *resolutionLabel = text("录制分辨率", "section");
+        auto *resolutionLabel = text("分辨率", "section");
         resolutionLabel->setBuddy(resolution);
         labels->addWidget(resolutionLabel);
         auto *resolutionHint = text({});
@@ -828,7 +812,7 @@ class Panel final : public QWidget
             const auto bounds = recordResolution(resolution->currentData().toString()).limit;
             const auto hint = bounds.isEmpty() ? QStringLiteral("按录制区域的实际像素输出")
                 : QStringLiteral("最高 %1 × %2，较小选区保留原尺寸").arg(bounds.width()).arg(bounds.height());
-            resolutionHint->setText(hint);
+            resolutionHint->setText(bounds.isEmpty() ? QStringLiteral("按原尺寸录制") : QStringLiteral("超限时等比缩小"));
             resolution->setAccessibleDescription(hint);
         };
         describe();
@@ -837,19 +821,15 @@ class Panel final : public QWidget
             describe();
         });
         format->addWidget(resolution);
-        auto *details = row(v);
-        auto *audio = card(details);
-        audio->addWidget(text("音频来源", "section"));
-        audio->addStretch();
-        toggleRow(audio, "系统声音", speaker);
-        toggleRow(audio, "麦克风", mic);
+        toggleRow(video, "系统声音", speaker);
+        toggleRow(video, "麦克风", mic);
         speaker->setChecked(cfg.value("speaker", true).toBool());
         mic->setChecked(cfg.value("mic", false).toBool());
         connect(speaker, &QCheckBox::toggled, this, [this](bool x) { cfg.setValue("speaker", x); });
         connect(mic, &QCheckBox::toggled, this, [this](bool x) { cfg.setValue("mic", x); });
         auto *files = card(details);
-        details->setStretch(0, 2);
-        details->setStretch(1, 3);
+        details->setStretch(0, 1);
+        details->setStretch(1, 1);
 
         auto *current = row(files);
         recordState->setWordWrap(true);
@@ -867,8 +847,32 @@ class Panel final : public QWidget
         openLast->setEnabled(QFileInfo(last).isFile());
         button(actions, "恢复中断录像", [this] { recover(); });
         actions->addStretch();
-        v->setStretchFactor(modes, 3);
-        v->setStretchFactor(details, 2);
+
+        auto *saveBox = card(home);
+        auto *path = row(saveBox);
+        auto *folderMark = new QLabel;
+        folderMark->setPixmap(PanelStyle::icon(Glyph::Folder, false, QColor("#d0d0d0")).pixmap(20, 20));
+        path->addWidget(folderMark);
+        path->addWidget(text("保存位置", "cardName"));
+        where->setObjectName("pathLabel");
+        where->setPath(output);
+        path->addWidget(where, 1);
+        auto *openFolder = button(path, "打开", [this] { openOutputDirectory(); });
+        openFolder->setAccessibleName("打开保存目录");
+        button(path, "更改", [this] {
+            if (rec.busy() || hud.preparing())
+            {
+                say("录制结束后可更改目录");
+                return;
+            }
+            auto dir = QFileDialog::getExistingDirectory(this, "选择保存目录", output);
+            if (!dir.isEmpty())
+            {
+                output = dir;
+                cfg.setValue("output", dir);
+                where->setPath(dir);
+            }
+        });
         auto *healthLayout = page("健康助手");
         auto *outer = row(healthLayout);
         healthLayout->setStretchFactor(outer, 1);
@@ -970,7 +974,7 @@ class Panel final : public QWidget
         auto *settingsLayout = page("设置");
         preferences = new SettingsPage(
             settingsLayout, healthLayout, cfg, winId(), this,
-            [this, folderShortcut, titleBar] {
+            [this, titleBar] {
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
                 const QColor normal = PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69");
@@ -979,7 +983,6 @@ class Panel final : public QWidget
                 for (auto *a : trayMenu.actions())
                     if (a->property("deskGlyph").isValid())
                         a->setIcon(PanelStyle::icon(Glyph(a->property("deskGlyph").toInt()), false, normal));
-                folderShortcut->setIcon(PanelStyle::icon(Glyph::Folder, false, normal));
                 titleBar->refreshIcons();
                 update();
             },
@@ -1023,7 +1026,7 @@ class Panel final : public QWidget
                 updateMessage->setText(message);
                 updateLink->setText(action);
                 updateBanner->setAccessibleName(message + "，" + action);
-                if (updateMessage->isVisible() && tabs->currentIndex() != 3 &&
+                if (updateMessage->isVisible() && tabs->currentIndex() != Settings &&
                     !QApplication::activePopupWidget() && !QApplication::activeModalWidget())
                 {
                     QAccessibleEvent announcement(updateBanner, QAccessible::Alert);
@@ -1037,8 +1040,8 @@ class Panel final : public QWidget
         preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
                                                         TaskbarPosition position) {
             if (!enabled && tabs->currentWidget() == systemInfo)
-                go(0);
-            navigation->button(4)->setVisible(enabled);
+                go(CaptureTools);
+            navigation->button(SystemInfo)->setVisible(enabled);
             taskbarMetrics.setMetrics(enabled ? items : QList<TaskMetric>{}, rows, position);
             systemInfo->setSamplingEnabled(enabled);
         };
@@ -1049,7 +1052,7 @@ class Panel final : public QWidget
         notice->addWidget(note);
         root->addLayout(notice);
         say({});
-        go(0);
+        go(CaptureTools);
         trayMenu.setObjectName("trayMenu");
         PanelStyle::styleMenu(trayMenu);
         tray.setContextMenu(&trayMenu);
@@ -1059,8 +1062,8 @@ class Panel final : public QWidget
             action->setProperty("deskGlyph", int(glyph));
             return action;
         };
-        trayAction(Glyph::Panel, "打开工具箱", this, [this] {
-            go(0);
+        trayAction(Glyph::Panel, "打开截图录屏", this, [this] {
+            go(CaptureTools);
             showPanel();
         });
         trayMenu.addSeparator();
@@ -1079,17 +1082,17 @@ class Panel final : public QWidget
         pauseAction = trayAction(Glyph::Pause, "暂停录制", this, [this] { rec.setPaused(!rec.paused()); });
         stopAction = trayAction(Glyph::Stop, "停止并保存", this, [this] { rec.stop(); });
         trayAction(Glyph::Eye, "健康助手", this, [this] {
-            go(2);
+            go(Health);
             showPanel();
         });
         trayMenu.addSeparator();
         trayAction(Glyph::Device, "插件中心", this, [this] {
-            go(6);
+            go(Plugins);
             showPanel();
         });
-        trayAction(Glyph::Folder, "打开保存目录", folderShortcut, &QPushButton::click);
+        trayAction(Glyph::Folder, "打开保存目录", this, openFolderShortcut);
         trayAction(Glyph::Settings, "设置", this, [this] {
-            go(3);
+            go(Settings);
             showPanel();
         });
         trayAction(Glyph::Exit, "退出", this, [this] { requestExit(); });
@@ -1122,7 +1125,7 @@ class Panel final : public QWidget
             if (why == QSystemTrayIcon::Trigger || why == QSystemTrayIcon::DoubleClick)
             {
                 if (rec.capturing())
-                    go(1);
+                    go(CaptureTools);
                 showPanel();
             }
         });
@@ -1165,7 +1168,7 @@ class Panel final : public QWidget
             }
             else
             {
-                go(1);
+                go(CaptureTools);
                 showPanel();
             }
         };

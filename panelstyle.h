@@ -48,6 +48,7 @@ bool motionEnabled();
 void installHoverMotion();
 void styleTimeEditor(QDateTimeEdit *editor);
 void setTheme(bool dark);
+QString fieldStylesheet();
 QString stylesheet();
 void styleMenu(QMenu &menu);
 QFrame *surfaceCard();
@@ -70,7 +71,8 @@ bool confirm(QWidget *parent, const QString &title, const QString &text, const Q
 class TitleBar : public QWidget
 {
   public:
-    explicit TitleBar(QWidget *parent = nullptr, const std::function<void()> &lockScreen = {});
+    explicit TitleBar(QWidget *parent = nullptr, const std::function<void()> &lockScreen = {},
+                      const std::function<void()> &openFolder = {});
     void refreshIcons();
 
   protected:

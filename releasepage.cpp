@@ -179,10 +179,7 @@ class PluginIconTile final : public QWidget
             return;
         }
 
-        auto border = palette().color(QPalette::Link);
-        border.setAlpha(48);
         painter.fillPath(tile, palette().color(QPalette::AlternateBase));
-        painter.strokePath(tile, QPen(border));
         art.paint(&painter, iconRect.adjusted(7, 7, -7, -7));
     }
 
@@ -535,17 +532,17 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     auto *toolbar = new QHBoxLayout;
     toolbar->setSpacing(8);
     search = new QLineEdit;
-    search->setProperty("searchField", true);
+    search->setObjectName("pluginSearch");
     search->setPlaceholderText("搜索名称、分类或描述");
     search->setAccessibleName("搜索插件");
     search->setClearButtonEnabled(true);
-    search->setMinimumHeight(38);
     toolbar->addWidget(search, 1);
     catalogSpinner = PanelStyle::activityIndicator();
     catalogSpinner->hide();
     toolbar->addWidget(catalogSpinner);
     reload = actionButton("刷新目录");
-    reload->setMinimumSize(104, 38);
+    reload->setObjectName("pluginReload");
+    reload->setMinimumWidth(104);
     toolbar->addWidget(reload);
     controls->addLayout(toolbar);
     auto *find = new QShortcut(QKeySequence::Find, this);
@@ -955,20 +952,19 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     controls.canOpen = canOpen;
     controls.primary = actionButton({});
     controls.primary->setObjectName("pluginCardTarget");
-    controls.primary->setProperty("deskHoverDelegated", true);
     controls.primary->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     controls.primary->setAccessibleName((canOpen ? "打开 " : "查看详情 ") + name);
     layers->addWidget(controls.primary, 0, 0);
 
     auto *content = new QHBoxLayout;
-    content->setContentsMargins(6, 8, 8, 8);
-    content->setSpacing(4);
+    content->setContentsMargins(10, 8, 12, 8);
+    content->setSpacing(8);
     controls.icon = new PluginIconTile(plugin, installed, hasUpdate);
     content->addWidget(controls.icon, 0, Qt::AlignVCenter);
     content->addWidget(new PluginTitleLabel(name), 1);
     controls.details = actionButton("详情");
     controls.details->setObjectName("pluginDetail");
-    controls.details->setMinimumSize(44, 36);
+    controls.details->setMinimumWidth(48);
     controls.details->setAccessibleName("插件详情 " + name);
     content->addWidget(controls.details, 0, Qt::AlignVCenter);
     layers->addLayout(content, 0, 0);
