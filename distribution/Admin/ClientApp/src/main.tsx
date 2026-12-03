@@ -252,7 +252,7 @@ function Workspace({ session }: { session: Session }) {
     {data && missing ? <Modal title="找不到条目" description="该链接对应的插件或账号已不存在。" onClose={closeDialog}>
       <footer className="modal-footer"><button className="button secondary" onClick={closeDialog}>返回列表</button></footer>
     </Modal> : data && <>
-      {tab === 'catalog' && dialog === 'plugin' && <PluginDialog key={edit} plugin={plugin} close={closeDialog} run={run} />}
+      {tab === 'catalog' && dialog === 'plugin' && <PluginDialog key={plugin?.id ?? ''} plugin={plugin} close={closeDialog} run={run} />}
       {tab === 'catalog' && dialog === 'preview' && <PreviewDialog channel={channel} close={closeDialog} />}
       {scoped && dialog === 'upload' && <UploadDialog key={`${tab}/${pluginId}`} tools={tab === 'tool'} channel={channel}
         selected={selected} plugins={plugins} close={closeDialog} run={run} />}

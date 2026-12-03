@@ -103,7 +103,7 @@ public sealed partial class ReleaseStore
             .Select(release => new PluginVersion(release.Version, release.MinHost!, release.MaxHost, release.Size, release.Manifest, release.Notes))
             .ToArray();
         return new(plugin.Id, plugin.Name, plugin.Description, plugin.Category, plugin.Order, versions,
-            selection?.RollbackTo, selection?.RollbackFrom, plugin.Icon);
+            selection?.RollbackTo, selection?.RollbackFrom, plugin.Icon, plugin.IconColor, plugin.IconBackgroundColor);
     }
 
     private void Publish(string channel, ChannelState state)

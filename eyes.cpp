@@ -85,6 +85,10 @@ static bool decode(const QJsonValue &v, Ramp &r)
     memcpy(r.data(), b.data(), sizeof r);
     return true;
 }
+static bool validRamp(const Ramp &ramp)
+{
+    return ramp[255] != 0 && ramp[511] != 0 && ramp[767] != 0;
+}
 Eyes::Eyes()
 {
     QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
@@ -161,10 +165,19 @@ QString Eyes::green(bool on)
 {
     if (!on)
         return restore(false, true);
-    if (hasGreen())
-        return {};
     int idx = COLOR_WINDOW;
     COLORREF old = GetSysColor(idx), value = RGB(204, 232, 207);
+    if (hasGreen())
+    {
+        const auto entry = records.value("window").toObject();
+        if (old == DWORD(entry["new"].toInt()))
+            return {};
+        if (old == DWORD(entry["old"].toInt()))
+            return SetSysColors(1, &idx, &value) ? QString{} : QString("系统拒绝恢复豆沙绿底色。");
+        records.remove("window");
+        save();
+        return "检测到外部窗口底色变化，已停止调整。";
+    }
     records["window"] = QJsonObject{{"old", int(old)}, {"new", int(value)}};
     save();
     if (!SetSysColors(1, &idx, &value))
@@ -204,12 +217,23 @@ QString Eyes::gamma(int strength)
             errors << "显示器不支持读取曲线";
             continue;
         }
+        if (!validRamp(current))
+        {
+            errors << "显示器返回了无效曲线";
+            continue;
+        }
         base = current;
         auto previous = records.value(d.id).toObject();
         if (!previous.isEmpty())
         {
             Ramp owned{};
-            if (!decode(previous["new"], owned) || owned != current)
+            if (!decode(previous["old"], base))
+            {
+                errors << "原始曲线无效";
+                continue;
+            }
+            // Windows can restore the original curve when the display wakes up.
+            if (current != base && (!decode(previous["new"], owned) || owned != current))
             {
                 yielded.insert(d.id);
                 records.remove(d.id);
@@ -217,13 +241,8 @@ QString Eyes::gamma(int strength)
                 errors << "检测到外部调色，已停止接管该屏";
                 continue;
             }
-            if (!decode(previous["old"], base))
-            {
-                errors << "原始曲线无效";
-                continue;
-            }
         }
-        if (base[255] == 0 || base[511] == 0 || base[767] == 0)
+        if (!validRamp(base))
         {
             records.remove(d.id);
             save();
@@ -233,6 +252,11 @@ QString Eyes::gamma(int strength)
         target = base;
         for (int i = 0; i < 256; i++)
             target[512 + i] = WORD(qRound(base[512 + i] * (1. - 0.055 * qBound(1, strength, 5))));
+        if (!previous.isEmpty() && !previous.contains("prior") && current == target)
+        {
+            applied = true;
+            continue;
+        }
         records[d.id] = QJsonObject{{"old", encode(base)}, {"new", encode(target)}, {"prior", encode(current)}};
         save();
         Ramp after{};

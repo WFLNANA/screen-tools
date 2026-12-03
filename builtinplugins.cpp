@@ -43,12 +43,7 @@ class PluginPanel final : public QWidget
         constexpr int shadow = PanelStyle::panelShadowMargin;
         shell->setContentsMargins(shadow, shadow, shadow, shadow);
         shell->setSpacing(0);
-        auto *titleBar = new PanelStyle::TitleBar;
-        const QColor ink = PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69");
-        for (auto *button : titleBar->findChildren<QToolButton *>())
-            button->setIcon(PanelStyle::icon(button->objectName() == "closeWindow" ? Glyph::Close : Glyph::Minimize,
-                                             false, ink));
-        shell->addWidget(titleBar);
+        shell->addWidget(new PanelStyle::TitleBar);
         content = new QVBoxLayout;
         content->setContentsMargins(20, 0, 20, 4);
         content->setSpacing(12);

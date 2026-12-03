@@ -11,6 +11,7 @@ class Eyes
   public:
     Eyes();
     QString gamma(int strength);
+    void allowGammaRetry() { yielded.clear(); }
     QString green(bool enabled);
     QString reset()
     {

@@ -204,6 +204,18 @@ textarea { min-height: 86px; resize: vertical; }
 .modal-body fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 14px; min-width: 0; }
 .modal-footer { justify-content: flex-end; border-top: 1px solid var(--line); padding-block: 14px; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.plugin-color-field { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 8px; }
+.plugin-color-field input[type='color'] { padding: 5px; cursor: pointer; }
+.plugin-icon-preview { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+.plugin-icon-sample {
+  display: grid; place-items: center; width: 48px; height: 48px; border-radius: 12px;
+  background: #edf2f9; color: #285cb3;
+}
+.plugin-icon-sample img, .plugin-icon-mask { width: 34px; height: 34px; object-fit: contain; }
+.plugin-icon-mask { background: currentColor; mask: center / contain no-repeat; }
+@media (prefers-color-scheme: dark) {
+  .plugin-icon-sample { background: #384455; color: #a2c1ff; }
+}
 .modal-body fieldset .checkbox { display: flex; align-items: center; min-height: 44px; gap: 9px; }
 .checkbox input { accent-color: var(--green); width: 18px; height: 18px; margin: 0; }
 .password-field { display: flex; align-items: center; gap: 5px; }

@@ -22,6 +22,8 @@ internal static class AdminApi
         var secured = api.MapGroup("").RequireAuthorization();
         secured.MapPost("/logout", Logout);
         secured.MapGet("/workspace", Workspace);
+        secured.MapGet("/plugins/{id}/icon", (ReleaseStore store, string id) =>
+            store.PluginIconPath(id) is { } path ? Results.File(path, "image/png") : Results.NotFound());
         secured.MapGet("/catalog-preview", (ReleaseStore store, string? channel) => Results.Ok(
             store.Preview(Channel(channel)).Plugins.Where(item => item.Versions.Length > 0)
                 .Select(item => new { item.Id, item.Name, item.Description,
@@ -76,7 +78,7 @@ internal static class AdminApi
                 var plugins = store.Plugins();
                 var state = store.GetChannel(scope).State;
                 var listings = plugins.Select(item => new { item.Id, item.Name, item.Description, item.Category,
-                    item.Order, item.Visible, hasIcon = item.Icon != null,
+                    item.Order, item.Visible, hasIcon = item.Icon != null, item.IconColor, item.IconBackgroundColor,
                     latestVersion = state.Plugins.GetValueOrDefault(item.Id)?.Versions.MaxBy(ReleaseIO.Version) });
                 if (tab == "catalog")
                     return Results.Ok(new { plugins = listings });
@@ -151,7 +153,10 @@ internal static class AdminApi
                     var icon = form.Files.GetFile("icon");
                     using (var image = icon?.OpenReadStream())
                         store.SavePlugin(new(id, Field(form, "name"), Field(form, "description"), Field(form, "category"),
-                            order, Field(form, "visible") == "true"), image, icon?.Length ?? 0, create: edit.Length == 0);
+                            order, Field(form, "visible") == "true",
+                            IconColor: form.ContainsKey("iconColor") ? Field(form, "iconColor") : null,
+                            IconBackgroundColor: form.ContainsKey("iconBackgroundColor") ? Field(form, "iconBackgroundColor") : null),
+                            image, icon?.Length ?? 0, create: edit.Length == 0);
                     message = "目录草稿已保存。";
                     break;
                 case "tool-publish":

@@ -7,7 +7,7 @@ add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 add_compile_options(/utf-8 /EHsc)
 set(panel_sources panelstyle.cpp motion.cpp timepicker.cpp)
 qt_add_executable(ScreenDesk main.cpp systeminfopage.cpp systemsampler.cpp taskbarmetrics.cpp settingspage.cpp capture.cpp longshot.cpp scrollstitch.cpp eyes.cpp audio.cpp recorder.cpp worker.cpp recordhud.cpp ${panel_sources})
-target_link_libraries(ScreenDesk PRIVATE Qt6::Widgets pdh iphlpapi dwmapi ole32 oleaut32 uiautomationcore uuid ksuser gdi32 user32 advapi32 windowscodecs)
+target_link_libraries(ScreenDesk PRIVATE Qt6::Widgets pdh iphlpapi dwmapi ole32 oleaut32 uiautomationcore uuid ksuser gdi32 user32 advapi32 windowscodecs wtsapi32)
 
 set_target_properties(ScreenDesk PROPERTIES WIN32_EXECUTABLE TRUE)
 target_sources(ScreenDesk PRIVATE networkpage.cpp releasepage.cpp builtinplugins.cpp screenshotocr.cpp)
