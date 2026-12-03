@@ -1,6 +1,6 @@
+#include "worker.h"
 #include "recordclock.h"
 #include "recorder.h"
-#include "worker.h"
 #include <windows.h>
 
 static QByteArray message(QJsonObject o)

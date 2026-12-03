@@ -1,6 +1,6 @@
 #include "longshot.h"
 #include "scrollstitch.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include <atomic>
 #include <dwmapi.h>
 #include <limits>

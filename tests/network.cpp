@@ -1,5 +1,6 @@
-#include "networkpage.h"
-#include "panelstyle.h"
+#include "network/networkpage.h"
+#include "ui/panelstyle.h"
+#include <QFile>
 #include <cstdio>
 #include <stdexcept>
 
@@ -10,6 +11,15 @@ int main(int argc, char **argv)
     app.setApplicationName("NetworkPage");
     app.setStyle("Fusion");
     app.setFont(QFont("Microsoft YaHei UI", 10));
+    for (const auto *name : {":/network/networkprobe.ps1", ":/network/networkchange.ps1"})
+    {
+        QFile script(QString::fromLatin1(name));
+        if (!script.open(QIODevice::ReadOnly) || script.size() == 0)
+        {
+            fprintf(stderr, "missing embedded network script: %s\n", name);
+            return 1;
+        }
+    }
     NetworkPage page;
     page.setAttribute(Qt::WA_DontShowOnScreen);
     page.resize(648, 430);

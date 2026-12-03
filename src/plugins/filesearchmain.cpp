@@ -1,5 +1,5 @@
 #include "builtinplugins.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include <windows.h>
 
 int main(int argc, char **argv)

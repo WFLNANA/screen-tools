@@ -1,5 +1,5 @@
 #include "calendardata.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 
 #include <QCloseEvent>
 #include <QCommandLineParser>

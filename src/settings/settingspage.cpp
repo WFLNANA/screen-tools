@@ -1,5 +1,5 @@
 #include "settingspage.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include <optional>
 #include <windows.h>
 

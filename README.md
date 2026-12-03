@@ -73,6 +73,17 @@
 
 独立插件的接口规范、开发示例和预览联调步骤参见 [简助手插件开发规范与教程](docs/简助手插件开发规范与教程.md)。
 
+## 源码结构
+
+| 目录 | 职责 |
+| --- | --- |
+| `src/app` | 程序入口、主窗口和托盘 |
+| `src/capture`、`src/recording` | 截图与长图拼接、录屏与音频采集 |
+| `src/display`、`src/network`、`src/system` | 护眼、网络诊断与 DNS、系统采样与任务栏指标 |
+| `src/settings`、`src/plugins` | 设置、版本更新、插件中心和内置插件 |
+| `src/ui` | 共享界面样式、控件和动效 |
+| `tests`、`package`、`distribution` | 桌面测试、便携打包、发布工具和独立插件 |
+
 ## 从源码构建
 
 需要 Visual Studio 2022 x64 C++ 工具、Windows SDK、CMake、Qt 6.8.3 MSVC x64、Python 3、PowerShell 7，以及包含 gdigrab、libx264 和 AAC 的 FFmpeg。打包还需要 Windows .NET Framework 4.x 的 C# 编译器。

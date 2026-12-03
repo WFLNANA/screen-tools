@@ -1,5 +1,5 @@
 #include "builtinplugins.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include <QDesktopServices>
 #include <QDirIterator>
 #include <QDropEvent>

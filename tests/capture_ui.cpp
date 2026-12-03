@@ -1,8 +1,9 @@
-#include "capture.h"
-#include "panelstyle.h"
-#include "recordhud.h"
-#include "screenshotocr.h"
-#include "scrollstitch.h"
+#include "capture/capture.h"
+#include "capture/recordingregion.h"
+#include "ui/panelstyle.h"
+#include "recording/recordhud.h"
+#include "plugins/screenshotocr.h"
+#include "capture/scrollstitch.h"
 #include <QColorSpace>
 #include <QSaveFile>
 #include <algorithm>

@@ -3,6 +3,7 @@
 #include <QtCore>
 #include <functional>
 #include <memory>
+#include <vector>
 class Recorder : public QObject
 {
     QProcess proc;

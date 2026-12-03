@@ -1,5 +1,5 @@
 #include "recordhud.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include "recordclock.h"
 #include <dwmapi.h>
 #include <utility>

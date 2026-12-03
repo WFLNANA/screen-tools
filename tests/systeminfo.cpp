@@ -1,12 +1,13 @@
-#include "panelstyle.h"
-#include "systeminfopage.h"
-#include "systemsampler.h"
+#include "ui/panelstyle.h"
+#include "system/systemcharts.h"
+#include "system/systeminfopage.h"
+#include "system/systemsampler.h"
 #include <winsock2.h>
 #include <ws2ipdef.h>
 #include <iphlpapi.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include "../systeminfopage.cpp"
 
 static void check(bool condition, const char *message)
 {
@@ -28,9 +29,10 @@ static void waitFor(int ms)
 // over, even if the new sample arrives slightly later than the nominal tick.
 static void checkScrollingEdge()
 {
-    for (Signal signal : {Memory, Cpu, Gpu})
+    using SystemCharts::Signal;
+    for (Signal signal : {Signal::Memory, Signal::Cpu, Signal::Gpu})
     {
-        Sparkline chart(signal);
+        SystemCharts::Sparkline chart(signal);
         chart.resize(305, 64);
         for (int second = 0; second <= 30; ++second)
             chart.append(50, second * 1000);

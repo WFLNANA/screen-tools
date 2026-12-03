@@ -8,9 +8,14 @@ class SamplingThread;
 class QBoxLayout;
 class QLabel;
 class QPushButton;
+class QVariantAnimation;
+struct SystemSample;
+
+namespace SystemCharts
+{
 class LevelMeter;
 class Sparkline;
-class QVariantAnimation;
+}
 
 class SystemInfoPage final : public QScrollArea
 {
@@ -18,7 +23,7 @@ class SystemInfoPage final : public QScrollArea
     explicit SystemInfoPage(QWidget *parent);
     ~SystemInfoPage() override;
     void setSamplingEnabled(bool enabled);
-    std::function<void(const struct SystemSample &)> sampleReady;
+    std::function<void(const SystemSample &)> sampleReady;
 
   protected:
     void hideEvent(QHideEvent *event) override;
@@ -27,13 +32,13 @@ class SystemInfoPage final : public QScrollArea
   private:
     void syncSampling();
     void arrangeCards();
-    void display(const struct SystemSample &sample);
+    void display(const SystemSample &sample);
     QBoxLayout *metrics, *lower;
     QLabel *networkDetail;
     std::array<QLabel *, 3> readings, details;
-    std::array<LevelMeter *, 3> meters;
+    std::array<SystemCharts::LevelMeter *, 3> meters;
     std::array<QLabel *, 2> speeds;
-    std::array<Sparkline *, 5> charts;
+    std::array<SystemCharts::Sparkline *, 5> charts;
     SamplingThread *worker = nullptr;
     bool samplingEnabled = false, hasReading = false;
     quint64 samplingGeneration = 0;

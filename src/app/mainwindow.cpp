@@ -1,54 +1,29 @@
-#include "builtinplugins.h"
-#include "capture.h"
-#include "eyes.h"
-#include "networkpage.h"
-#include "panelstyle.h"
-#include "recordhud.h"
-#include "releasepage.h"
-#include "recordresolution.h"
-#include "settingspage.h"
-#include "systeminfopage.h"
-using PanelStyle::Glyph;
-#include "worker.h"
+#include "mainwindow.h"
+#include "capture/capture.h"
+#include "capture/recordingregion.h"
+#include "display/eyes.h"
+#include "network/networkpage.h"
+#include "plugins/releasepage.h"
+#include "recording/recordhud.h"
+#include "recording/recordresolution.h"
+#include "recording/worker.h"
+#include "settings/settingspage.h"
+#include "system/systeminfopage.h"
+#include "system/taskbarmetrics.h"
+#include "ui/panelstyle.h"
 #include <cstring>
-#include <dwmapi.h>
+#include <exception>
 #include <functional>
+#include <optional>
+#include <utility>
 #include <windows.h>
+#include <dwmapi.h>
 #include <wtsapi32.h>
 
-static UINT showPanelMessage()
+namespace
 {
-    static const UINT message = RegisterWindowMessageW(L"DeskTools.ScreenDesk.ShowPanel.5643");
-    return message;
-}
-static QIcon appIcon()
-{
-    QPixmap image(256, 256);
-    image.fill(Qt::transparent);
-    QPainter p(&image);
-    p.setRenderHint(QPainter::Antialiasing);
-    p.scale(4, 4);
-    QLinearGradient fill(6, 0, 58, 64);
-    fill.setColorAt(0, QColor("#548afa"));
-    fill.setColorAt(1, QColor("#2349c5"));
-    p.setPen(Qt::NoPen);
-    p.setBrush(fill);
-    p.drawRoundedRect(QRectF(2, 2, 60, 60), 17, 17);
-    p.setBrush(Qt::NoBrush);
-    p.setPen(QPen(Qt::white, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    QPainterPath corners;
-    for (QPointF point : {QPointF(16, 19), QPointF(48, 19), QPointF(16, 45), QPointF(48, 45)})
-    {
-        corners.moveTo(point + QPointF(point.x() < 32 ? 8 : -8, 0));
-        corners.lineTo(point);
-        corners.lineTo(point + QPointF(0, point.y() < 32 ? 8 : -8));
-    }
-    p.drawPath(corners);
-    p.setPen(Qt::NoPen);
-    p.setBrush(Qt::white);
-    p.drawEllipse(QPointF(32, 32), 5, 5);
-    return QIcon(image);
-}
+using PanelStyle::Glyph;
+
 class HoverTipFilter final : public QObject
 {
   public:
@@ -699,12 +674,139 @@ class Panel final : public QWidget
         qApp->quit();
     }
 
+    void setupTray(const std::function<void()> &openFolderShortcut)
+    {
+        trayMenu.setObjectName("trayMenu");
+        PanelStyle::styleMenu(trayMenu);
+        tray.setContextMenu(&trayMenu);
+        auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {
+            const QColor normal(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
+            auto *action = trayMenu.addAction(PanelStyle::icon(glyph, false, normal), title, target, handler);
+            action->setProperty("deskGlyph", int(glyph));
+            return action;
+        };
+        trayAction(Glyph::Panel, "打开截图录屏", this, [this] {
+            go(CaptureTools);
+            showPanel();
+        });
+        trayMenu.addSeparator();
+        auto *shotAction =
+            trayAction(Glyph::Screenshot, "区域截图", this, [this] { guard([this] { capture(false, false); }); });
+        auto *recordAction =
+            trayAction(Glyph::Video, "区域录屏", this, [this] { guard([this] { capture(true, false); }); });
+        auto *fullRecordAction =
+            trayAction(Glyph::EntireRecord, "全屏录制", this, [this] { guard([this] { capture(true, true); }); });
+        auto *cancelRecordAction =
+            trayAction(Glyph::Close, "取消录制准备", this, [this] { hud.cancelPreparation(); });
+        auto *planInfo = trayMenu.addAction(QString());
+        planInfo->setEnabled(false);
+        auto *cancelPlanAction = trayAction(Glyph::Close, "取消录屏计划", this,
+                                           [this] { clearRecordingPlan("已取消录屏计划", true); });
+        pauseAction = trayAction(Glyph::Pause, "暂停录制", this, [this] { rec.setPaused(!rec.paused()); });
+        stopAction = trayAction(Glyph::Stop, "停止并保存", this, [this] { rec.stop(); });
+        trayAction(Glyph::Eye, "健康助手", this, [this] {
+            go(Health);
+            showPanel();
+        });
+        trayMenu.addSeparator();
+        trayAction(Glyph::Device, "插件中心", this, [this] {
+            go(Plugins);
+            showPanel();
+        });
+        trayAction(Glyph::Folder, "打开保存目录", this, openFolderShortcut);
+        trayAction(Glyph::Settings, "设置", this, [this] {
+            go(Settings);
+            showPanel();
+        });
+        trayAction(Glyph::Exit, "退出", this, [this] { requestExit(); });
+        connect(&trayMenu, &QMenu::aboutToShow, this,
+                [this, shotAction, recordAction, fullRecordAction, cancelRecordAction, planInfo, cancelPlanAction] {
+            const bool busy = rec.busy(), preparing = hud.preparing(), available = !busy && !selecting;
+            const bool pending = recordingPlan.has_value();
+            shotAction->setEnabled(available);
+            recordAction->setVisible(!busy && !pending);
+            recordAction->setEnabled(available);
+            fullRecordAction->setVisible(!busy && !pending);
+            fullRecordAction->setEnabled(available);
+            auto keyLabel = [this](QString text, int id) {
+                QString key = preferences->shortcutText(id);
+                return key.isEmpty() ? text : text + "\t" + key;
+            };
+            shotAction->setText(keyLabel("区域截图", 1));
+            recordAction->setText(preparing ? "区域录屏" : keyLabel("区域录屏", 2));
+            cancelRecordAction->setVisible(preparing);
+            cancelRecordAction->setText(keyLabel("取消录制准备", 2));
+            planInfo->setVisible(pending);
+            if (pending)
+                planInfo->setText(planSummary());
+            cancelPlanAction->setVisible(pending);
+            stopAction->setText(keyLabel("停止并保存", 2));
+            pauseAction->setVisible(busy);
+            stopAction->setVisible(busy);
+        });
+        connect(&tray, &QSystemTrayIcon::activated, this, [this](auto why) {
+            if (why == QSystemTrayIcon::Trigger || why == QSystemTrayIcon::DoubleClick)
+            {
+                if (rec.capturing())
+                    go(CaptureTools);
+                showPanel();
+            }
+        });
+        tray.show();
+    }
+
+    void connectRecordingControls()
+    {
+        hud.sourcesChanged = [this](bool system, bool microphone) { rec.setSources(system, microphone); };
+        hud.togglePause = [this] { rec.setPaused(!rec.paused()); };
+        hud.stopRequested = [this] { rec.stop(); };
+        rec.status = [this](QString s) {
+            SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), 0x11);
+            hud.updateRecording(rec.ready(), rec.paused(), rec.capturing(), s);
+            if (s.contains("声源") || s.contains("系统声音：") || s.contains("麦克风："))
+                tray.showMessage("录屏声音", s);
+            statusText = s;
+            recordingUI();
+        };
+        rec.done = [this](QString path, QString msg) {
+            const bool fromPlan = std::exchange(scheduledSession, false);
+            hud.finish();
+            SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), WDA_NONE);
+            if (!path.isEmpty())
+            {
+                last = path;
+                cfg.setValue("last", path);
+                openLast->setEnabled(true);
+                statusText = "已保存  " + QFileInfo(path).fileName();
+            }
+            else
+                statusText = "录制未完成";
+            recordingUI();
+            say(msg.left(500));
+            if (quitting)
+            {
+                if (!msg.isEmpty())
+                    PanelStyle::information(this, "录制结果", msg.left(500));
+                qApp->quit();
+            }
+            else if (path.isEmpty() && (rec.automaticStop() || fromPlan))
+            {
+                tray.showMessage("录屏", msg.isEmpty() ? statusText : msg.left(240));
+            }
+            else
+            {
+                go(CaptureTools);
+                showPanel();
+            }
+        };
+    }
+
   public:
-    Panel() : tray(appIcon())
+    Panel() : tray(QApplication::windowIcon())
     {
         qApp->installEventFilter(new HoverTipFilter(this));
         setWindowTitle("简助手");
-        setWindowIcon(appIcon());
+        setWindowIcon(QApplication::windowIcon());
         tray.setToolTip("简助手");
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinimizeButtonHint);
         setObjectName("panel");
@@ -1112,125 +1214,8 @@ class Panel final : public QWidget
         root->addLayout(notice);
         say({});
         go(CaptureTools);
-        trayMenu.setObjectName("trayMenu");
-        PanelStyle::styleMenu(trayMenu);
-        tray.setContextMenu(&trayMenu);
-        auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {
-            const QColor normal(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
-            auto *action = trayMenu.addAction(PanelStyle::icon(glyph, false, normal), title, target, handler);
-            action->setProperty("deskGlyph", int(glyph));
-            return action;
-        };
-        trayAction(Glyph::Panel, "打开截图录屏", this, [this] {
-            go(CaptureTools);
-            showPanel();
-        });
-        trayMenu.addSeparator();
-        auto *shotAction =
-            trayAction(Glyph::Screenshot, "区域截图", this, [this] { guard([this] { capture(false, false); }); });
-        auto *recordAction =
-            trayAction(Glyph::Video, "区域录屏", this, [this] { guard([this] { capture(true, false); }); });
-        auto *fullRecordAction =
-            trayAction(Glyph::EntireRecord, "全屏录制", this, [this] { guard([this] { capture(true, true); }); });
-        auto *cancelRecordAction =
-            trayAction(Glyph::Close, "取消录制准备", this, [this] { hud.cancelPreparation(); });
-        auto *planInfo = trayMenu.addAction(QString());
-        planInfo->setEnabled(false);
-        auto *cancelPlanAction = trayAction(Glyph::Close, "取消录屏计划", this,
-                                           [this] { clearRecordingPlan("已取消录屏计划", true); });
-        pauseAction = trayAction(Glyph::Pause, "暂停录制", this, [this] { rec.setPaused(!rec.paused()); });
-        stopAction = trayAction(Glyph::Stop, "停止并保存", this, [this] { rec.stop(); });
-        trayAction(Glyph::Eye, "健康助手", this, [this] {
-            go(Health);
-            showPanel();
-        });
-        trayMenu.addSeparator();
-        trayAction(Glyph::Device, "插件中心", this, [this] {
-            go(Plugins);
-            showPanel();
-        });
-        trayAction(Glyph::Folder, "打开保存目录", this, openFolderShortcut);
-        trayAction(Glyph::Settings, "设置", this, [this] {
-            go(Settings);
-            showPanel();
-        });
-        trayAction(Glyph::Exit, "退出", this, [this] { requestExit(); });
-        connect(&trayMenu, &QMenu::aboutToShow, this,
-                [this, shotAction, recordAction, fullRecordAction, cancelRecordAction, planInfo, cancelPlanAction] {
-            const bool busy = rec.busy(), preparing = hud.preparing(), available = !busy && !selecting;
-            const bool pending = recordingPlan.has_value();
-            shotAction->setEnabled(available);
-            recordAction->setVisible(!busy && !pending);
-            recordAction->setEnabled(available);
-            fullRecordAction->setVisible(!busy && !pending);
-            fullRecordAction->setEnabled(available);
-            auto keyLabel = [this](QString text, int id) {
-                QString key = preferences->shortcutText(id);
-                return key.isEmpty() ? text : text + "\t" + key;
-            };
-            shotAction->setText(keyLabel("区域截图", 1));
-            recordAction->setText(preparing ? "区域录屏" : keyLabel("区域录屏", 2));
-            cancelRecordAction->setVisible(preparing);
-            cancelRecordAction->setText(keyLabel("取消录制准备", 2));
-            planInfo->setVisible(pending);
-            if (pending)
-                planInfo->setText(planSummary());
-            cancelPlanAction->setVisible(pending);
-            stopAction->setText(keyLabel("停止并保存", 2));
-            pauseAction->setVisible(busy);
-            stopAction->setVisible(busy);
-        });
-        connect(&tray, &QSystemTrayIcon::activated, this, [this](auto why) {
-            if (why == QSystemTrayIcon::Trigger || why == QSystemTrayIcon::DoubleClick)
-            {
-                if (rec.capturing())
-                    go(CaptureTools);
-                showPanel();
-            }
-        });
-        tray.show();
-        hud.sourcesChanged = [this](bool system, bool microphone) { rec.setSources(system, microphone); };
-        hud.togglePause = [this] { rec.setPaused(!rec.paused()); };
-        hud.stopRequested = [this] { rec.stop(); };
-        rec.status = [this](QString s) {
-            SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), 0x11);
-            hud.updateRecording(rec.ready(), rec.paused(), rec.capturing(), s);
-            if (s.contains("声源") || s.contains("系统声音：") || s.contains("麦克风："))
-                tray.showMessage("录屏声音", s);
-            statusText = s;
-            recordingUI();
-        };
-        rec.done = [this](QString path, QString msg) {
-            const bool fromPlan = std::exchange(scheduledSession, false);
-            hud.finish();
-            SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), WDA_NONE);
-            if (!path.isEmpty())
-            {
-                last = path;
-                cfg.setValue("last", path);
-                openLast->setEnabled(true);
-                statusText = "已保存  " + QFileInfo(path).fileName();
-            }
-            else
-                statusText = "录制未完成";
-            recordingUI();
-            say(msg.left(500));
-            if (quitting)
-            {
-                if (!msg.isEmpty())
-                    PanelStyle::information(this, "录制结果", msg.left(500));
-                qApp->quit();
-            }
-            else if (path.isEmpty() && (rec.automaticStop() || fromPlan))
-            {
-                tray.showMessage("录屏", msg.isEmpty() ? statusText : msg.left(240));
-            }
-            else
-            {
-                go(CaptureTools);
-                showPanel();
-            }
-        };
+        setupTray(openFolderShortcut);
+        connectRecordingControls();
         statusText = "等待录制";
         recordingUI();
         guard([this] {
@@ -1377,75 +1362,20 @@ class Panel final : public QWidget
         return PanelStyle::panelResizeEvent(*this, message, result) || QWidget::nativeEvent(kind, message, result);
     }
 };
-int main(int argc, char **argv)
+} // namespace
+
+int runMainWindow(QApplication &app, bool startup)
 {
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    if (argc == 2 && QByteArray(argv[1]) == "--record-worker")
-    {
-        QCoreApplication worker(argc, argv);
-        return recordingWorker(worker);
-    }
-    QApplication a(argc, argv);
-    a.setOrganizationName("DeskTools");
-    a.setApplicationName("ScreenDesk");
-    a.setApplicationDisplayName("简助手");
-    a.setApplicationVersion(QStringLiteral(DESKTOOLS_VERSION));
-    a.setWindowIcon(appIcon());
-    a.setStyle("Fusion");
-    a.setFont(QFont("Microsoft YaHei UI", 10));
-    const auto arguments = a.arguments();
-    if (arguments.value(1) == "--builtin-plugin")
-        return runBuiltinPlugin(arguments.value(2), arguments.value(3) == "dark",
-                                arguments.value(4) == "--data-dir" ? arguments.value(5) : QString{},
-                                arguments.value(6) == "--qinglan");
-    a.setQuitOnLastWindowClosed(false);
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DeskTools.ScreenDesk.5643");
-    if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
-    {
-        HWND w = FindWindowW(nullptr, L"简助手");
-        if (!w)
-            w = FindWindowW(nullptr, L"屏幕工具");
-        if (w && !a.arguments().contains("--startup"))
-        {
-            DWORD processId = 0;
-            GetWindowThreadProcessId(w, &processId);
-            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
-            if (process)
-            {
-                wchar_t path[32768];
-                DWORD length = 32768;
-                bool other = QueryFullProcessImageNameW(process, 0, path, &length) &&
-                             QString::compare(QDir::fromNativeSeparators(QString::fromWCharArray(path, int(length))),
-                                              QCoreApplication::applicationFilePath(), Qt::CaseInsensitive) != 0;
-                CloseHandle(process);
-                if (other)
-                {
-                    PanelStyle::information(nullptr, "简助手",
-                                            "另一版本正在运行。请先从系统托盘退出旧版，再打开此版本。");
-                    CloseHandle(mutex);
-                    return 0;
-                }
-            }
-            AllowSetForegroundWindow(processId);
-            PostMessageW(w, showPanelMessage(), 0, 0);
-        }
-        CloseHandle(mutex);
-        return 0;
-    }
-    QPalette palette = a.style()->standardPalette();
+    QPalette palette = app.style()->standardPalette();
     palette.setColor(QPalette::Window, Qt::white);
     palette.setColor(QPalette::WindowText, QColor("#20283b"));
     palette.setColor(QPalette::Base, Qt::white);
     palette.setColor(QPalette::Text, QColor("#20283b"));
     palette.setColor(QPalette::Highlight, QColor("#345fcd"));
-    a.setPalette(palette);
+    app.setPalette(palette);
     Panel panel;
-    panel.setObjectName("panel");
-    if (!a.arguments().contains("--startup") || !QSystemTrayIcon::isSystemTrayAvailable())
+    if (!startup || !QSystemTrayIcon::isSystemTrayAvailable())
         panel.show();
     QTimer::singleShot(0, &panel, &ReleasePage::acknowledgeStartup);
-    int r = a.exec();
-    if (mutex)
-        CloseHandle(mutex);
-    return r;
+    return app.exec();
 }

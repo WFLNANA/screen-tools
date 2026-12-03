@@ -1,5 +1,5 @@
 #include "screenshotocr.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include <QBuffer>
 #include <QFileInfo>
 #include <QThread>

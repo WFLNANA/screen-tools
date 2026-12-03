@@ -59,7 +59,7 @@ static BOOL setColor(int, const int *, const COLORREF *value)
 #define SetDeviceGammaRamp setRamp
 #define GetSysColor(...) mockWindowColor
 #define SetSysColors setColor
-#include "../eyes.cpp"
+#include "display/eyes.cpp"
 
 int main(int argc, char **argv)
 {

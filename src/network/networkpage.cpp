@@ -1,5 +1,5 @@
 #include "networkpage.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include <winsock2.h>
 #include <windows.h>
 #include <iphlpapi.h>
