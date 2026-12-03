@@ -800,9 +800,9 @@ bool usesBuiltinPluginWindow(const QString &id, const QString &version)
     return (id == "file-search" || id == "batch-rename") && (version == "1.0.0" || version == "1.0.1");
 }
 
-int runBuiltinPlugin(const QString &id, bool dark, const QString &dataDir)
+int runBuiltinPlugin(const QString &id, bool dark, const QString &dataDir, bool qinglan)
 {
-    PanelStyle::setTheme(dark);
+    PanelStyle::setTheme(dark, qinglan ? PanelStyle::Theme::Qinglan : PanelStyle::Theme::Classic);
     if (id == "file-search")
         return fileSearch(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
                                              "/DeskTools/Plugins/file-search/data" : dataDir);

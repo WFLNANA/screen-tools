@@ -1370,7 +1370,10 @@ void ReleasePage::openPlugin(const QString &id, const QJsonObject &response)
     if (usesBuiltinPluginWindow(id, version))
     {
         process->setProgram(QCoreApplication::applicationFilePath());
-        process->setArguments({"--builtin-plugin", id, theme, "--data-dir", response.value("dataDir").toString()});
+        QStringList args{"--builtin-plugin", id, theme, "--data-dir", response.value("dataDir").toString()};
+        if (PanelStyle::qinglanTheme())
+            args.append("--qinglan");
+        process->setArguments(args);
     }
     else
     {

@@ -25,6 +25,7 @@ class RecordHud final : public QWidget
     bool preparing() const;
     void updateRecording(bool ready, bool paused, bool canStop, const QString &message);
     void setRecordingTime(const QString &value);
+    void refreshTheme();
     void finish();
     std::function<void()> togglePause, stopRequested;
     std::function<void(bool, bool)> sourcesChanged;

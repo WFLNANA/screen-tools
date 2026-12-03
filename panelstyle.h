@@ -4,6 +4,7 @@
 
 namespace PanelStyle
 {
+enum class Theme { Classic, Qinglan };
 enum class Glyph
 {
     Toolbox,
@@ -44,10 +45,12 @@ QIcon icon(Glyph glyph, bool tile = false, QColor ink = {}, QColor background = 
 QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut = {});
 QCheckBox *toggle(const QString &name);
 bool darkTheme();
+bool qinglanTheme();
 bool motionEnabled();
 void installHoverMotion();
 void styleTimeEditor(QDateTimeEdit *editor);
-void setTheme(bool dark);
+void setTheme(bool dark, Theme theme = Theme::Classic);
+void setQinglanOpacity(int percent);
 QString fieldStylesheet();
 QString stylesheet();
 void styleMenu(QMenu &menu);

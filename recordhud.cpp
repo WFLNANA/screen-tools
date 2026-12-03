@@ -19,6 +19,8 @@ enum class HudIcon
 };
 const char *hudAccent(bool dark)
 {
+    if (PanelStyle::qinglanTheme())
+        return dark ? "#c4b7ff" : "#5944c3";
     return dark ? "#a8caff" : "#285bb0";
 }
 class CountdownNumber final : public QLabel
@@ -362,6 +364,7 @@ void RecordHud::showControls(bool preparation)
 void RecordHud::styleControls()
 {
     const bool dark = PanelStyle::darkTheme();
+    const bool qinglan = PanelStyle::qinglanTheme();
     setStyleSheet(PanelStyle::fieldStylesheet() + QString(
         "QFrame#recordingSurface{background:%1;border:1px solid %2;border-radius:12px;}"
         "QFrame#recordingDivider{background:%2;}"
@@ -392,9 +395,27 @@ void RecordHud::styleControls()
         "QFrame[recordingTimingMode=true] QRadioButton::indicator{width:8px;height:8px;background:%4;border:0;border-radius:4px;}"
         "QFrame[recordingTimingMode=true] QRadioButton::indicator:checked{background:%7;}"
         "QSpinBox{padding:0 10px;}")
-        .arg(dark ? "#222c3b" : "#f9fbfe", dark ? "#46566e" : "#c4d2e4", dark ? "#e8edf6" : "#25364a",
+        .arg(qinglan ? (dark ? "rgba(36,44,73,244)" : "rgba(245,247,255,244)") : dark ? "#222c3b" : "#f9fbfe",
+             qinglan ? (dark ? "#66749d" : "#ffffff") : dark ? "#46566e" : "#c4d2e4",
+             qinglan ? "palette(text)" : dark ? "#e8edf6" : "#25364a",
              dark ? "#aab6c7" : "#5f7088", dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
-             hudAccent(dark), dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244"));
+             hudAccent(dark), dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244")
+        + (qinglan ? QStringLiteral(
+            "QPushButton#startRecording{background:#5944c3;}"
+            "QPushButton#startRecording:hover{background:#503ab5;}"
+            "QPushButton#startRecording:pressed{background:#473399;}"
+            "QPushButton:enabled:hover,QPushButton:checked{background:palette(midlight);}") : QString{}));
+}
+void RecordHud::refreshTheme()
+{
+    if (stage == Stage::Idle)
+        return;
+    styleControls();
+    speaker->setIcon(hudIcon(HudIcon::Sound, speaker->isChecked()));
+    mic->setIcon(hudIcon(HudIcon::Mic, mic->isChecked()));
+    pause->setIcon(hudIcon(pause->text() == QStringLiteral("继续") ? HudIcon::Continue : HudIcon::Pause));
+    stop->setIcon(hudIcon(HudIcon::Stop));
+    update();
 }
 void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::function<void(RecordingOptions)> callback,
                         std::function<void()> onCancel, QSize outputSize, bool fullScreen,

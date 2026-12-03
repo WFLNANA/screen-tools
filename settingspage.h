@@ -12,7 +12,9 @@ class SettingsPage final : public QObject
     std::array<QKeySequence, 2> sequences;
     std::array<QPushButton *, 2> editors{};
     int listening = -1;
-    QComboBox *theme, *repeat, *shutdownMode;
+    QButtonGroup *themeStyle, *colorMode;
+    QComboBox *repeat, *shutdownMode;
+    QWidget *opacityRow;
     QCheckBox *startup;
     QCheckBox *monitor;
     QComboBox *taskbarRows;

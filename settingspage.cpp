@@ -1,5 +1,6 @@
 #include "settingspage.h"
 #include "panelstyle.h"
+#include <optional>
 #include <windows.h>
 
 namespace
@@ -47,6 +48,123 @@ QKeySequence defaultKey(int i)
 {
     return QKeySequence(i ? "Ctrl+Alt+R" : "Ctrl+Alt+A");
 }
+
+class AppearanceOption final : public QRadioButton
+{
+    const std::optional<PanelStyle::Theme> previewTheme;
+
+    void paintPreview(QPainter &p, const QRectF &box) const
+    {
+        const bool dark = PanelStyle::darkTheme();
+        const bool qinglan = *previewTheme == PanelStyle::Theme::Qinglan;
+        const QColor surface(dark ? (qinglan ? "#222a46" : "#292f38") : (qinglan ? "#e7ecff" : "#e7f0fa"));
+        const QColor sidebar(dark ? (qinglan ? "#1b213b" : "#222831") : (qinglan ? "#f3f5ff" : "#f4f9fd"));
+        const QColor card(dark ? (qinglan ? "#38416a" : "#404d60") : "#ffffff");
+        const QColor accent(dark ? (qinglan ? "#a58af7" : "#8ab2f3") : (qinglan ? "#7356d6" : "#4276cf"));
+        p.setPen(Qt::NoPen);
+        p.setBrush(surface);
+        p.drawRoundedRect(box, 7, 7);
+        const QRectF rail(box.left() + 4, box.top() + 4, box.width() * .20, box.height() - 8);
+        p.setBrush(sidebar);
+        p.drawRoundedRect(rail, 4, 4);
+        p.setBrush(accent);
+        p.drawRoundedRect(QRectF(rail.left() + 4, rail.top() + 5, rail.width() - 8, 5), 2, 2);
+        p.setBrush(card);
+        p.drawRoundedRect(QRectF(rail.left() + 4, rail.top() + 15, rail.width() - 8, 4), 2, 2);
+        p.drawRoundedRect(QRectF(rail.left() + 4, rail.top() + 24, rail.width() - 8, 4), 2, 2);
+
+        const QRectF header(rail.right() + 5, box.top() + 4, box.right() - rail.right() - 9, 23);
+        p.drawRoundedRect(header, 4, 4);
+        if (qinglan)
+        {
+            static const QPixmap landscape(":/themes/qinglan-banner.png");
+            if (!landscape.isNull())
+            {
+                QPainterPath clip;
+                clip.addRoundedRect(header, 4, 4);
+                p.save();
+                p.setClipPath(clip);
+                p.drawPixmap(header, landscape, QRectF(landscape.rect()));
+                if (dark)
+                    p.fillRect(header, QColor(33, 43, 89, 130));
+                p.restore();
+            }
+        }
+        const qreal tileWidth = (header.width() - 4) / 2;
+        p.setBrush(card);
+        for (int tile = 0; tile < 2; ++tile)
+        {
+            const QRectF sample(header.left() + tile * (tileWidth + 4), header.bottom() + 4, tileWidth, 14);
+            p.drawRoundedRect(sample, 3, 3);
+        }
+        p.setBrush(accent);
+        p.drawRoundedRect(QRectF(header.left() + 5, header.bottom() + 8, 7, 6), 2, 2);
+        p.drawRoundedRect(QRectF(header.left() + tileWidth + 9, header.bottom() + 8, 7, 6), 2, 2);
+    }
+
+  public:
+    explicit AppearanceOption(const QString &name, std::optional<PanelStyle::Theme> theme = std::nullopt)
+        : QRadioButton(name), previewTheme(theme)
+    {
+        setAccessibleName(name);
+        setCursor(Qt::PointingHandCursor);
+        setAttribute(Qt::WA_Hover);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    QSize sizeHint() const override
+    {
+        return {fontMetrics().horizontalAdvance(text()) + 42, qMax(44, fontMetrics().height() + (previewTheme ? 80 : 20))};
+    }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+  protected:
+    bool hitButton(const QPoint &point) const override { return rect().contains(point); }
+
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        const auto colors = palette();
+        const QColor accent = colors.color(QPalette::Link);
+        QColor edge = isChecked() ? accent : colors.color(QPalette::PlaceholderText);
+        if (!isChecked())
+            edge.setAlpha(120);
+        const QRectF box = QRectF(rect()).adjusted(2, 2, -2, -2);
+        p.setPen(QPen(edge, isChecked() ? 1.5 : 1));
+        p.setBrush(colors.color(isChecked() || isDown() ? QPalette::Midlight
+                                 : underMouse() ? QPalette::AlternateBase : QPalette::Base));
+        p.drawRoundedRect(box, 10, 10);
+
+        const bool thumbnail = previewTheme.has_value();
+        if (thumbnail)
+            paintPreview(p, QRectF(9, 9, width() - 18, 50));
+        const QRectF label = QRectF(rect()).adjusted(thumbnail ? 12 : 32, thumbnail ? 63 : 0,
+                                                   thumbnail ? -34 : -8, thumbnail ? -6 : 0);
+        const QPointF mark(thumbnail ? width() - 20 : 18, label.center().y());
+        p.setPen(QPen(isChecked() ? accent : colors.color(QPalette::PlaceholderText), 1.35));
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(mark, 6, 6);
+        if (isChecked())
+        {
+            p.setPen(Qt::NoPen);
+            p.setBrush(accent);
+            p.drawEllipse(mark, 3, 3);
+        }
+        QFont caption = font();
+        if (isChecked())
+            caption.setWeight(QFont::DemiBold);
+        p.setFont(caption);
+        p.setPen(colors.color(QPalette::Text));
+        p.drawText(label, Qt::AlignLeft | Qt::AlignVCenter, text());
+        if (hasFocus())
+        {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(accent, 1, Qt::DotLine));
+            p.drawRoundedRect(box.adjusted(3, 3, -3, -3), 7, 7);
+        }
+    }
+};
 } // namespace
 SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSettings &settings, WId handle, QObject *parent,
                            std::function<void()> themeChanged, std::function<void()> keysChanged,
@@ -59,15 +177,59 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     top->setSpacing(12);
     layout->addLayout(top, 3);
     auto *appearance = section(top, "外观与启动");
-    appearance->addStretch();
-    auto *r = line(appearance);
-    r->addWidget(new QLabel("主题"));
-    theme = PanelStyle::choiceBox();
-    theme->setAccessibleName("主题");
-    theme->addItems({"浅色", "深色", "跟随系统"});
-    theme->setMinimumWidth(112);
-    r->addStretch();
-    r->addWidget(theme);
+    appearance->addWidget(new QLabel("主题样式"));
+    auto *styles = line(appearance);
+    themeStyle = new QButtonGroup(this);
+    auto *classic = new AppearanceOption("经典", PanelStyle::Theme::Classic);
+    auto *qinglan = new AppearanceOption("晴岚", PanelStyle::Theme::Qinglan);
+    themeStyle->addButton(classic, int(PanelStyle::Theme::Classic));
+    themeStyle->addButton(qinglan, int(PanelStyle::Theme::Qinglan));
+    styles->addWidget(classic, 1);
+    styles->addWidget(qinglan, 1);
+    const bool savedQinglan = cfg.value("ui/themeStyle").toString() == "qinglan";
+    (savedQinglan ? qinglan : classic)->setChecked(true);
+
+    appearance->addSpacing(2);
+    appearance->addWidget(new QLabel("颜色模式"));
+    auto *modes = line(appearance);
+    colorMode = new QButtonGroup(this);
+    const QStringList modeNames{"浅色", "深色", "跟随系统"};
+    for (int id = 0; id < modeNames.size(); ++id)
+    {
+        auto *choice = new AppearanceOption(modeNames[id]);
+        colorMode->addButton(choice, id);
+        modes->addWidget(choice, 1);
+    }
+    colorMode->button(qBound(0, cfg.value("ui/theme", 0).toInt(), 2))->setChecked(true);
+
+    opacityRow = new QWidget;
+    auto *opacityLayout = new QHBoxLayout(opacityRow);
+    opacityLayout->setContentsMargins(0, 0, 0, 0);
+    opacityLayout->setSpacing(8);
+    auto *opacityLabel = new QLabel("窗口不透明度");
+    auto *opacity = new QSlider(Qt::Horizontal);
+    opacity->setRange(65, 100);
+    opacity->setValue(qBound(65, cfg.value("ui/qinglanOpacity", 84).toInt(), 100));
+    opacityLabel->setBuddy(opacity);
+    opacity->setAccessibleName(opacityLabel->text());
+    auto *opacityValue = new QLabel;
+    opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    opacityValue->setMinimumWidth(opacityValue->fontMetrics().horizontalAdvance("100%"));
+    opacityLayout->addWidget(opacityLabel);
+    opacityLayout->addWidget(opacity, 1);
+    opacityLayout->addWidget(opacityValue);
+    appearance->addWidget(opacityRow);
+    opacityRow->setVisible(savedQinglan);
+    auto applyOpacity = [opacityValue](int value) {
+        opacityValue->setText(QString::number(value) + '%');
+        PanelStyle::setQinglanOpacity(value);
+    };
+    applyOpacity(opacity->value());
+    connect(opacity, &QSlider::valueChanged, this, [this, opacity, applyOpacity](int value) {
+        cfg.setValue("ui/qinglanOpacity", value);
+        applyOpacity(value);
+        opacity->window()->update();
+    });
     appearance->addSpacing(6);
     auto *login = line(appearance);
     login->addWidget(new QLabel("登录 Windows 时启动"));
@@ -96,16 +258,25 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
             notify("无法更改当前用户的启动项");
         }
     });
-    theme->setCurrentIndex(qBound(0, cfg.value("ui/theme", 0).toInt(), 2));
-    connect(theme, &QComboBox::currentIndexChanged, this, [this](int n) {
-        cfg.setValue("ui/theme", n);
+    connect(themeStyle, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (!checked)
+            return;
+        cfg.setValue("ui/themeStyle", id == int(PanelStyle::Theme::Qinglan) ? "qinglan" : "classic");
+        updateTheme();
+    });
+    connect(colorMode, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (!checked)
+            return;
+        cfg.setValue("ui/theme", id);
         updateTheme();
     });
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-        if (theme->currentIndex() == 2)
+        if (colorMode->checkedId() == 2)
             updateTheme();
     });
     auto *keys = section(top, "全局快捷键");
+    top->setStretch(0, 3);
+    top->setStretch(1, 2);
     keys->addStretch();
     for (int i = 0; i < 2; ++i)
     {
@@ -291,8 +462,11 @@ void SettingsPage::restore()
 }
 void SettingsPage::updateTheme()
 {
-    const int mode = theme->currentIndex();
-    PanelStyle::setTheme(mode == 1 || (mode == 2 && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark));
+    const int mode = colorMode->checkedId();
+    const bool qinglan = themeStyle->checkedId() == int(PanelStyle::Theme::Qinglan);
+    opacityRow->setVisible(qinglan);
+    PanelStyle::setTheme(mode == 1 || (mode == 2 && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark),
+                         qinglan ? PanelStyle::Theme::Qinglan : PanelStyle::Theme::Classic);
     refreshTheme();
 }
 SettingsPage::~SettingsPage()
