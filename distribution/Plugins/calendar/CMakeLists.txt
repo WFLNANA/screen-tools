@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-set(DESKTOOLS_CALENDAR_VERSION "1.0.1" CACHE STRING "Calendar plugin version")
+set(DESKTOOLS_CALENDAR_VERSION "1.0.2" CACHE STRING "Calendar plugin version")
 project(DeskCalendar VERSION ${DESKTOOLS_CALENDAR_VERSION} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
