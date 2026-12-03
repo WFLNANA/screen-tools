@@ -8,7 +8,8 @@ using static DeskTools.Releases.ReleaseIO;
 namespace DeskTools.Admin;
 
 public sealed record UserAccount(string Name, string Role, string Hash);
-public sealed record PluginEntry(string Id, string Name, string Description, string Category, int Order, bool Visible, Asset? Icon = null);
+public sealed record PluginEntry(string Id, string Name, string Description, string Category, int Order, bool Visible,
+    Asset? Icon = null, string? IconColor = null, string? IconBackgroundColor = null);
 public sealed record Artifact(string Kind, string Id, string Version, Asset Manifest, string Detail, long Size,
     string? MinHost = null, string? MaxHost = null, string? Notes = null);
 public sealed record Operation(string Time, string User, string Action, string Target, string Result);
@@ -179,14 +180,17 @@ public sealed partial class ReleaseStore
                 throw new InvalidDataException("插件 ID 已存在，请从列表编辑。");
             if (create == false && existing == null)
                 throw new InvalidDataException("要编辑的插件不存在。");
+            var iconColor = plugin.IconColor == null ? existing?.IconColor : PluginColor(plugin.IconColor, "图标颜色");
+            var iconBackgroundColor = plugin.IconBackgroundColor == null ? existing?.IconBackgroundColor :
+                PluginColor(plugin.IconBackgroundColor, "图标背景色");
             var reference = existing?.Icon;
             if (icon != null)
             {
-                if (iconLength is < 24 or > 256 * 1024)
+                if (iconLength is < PluginIconImage.HeaderSize or > PluginIconImage.MaxBytes)
                     throw new InvalidDataException("图标须为 256 KiB 以内的 PNG。");
                 var data = Metadata(icon, iconLength);
-                if (!data.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
-                    throw new InvalidDataException("图标须为 PNG。");
+                if (!PluginIconImage.IsSupportedPng(data))
+                    throw new InvalidDataException("图标须为宽高不超过 1024 像素的 PNG。");
                 var hash = Digest(System.Security.Cryptography.SHA256.HashData(data));
                 var relative = $"icons/{hash}.png";
                 AtomicWrite(SafePath(archive, relative), data);
@@ -195,8 +199,29 @@ public sealed partial class ReleaseStore
             Exec("""
                 INSERT INTO plugins(id,document) VALUES($0,$1)
                 ON CONFLICT(id) DO UPDATE SET document=excluded.document
-                """, plugin.Id, JsonSerializer.Serialize(plugin with { Icon = reference }));
+                """, plugin.Id, JsonSerializer.Serialize(plugin with
+                {
+                    Icon = reference, IconColor = iconColor, IconBackgroundColor = iconBackgroundColor
+                }));
         }
+    }
+
+    private static string? PluginColor(string value, string name)
+    {
+        if (value.Length == 0)
+            return null;
+        if (value.Length != 7 || value[0] != '#' || !value.Skip(1).All(char.IsAsciiHexDigit))
+            throw new InvalidDataException($"{name}须使用 #RRGGBB 格式。");
+        return value.ToUpperInvariant();
+    }
+
+    public string? PluginIconPath(string id)
+    {
+        var icon = Plugins().FirstOrDefault(plugin => plugin.Id == id)?.Icon;
+        if (icon == null)
+            return null;
+        var path = SafePath(archive, icon.Path);
+        return File.Exists(path) ? path : null;
     }
 
     public void ImportTool(Stream bundle)

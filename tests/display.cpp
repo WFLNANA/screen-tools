@@ -84,14 +84,26 @@ int main(int argc, char **argv)
         Eyes restarted;
         check(restarted.reset().isEmpty() && curve == original && mockWindowColor == originalColor, "crash restore");
         check(e.gamma(0).isEmpty(), "clear old state");
+        check(e.gamma(3).isEmpty(), "apply before display reset");
+        const auto filtered = curve;
+        curve = {};
+        check(!e.gamma(3).isEmpty() && e.hasGamma(), "keep the original curve while the display wakes");
+        curve = original;
+        check(e.gamma(3).isEmpty() && curve == filtered, "reapply after Windows restores the original display curve");
+        check(e.gamma(0).isEmpty() && curve == original, "restore original curve after display recovery");
         check(e.gamma(3).isEmpty(), "apply before external");
         curve[333]--;
         auto external = curve;
         check(!e.gamma(4).isEmpty() && curve == external, "preserve external");
         check(!e.gamma(5).isEmpty() && curve == external, "respect external ownership");
-        e.gamma(0);
+        e.allowGammaRetry();
+        check(e.gamma(5).isEmpty() && curve != external, "explicitly enabling again works without restarting");
+        check(e.gamma(0).isEmpty() && curve == external, "restore the new baseline after manual re-enable");
         check(e.green(true).isEmpty(), "green on");
+        mockWindowColor = originalColor;
+        check(e.green(true).isEmpty() && mockWindowColor == RGB(204, 232, 207), "reapply green after a system reset");
         mockWindowColor = RGB(19, 22, 30);
+        check(!e.green(true).isEmpty() && mockWindowColor == RGB(19, 22, 30), "do not overwrite an external window color");
         e.green(false);
         check(mockWindowColor == RGB(19, 22, 30), "external mockWindowColor");
         hdr = true;
@@ -100,7 +112,7 @@ int main(int argc, char **argv)
         deny = true;
         check(!e.gamma(2).isEmpty() && curve == external, "silent driver failure");
         QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).removeRecursively();
-        puts("PASS: 5 levels, crash restore, external ownership, green, HDR, silent failure");
+        puts("PASS: 5 levels, crash restore, display recovery, manual re-enable, external ownership, green, HDR, silent failure");
         return 0;
     }
     catch (const std::exception &e)

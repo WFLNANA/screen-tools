@@ -45,9 +45,10 @@ internal sealed class ReleaseFeed
         return catalog;
     }
 
-    public async Task<byte[]> Metadata(string relative, Asset? expected = null)
+    public async Task<byte[]> Metadata(string relative, Asset? expected = null, CancellationToken cancellation = default)
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
         using var response = await Http.GetAsync(Address(relative), HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         response.EnsureSuccessStatusCode();
         var length = response.Content.Headers.ContentLength;

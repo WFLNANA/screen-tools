@@ -28,6 +28,8 @@ export interface Plugin {
   order: number;
   visible: boolean;
   hasIcon: boolean;
+  iconColor?: string | null;
+  iconBackgroundColor?: string | null;
   latestVersion: string | null;
 }
 
@@ -53,6 +55,10 @@ export interface WorkspaceData {
 const page = new URL(location.href);
 const rootPath = page.pathname.replace(/\/(?:workspace|index|login)\/?$/i, '/');
 const root = new URL(rootPath.endsWith('/') ? rootPath : `${rootPath}/`, page.origin);
+
+export function pluginIconUrl(id: string) {
+  return new URL(`api/plugins/${encodeURIComponent(id)}/icon`, root).href;
+}
 
 export function workspaceUrl(params = new URLSearchParams()) {
   const url = new URL('workspace', root);

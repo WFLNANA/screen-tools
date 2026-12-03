@@ -185,7 +185,7 @@ class HoverInstaller final : public QObject
             !qobject_cast<QAbstractSpinBox *>(w) && !qobject_cast<QKeySequenceEdit *>(w) &&
             !qobject_cast<QAbstractSlider *>(w))
             return false;
-        if (w->objectName() == "toolCard" || w->objectName() == "pluginCardTarget")
+        if (w->objectName() == "toolCard" || w->property("deskHoverDelegated").toBool())
             return false; // CardShadow draws its own animated silhouette.
         w->setProperty("deskHoverInstalled", true);
         new HoverLayer(w, view, menu);

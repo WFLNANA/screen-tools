@@ -132,7 +132,7 @@ def checked_installation(temp, public, files, setup, operator):
     assert result("plugins", "1.0.0", "offline")["plugins"] == []
 
 
-def admin_pages(environment, signed_plugin, new_plugin, tool_bundle):
+def admin_pages(environment, signed_plugin, new_plugin, tool_bundle, icon):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -237,11 +237,50 @@ def admin_pages(environment, signed_plugin, new_plugin, tool_bundle):
             post("operations/listing?channel=preview", {"id": "draft", "name": "Draft", "order": "0", "visible": "true"},
                  maintainer_csrf, maintainer)
             assert any(item["id"] == "draft" for item in read("workspace?tab=catalog")["plugins"])
+
+            listing = {"id": "sample", "edit": "sample", "name": "不同的草稿名称", "order": "0", "visible": "true",
+                       "iconColor": "#117744", "iconBackgroundColor": "#f2dfaa"}
+            post("operations/listing", dict(listing, iconColor="green"), csrf, status=400)
+            post("operations/listing", listing, csrf, files={"icon": icon})
+            sample = next(item for item in read("workspace?tab=catalog")["plugins"] if item["id"] == "sample")
+            assert (sample["hasIcon"], sample["iconColor"], sample["iconBackgroundColor"]) == (True, "#117744", "#F2DFAA")
+            with session.open(host + "/api/plugins/sample/icon", timeout=15) as response:
+                assert response.headers.get_content_type() == "image/png" and response.read() == icon.read_bytes()
+            post("operations/listing", dict(listing, iconColor="", iconBackgroundColor=""), csrf)
+            sample = next(item for item in read("workspace?tab=catalog")["plugins"] if item["id"] == "sample")
+            assert sample["hasIcon"] and sample["iconColor"] is None and sample["iconBackgroundColor"] is None
+            post("operations/listing", listing, csrf)
+            post("operations/refresh?channel=stable", token=csrf)
             post("logout", token=csrf, status=204)
             assert read("session")["user"] is None
         finally:
             process.terminate()
             process.wait(timeout=10)
+
+
+def checked_plugin_appearance(temp, public, icon):
+    app = temp / "client/App"
+    installed_agent = app / agent.name
+    trust = app / "release-trust.json"
+    result = lambda *args: json.loads(run(installed_agent, *args).strip().splitlines()[-1])
+    with ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **kw: Feed(*a, directory=public, **kw)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            settings = json.loads(trust.read_text())
+            settings["origin"] = f"http://127.0.0.1:{server.server_port}/"
+            trust.write_text(json.dumps(settings))
+            row = result("plugins", "1.0.0", "online")["plugins"][0]
+            assert (row["iconColor"], row["iconBackgroundColor"]) == ("#117744", "#F2DFAA")
+            cached = Path(row["iconFile"])
+            assert cached.is_relative_to(app / "Data/Cache/plugin-icons") and cached.read_bytes() == icon.read_bytes()
+            cached.write_bytes(bytes(len(icon.read_bytes())))
+            row = result("plugins", "1.0.0", "online")["plugins"][0]
+            assert Path(row["iconFile"]).read_bytes() == icon.read_bytes(), "Icon cache must verify the signed asset"
+            result("plugin-install", "1.0.0", "sample", "1.0.0")
+        finally:
+            server.shutdown()
+    offline = result("plugins", "1.0.0", "offline")["plugins"][0]
+    assert offline["iconFile"] == str(cached) and offline["iconBackgroundColor"] == "#F2DFAA"
 
 
 with TemporaryDirectory(prefix="desktools-release-") as workspace:
@@ -315,5 +354,8 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
     if not options.skip_admin_page:
         run(agent, "pack-plugin", plugin, repo, "sample", "1.0.1", "Sample.exe", "1.0.0", "-",
             temp / "artifact.key.pem", plugin_notes)
-        admin_pages(environment, signed_plugin, repo / "plugins/sample/1.0.1", bundle)
-print("Verified signed metadata, differential download with Range, rollback, plugin lifecycle and admin authentication.")
+        icon = temp / "appearance.png"
+        icon.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4oVHRAAAFDQHp4et5gQAAAABJRU5ErkJggg=="))
+        admin_pages(environment, signed_plugin, repo / "plugins/sample/1.0.1", bundle, icon)
+        checked_plugin_appearance(temp, public, icon)
+print("Verified signed metadata, differential download, rollback, plugin appearance and lifecycle, and admin authentication.")

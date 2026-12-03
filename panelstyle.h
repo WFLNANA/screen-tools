@@ -1,5 +1,6 @@
 #pragma once
 #include <QtWidgets>
+#include <functional>
 
 namespace PanelStyle
 {
@@ -30,12 +31,13 @@ enum class Glyph
     TextScan,
     Download,
     Check,
-    Refresh
+    Refresh,
+    Lock
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
 inline constexpr int iconTileRadius = 12;
-QIcon icon(Glyph glyph, bool tile = false, QColor ink = {});
+QIcon icon(Glyph glyph, bool tile = false, QColor ink = {}, QColor background = {}, const QImage &artwork = {});
 QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut = {});
 QCheckBox *toggle(const QString &name);
 bool darkTheme();
@@ -64,7 +66,8 @@ bool confirm(QWidget *parent, const QString &title, const QString &text, const Q
 class TitleBar : public QWidget
 {
   public:
-    explicit TitleBar(QWidget *parent = nullptr);
+    explicit TitleBar(QWidget *parent = nullptr, const std::function<void()> &lockScreen = {});
+    void refreshIcons();
 
   protected:
     void mousePressEvent(QMouseEvent *event) override;

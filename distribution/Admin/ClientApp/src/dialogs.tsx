@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ArrowDownToLine } from 'lucide-react';
-import { channelName, noticeText, request } from './api';
+import { ArrowDownToLine, Boxes, PencilLine, ScanText, Search } from 'lucide-react';
+import { channelName, noticeText, pluginIconUrl, request } from './api';
 import type { Account, Channel, Plugin, PreviewEntry } from './api';
 import { Empty, Modal, Notice, Password } from './components';
 
@@ -43,8 +43,44 @@ function OperationForm({ title, description, label, pending, close, perform, dis
 }
 
 const idPattern = '[a-z0-9][a-z0-9\\-]*';
+const colorPattern = '#[0-9a-fA-F]{6}';
+const hexColor = /^#[0-9a-f]{6}$/i;
+
+function contrastingInk(color: string) {
+  const linear = (index: number) => {
+    const value = Number.parseInt(color.slice(index, index + 2), 16) / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5) > 0.179 ? '#000000' : '#ffffff';
+}
+
+function PluginColorField({ name, title, value, fallback, change }: {
+  name: string; title: string; value: string; fallback: string; change: (value: string) => void;
+}) {
+  return <div className="form-group">
+    <label htmlFor={name}>{title}</label>
+    <div className="plugin-color-field">
+      <input id={name} name={name} value={value} onChange={event => change(event.target.value)}
+        pattern={colorPattern} maxLength={7} spellCheck={false} placeholder="默认" aria-describedby="plugin-color-help" />
+      <input type="color" value={hexColor.test(value) ? value : fallback} aria-label={`选择${title}`}
+        onChange={event => change(event.target.value)} />
+    </div>
+  </div>;
+}
 
 export function PluginDialog({ plugin, close, run }: DialogProps & { plugin?: Plugin }) {
+  const [iconColor, setIconColor] = useState(plugin?.iconColor || '');
+  const [background, setBackground] = useState(plugin?.iconBackgroundColor || '');
+  const [selectedIcon, setSelectedIcon] = useState('');
+  useEffect(() => () => {
+    if (selectedIcon) URL.revokeObjectURL(selectedIcon);
+  }, [selectedIcon]);
+  const icon = selectedIcon || (plugin?.hasIcon ? pluginIconUrl(plugin.id) : '');
+  const ink = hexColor.test(iconColor) ? iconColor : undefined;
+  const fill = hexColor.test(background) ? background : undefined;
+  const Glyph = plugin?.id === 'file-search' ? Search : plugin?.id === 'batch-rename' ? PencilLine :
+    plugin?.id === 'screenshot-ocr' ? ScanText : Boxes;
+
   return <OperationForm title={plugin ? '编辑插件' : '新建插件'} description="保存为目录草稿，发布目录后在所选渠道生效。"
     label="保存草稿" pending="正在保存…" close={close} perform={form => run('listing', form)}>
     {plugin && <input type="hidden" name="edit" value={plugin.id} />}
@@ -57,8 +93,23 @@ export function PluginDialog({ plugin, close, run }: DialogProps & { plugin?: Pl
       <label>排序<input type="number" name="order" defaultValue={plugin?.order ?? 0} required /></label>
     </div>
     <label>描述<textarea name="description" defaultValue={plugin?.description} maxLength={500} rows={3} /></label>
-    <label>PNG 图标<input name="icon" type="file" accept="image/png" aria-describedby="plugin-icon-help" />
-      <small id="plugin-icon-help">{plugin?.hasIcon ? '可选，选择新文件会替换当前图标。' : '可选。'}最多 256 KiB。</small></label>
+    <label>工具图标<input name="icon" type="file" accept="image/png" aria-describedby="plugin-icon-help"
+      onChange={event => setSelectedIcon(event.target.files?.[0] ? URL.createObjectURL(event.target.files[0]) : '')} />
+      <small id="plugin-icon-help">{plugin?.hasIcon ? '选择新文件可替换当前图标。' : '可选，建议使用透明 PNG。'}
+        最大 256 KiB，宽高各不超过 1024 像素。</small></label>
+    <div className="field-grid">
+      <PluginColorField name="iconColor" title="图标颜色" value={iconColor} fallback="#285cb3" change={setIconColor} />
+      <PluginColorField name="iconBackgroundColor" title="图标背景色" value={background} fallback="#edf2f9" change={setBackground} />
+    </div>
+    <small id="plugin-color-help">输入 #RRGGBB，清空可恢复默认。为 PNG 指定图标颜色时，透明区域仍保持透明。</small>
+    <div className="plugin-icon-preview">
+      <span className="plugin-icon-sample" aria-hidden="true"
+        style={{ backgroundColor: fill, color: ink || (!icon && fill ? contrastingInk(fill) : undefined) }}>
+        {icon ? ink ? <span className="plugin-icon-mask" style={{ maskImage: `url("${icon}")` }} /> :
+          <img src={icon} alt="" /> : <Glyph size={26} />}
+      </span>
+      <small>插件中心预览</small>
+    </div>
     <label className="checkbox"><input type="checkbox" name="visible" value="true" defaultChecked={plugin?.visible ?? true} />在插件目录展示</label>
   </OperationForm>;
 }

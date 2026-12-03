@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using DeskTools.Releases;
 using static DeskTools.Releases.ReleaseIO;
 
@@ -34,10 +35,16 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
                 .ToDictionary(plugin => plugin.Manifest.Id, StringComparer.Ordinal)
             : new Dictionary<string, PluginLocal>(StringComparer.Ordinal);
         PluginListing[] listings = [];
+        ReleaseFeed? feed = null;
         string? warning = null;
         if (online)
         {
-            try { listings = (await Catalog(Feed())).Plugins; }
+            try
+            {
+                var candidate = Feed();
+                listings = (await Catalog(candidate)).Plugins;
+                feed = candidate;
+            }
             catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or
                 System.Text.Json.JsonException or System.Security.Cryptography.CryptographicException or
                 OperationCanceledException or ArgumentException)
@@ -45,17 +52,58 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
                 warning = "暂时无法刷新插件目录。已安装插件可继续使用。";
             }
         }
+        var iconPaths = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        using var iconDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var icons = listings.Concat(local.Values.Select(plugin => plugin.Listing))
+            .Select(listing => listing.Icon).OfType<Asset>().DistinctBy(icon => icon.Sha256);
+        await Parallel.ForEachAsync(icons, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (icon, _) =>
+        {
+            if (await CachedIcon(icon, feed, iconDeadline.Token) is { } path)
+                iconPaths.TryAdd(icon.Sha256, path);
+        });
+        string? IconFor(PluginListing listing) =>
+            listing.Icon?.Sha256 is { } hash ? iconPaths.GetValueOrDefault(hash) : null;
+
         var rows = new List<PluginRow>();
         foreach (var listing in listings.OrderBy(x => x.Order).ThenBy(x => x.Name, StringComparer.Ordinal))
         {
             local.Remove(listing.Id, out var installed);
-            rows.Add(Row(listing, installed));
+            rows.Add(Row(listing, installed, IconFor(listing)));
         }
-        rows.AddRange(local.Values.Select(installed => Row(installed.Listing with { Versions = [] }, installed)));
+        rows.AddRange(local.Values.Select(installed =>
+            Row(installed.Listing with { Versions = [] }, installed, IconFor(installed.Listing))));
         return new(Message: warning, Plugins: rows.ToArray());
     }
 
-    private PluginRow Row(PluginListing listing, PluginLocal? local)
+    private async Task<string?> CachedIcon(Asset icon, ReleaseFeed? feed, CancellationToken cancellation)
+    {
+        if (icon.Size is < PluginIconImage.HeaderSize or > PluginIconImage.MaxBytes)
+            return null;
+        try
+        {
+            Hash(icon.Sha256);
+            var path = SafePath(paths.Cache, $"plugin-icons/{icon.Sha256}.png");
+            if (File.Exists(path) && Matches(path, icon.Sha256, icon.Size))
+                return path;
+            if (feed != null && !cancellation.IsCancellationRequested)
+            {
+                var data = await feed.Metadata(icon.Path, icon, cancellation);
+                if (PluginIconImage.IsSupportedPng(data))
+                {
+                    AtomicWrite(path, data);
+                    return path;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or
+                                   OperationCanceledException or UnauthorizedAccessException or ArgumentException)
+        {
+            // An unavailable icon should not prevent use of the plugin catalog.
+        }
+        return null;
+    }
+
+    private PluginRow Row(PluginListing listing, PluginLocal? local, string? iconFile)
     {
         var latest = Pick(listing, local?.Manifest.Version);
         var rollback = listing.RollbackTo == latest?.Version &&
@@ -68,7 +116,7 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
             local != null && !open ? Range(local.Manifest.MinHost, local.Manifest.MaxHost) :
                 local == null && latest == null && listing.Versions.Length > 0
                     ? Range(listing.Versions[0].MinHost, listing.Versions[0].MaxHost) : null,
-            open, rollback, latest?.Notes);
+            open, rollback, latest?.Notes, iconFile, listing.IconColor, listing.IconBackgroundColor);
     }
 
     private static string Range(string min, string? max) => max == null ? min + " 或更高版本" : min + " 至 " + max;

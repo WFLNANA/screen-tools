@@ -10,9 +10,11 @@
 #include "systeminfopage.h"
 using PanelStyle::Glyph;
 #include "worker.h"
+#include <cstring>
 #include <dwmapi.h>
 #include <functional>
 #include <windows.h>
+#include <wtsapi32.h>
 
 static UINT showPanelMessage()
 {
@@ -51,18 +53,70 @@ class HoverTipFilter final : public QObject
 {
   public:
     using QObject::QObject;
-    bool eventFilter(QObject *, QEvent *event) override { return event->type() == QEvent::ToolTip; }
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        return event->type() == QEvent::ToolTip && object->objectName() != "lockWindow";
+    }
 };
 
 class NavigationButton final : public QToolButton
 {
+    Glyph graphic;
+    bool tabFocused = false;
+
+  public:
+    explicit NavigationButton(Glyph glyph) : graphic(glyph)
+    {
+        setProperty("deskHoverDelegated", true);
+        refreshIcon();
+    }
+
+    void refreshIcon()
+    {
+        const QColor normal(PanelStyle::darkTheme() ? "#c3cfdd" : "#536374");
+        const QColor accent = qApp->palette().color(QPalette::Link);
+        QIcon artwork;
+        artwork.addPixmap(PanelStyle::icon(graphic, false, normal).pixmap(128), QIcon::Normal, QIcon::Off);
+        artwork.addPixmap(PanelStyle::icon(graphic, false, accent).pixmap(128), QIcon::Normal, QIcon::On);
+        setIcon(artwork);
+    }
+
+  protected:
     bool hitButton(const QPoint &point) const override { return rect().contains(point); }
 
     void initStyleOption(QStyleOptionToolButton *option) const override
     {
         QToolButton::initStyleOption(option);
-        if (!option->state.testFlag(QStyle::State_KeyboardFocusChange))
+        if (!tabFocused && !option->state.testFlag(QStyle::State_KeyboardFocusChange))
             option->state.setFlag(QStyle::State_HasFocus, false);
+    }
+
+    void focusInEvent(QFocusEvent *event) override
+    {
+        tabFocused = event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason;
+        QToolButton::focusInEvent(event);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        tabFocused = false;
+        QToolButton::mousePressEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        QToolButton::paintEvent(event);
+        QStyleOptionToolButton option;
+        initStyleOption(&option);
+        if (!option.state.testFlag(QStyle::State_HasFocus))
+            return;
+
+        const QColor accent = palette().color(QPalette::Link);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(accent);
+        painter.drawRoundedRect(QRectF((width() - 16) / 2., height() - 6, 16, 2), 1, 1);
     }
 };
 
@@ -96,7 +150,11 @@ class Panel final : public QWidget
     QString output, last, statusText;
     int strength = 3;
     bool selecting = false, quitting = false, lastActive = false, greenActive = false, wasFull = false;
-    QTimer tick;
+    QTimer tick, eyeRecovery;
+    int eyeRecoveryAttempts = 0;
+    bool sessionLocked = false, suspended = false;
+    HWND eyeSessionWindow = nullptr;
+    HPOWERNOTIFY displayPowerNotification = nullptr;
     SettingsPage *preferences = nullptr;
     ReleasePage *releases = nullptr;
     QHash<int, QPushButton *> shortcutTiles;
@@ -319,17 +377,28 @@ class Panel final : public QWidget
         return r.left <= mon.rcMonitor.left && r.top <= mon.rcMonitor.top && r.right >= mon.rcMonitor.right &&
                r.bottom >= mon.rcMonitor.bottom;
     }
-    void applyEyes(bool force)
+    void queueEyeRecovery()
     {
+        if (sessionLocked || suspended ||
+            (!blue->isChecked() && !green->isChecked() && !eyes.hasGamma() && !eyes.hasGreen()))
+            return;
+        // A wake notification can arrive before the driver is ready or has finished resetting its curve.
+        eyeRecoveryAttempts = 4;
+        eyeRecovery.start(650);
+    }
+    void applyEyes(bool force, bool refreshDisplay = false)
+    {
+        if (sessionLocked || suspended)
+            return;
         bool fullscreen = fullPause->isChecked() && fullscreenOther();
         bool active = blue->isChecked() && (mode->currentIndex() == 0 || inPeriod()) && !fullscreen;
         bool doc = green->isChecked() && !fullscreen;
         QStringList errors;
-        if (force || active != lastActive)
+        if (force || active != lastActive || (refreshDisplay && (active || eyes.hasGamma())))
         {
             QString msg = eyes.gamma(active ? strength : 0);
             lastActive = active;
-            if (active && !eyes.hasGamma())
+            if (active && !eyes.hasGamma() && !refreshDisplay && !eyeRecovery.isActive())
             {
                 QSignalBlocker b(blue);
                 blue->setChecked(false);
@@ -338,7 +407,7 @@ class Panel final : public QWidget
             if (!msg.isEmpty())
                 errors << msg;
         }
-        if (doc != greenActive)
+        if (doc != greenActive || (refreshDisplay && (doc || eyes.hasGreen())))
         {
             auto m = eyes.green(doc);
             greenActive = eyes.hasGreen();
@@ -354,7 +423,7 @@ class Panel final : public QWidget
             say(errors.join("；"));
         else if (fullscreen && !wasFull && (blue->isChecked() || green->isChecked()))
             say("全屏期间已暂停护眼");
-        else if (force || wasFull != fullscreen)
+        else if (force || refreshDisplay || wasFull != fullscreen)
             say({});
         wasFull = fullscreen;
         if (docSample->property("colored").isValid() && docSample->property("colored").toBool() == greenActive)
@@ -489,10 +558,10 @@ class Panel final : public QWidget
         navScroll->setWidget(navBody);
         sideLayout->addWidget(navScroll);
         auto *nav = new QVBoxLayout(navBody);
-        nav->setContentsMargins(5, 19, 2, 14);
-        nav->setSpacing(0);
+        nav->setContentsMargins(8, 18, 8, 14);
+        nav->setSpacing(3);
         auto *badge = new QHBoxLayout;
-        badge->setContentsMargins(0, 0, 0, 17);
+        badge->setContentsMargins(0, 0, 0, 13);
         auto *mark = new QLabel;
         mark->setPixmap(appIcon().pixmap(QSize(37, 37), devicePixelRatioF()));
         badge->addStretch();
@@ -500,17 +569,9 @@ class Panel final : public QWidget
         badge->addStretch();
         nav->addLayout(badge);
         auto navItem = [&](int index, Glyph graphic, QString title) {
-            auto *b = new NavigationButton;
+            auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
-            b->setMouseTracking(true);
             b->setObjectName("navItem");
-            b->setProperty("navGlyph", int(graphic));
-            QIcon navIcon;
-            navIcon.addPixmap(PanelStyle::icon(graphic, false, QColor("#c9c9c9")).pixmap(38, 38), QIcon::Normal,
-                              QIcon::Off);
-            navIcon.addPixmap(PanelStyle::icon(graphic, false, QColor("#ffffff")).pixmap(38, 38), QIcon::Normal,
-                              QIcon::On);
-            b->setIcon(navIcon);
             b->setIconSize({22, 22});
             b->setText(title);
             b->setAccessibleName(title);
@@ -518,7 +579,7 @@ class Panel final : public QWidget
             b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setCheckable(true);
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            b->setFixedHeight(56);
+            b->setFixedHeight(54);
             navigation->addButton(b, index);
             nav->addWidget(b);
         };
@@ -545,7 +606,30 @@ class Panel final : public QWidget
         auto *root = new QVBoxLayout(body);
         root->setContentsMargins(6, 0, 6, 8);
         root->setSpacing(0);
-        root->addWidget(new PanelStyle::TitleBar);
+        auto *titleBar = new PanelStyle::TitleBar(body, [this] {
+            if (!LockWorkStation())
+                PanelStyle::information(this, "锁屏", "Windows 无法启动锁屏，请稍后重试。", QMessageBox::Warning);
+        });
+        root->addWidget(titleBar);
+        auto *updateNotice = new QWidget;
+        auto *noticeInset = new QHBoxLayout(updateNotice);
+        noticeInset->setContentsMargins(20, 0, 20, 6);
+        auto *updateBanner = new QPushButton;
+        updateBanner->setObjectName("updateBanner");
+        updateBanner->setCursor(Qt::PointingHandCursor);
+        updateBanner->setMinimumHeight(42);
+        noticeInset->addWidget(updateBanner);
+        auto *updateRow = new QHBoxLayout(updateBanner);
+        updateRow->setContentsMargins(12, 4, 12, 4);
+        auto *updateMessage = text({}, "updateBannerText");
+        updateMessage->setTextFormat(Qt::PlainText);
+        updateRow->addWidget(updateMessage, 1);
+        auto *updateLink = text({}, "updateBannerAction");
+        for (auto *caption : {updateMessage, updateLink})
+            caption->setAttribute(Qt::WA_TransparentForMouseEvents);
+        updateRow->addWidget(updateLink);
+        root->addWidget(updateNotice);
+        updateNotice->hide();
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(i); });
         auto *home = page("工具箱");
@@ -750,7 +834,11 @@ class Panel final : public QWidget
         doc->addWidget(text("退出全屏后自动恢复。"));
         outer->setStretch(0, 1);
         outer->setStretch(1, 1);
-        connect(blue, &QCheckBox::toggled, this, [this] { guard([this] { applyEyes(true); }); });
+        connect(blue, &QCheckBox::toggled, this, [this](bool enabled) {
+            if (enabled)
+                eyes.allowGammaRetry();
+            guard([this] { applyEyes(true); });
+        });
         connect(green, &QCheckBox::toggled, this, [this] { guard([this] { applyEyes(false); }); });
         connect(fullPause, &QCheckBox::toggled, this, [this](bool b) {
             cfg.setValue("fullPause", b);
@@ -762,20 +850,17 @@ class Panel final : public QWidget
         auto *settingsLayout = page("设置");
         preferences = new SettingsPage(
             settingsLayout, healthLayout, cfg, winId(), this,
-            [this, folderShortcut] {
+            [this, folderShortcut, titleBar] {
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
                 const QColor normal = PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69");
                 for (auto *b : navigation->buttons())
-                    b->setIcon(PanelStyle::icon(PanelStyle::Glyph(b->property("navGlyph").toInt()), false, normal));
+                    static_cast<NavigationButton *>(b)->refreshIcon();
                 for (auto *a : trayMenu.actions())
                     if (a->property("deskGlyph").isValid())
                         a->setIcon(PanelStyle::icon(Glyph(a->property("deskGlyph").toInt()), false, normal));
                 folderShortcut->setIcon(PanelStyle::icon(Glyph::Folder, false, normal));
-                for (auto name : {"windowControl", "closeWindow"})
-                    if (auto *b = findChild<QToolButton *>(name))
-                        b->setIcon(PanelStyle::icon(b->objectName() == "closeWindow" ? Glyph::Close : Glyph::Minimize,
-                                                    false, normal));
+                titleBar->refreshIcons();
                 update();
             },
             [this] {
@@ -807,7 +892,27 @@ class Panel final : public QWidget
         }, [this](const QString &text) { tray.showMessage("简助手", text); },
         [this] { guard([this] { capture(false, false); }); }, tabs);
         tabs->addWidget(releases);
-        releases->addUpdateSettings(settingsLayout);
+        releases->addUpdateSettings(settingsLayout,
+            [this, updateNotice, updateBanner, updateMessage, updateLink](const QString &version, bool ready) {
+                updateNotice->setVisible(!version.isEmpty());
+                const QString message = version.isEmpty() ? QString{} :
+                    (ready ? QStringLiteral("简助手 %1 已下载") : QStringLiteral("简助手有可用版本 %1")).arg(version);
+                if (message == updateMessage->text())
+                    return;
+                const QString action = ready ? QStringLiteral("重启安装") : QStringLiteral("查看更新");
+                updateMessage->setText(message);
+                updateLink->setText(action);
+                updateBanner->setAccessibleName(message + "，" + action);
+                if (updateMessage->isVisible() && tabs->currentIndex() != 3 &&
+                    !QApplication::activePopupWidget() && !QApplication::activeModalWidget())
+                {
+                    QAccessibleEvent announcement(updateBanner, QAccessible::Alert);
+                    QAccessible::updateAccessibility(&announcement);
+                }
+            });
+        connect(updateBanner, &QPushButton::clicked, releases, [this, updateBanner] {
+            releases->reviewUpdate(*updateBanner);
+        });
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
         preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
                                                         TaskbarPosition position) {
@@ -829,7 +934,8 @@ class Panel final : public QWidget
         PanelStyle::styleMenu(trayMenu);
         tray.setContextMenu(&trayMenu);
         auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {
-            auto *action = trayMenu.addAction(PanelStyle::icon(glyph), title, target, handler);
+            const QColor normal(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
+            auto *action = trayMenu.addAction(PanelStyle::icon(glyph, false, normal), title, target, handler);
             action->setProperty("deskGlyph", int(glyph));
             return action;
         };
@@ -949,10 +1055,27 @@ class Panel final : public QWidget
             guard([this] { applyEyes(false); });
         });
         tick.start(1000);
+        connect(&eyeRecovery, &QTimer::timeout, this, [this] {
+            if (--eyeRecoveryAttempts == 0)
+                eyeRecovery.stop();
+            guard([this] { applyEyes(false, true); });
+        });
         PanelStyle::enablePanelResize(*this);
+        if (QGuiApplication::platformName() == "windows")
+        {
+            const auto hwnd = reinterpret_cast<HWND>(winId());
+            if (WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION))
+                eyeSessionWindow = hwnd;
+            displayPowerNotification =
+                RegisterPowerSettingNotification(hwnd, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
+        }
     }
     ~Panel()
     {
+        if (displayPowerNotification)
+            UnregisterPowerSettingNotification(displayPowerNotification);
+        if (eyeSessionWindow)
+            WTSUnRegisterSessionNotification(eyeSessionWindow);
         delete preferences;
     }
     void closeEvent(QCloseEvent *e) override
@@ -1003,20 +1126,48 @@ class Panel final : public QWidget
             *result = 0;
             return true;
         }
-        if (m->message == WM_DISPLAYCHANGE)
+        if (m->message == WM_WTSSESSION_CHANGE)
         {
-            QTimer::singleShot(200, this, [this] {
-                guard([this] {
-                    if (blue->isChecked())
-                    {
-                        blue->setChecked(false);
-                        say("显示器配置已更改，防蓝光已暂停");
-                    }
-                    else
-                        eyes.gamma(0);
-                });
-            });
+            if (m->wParam == WTS_SESSION_LOCK)
+            {
+                sessionLocked = true;
+                eyeRecovery.stop();
+            }
+            else if (m->wParam == WTS_SESSION_UNLOCK)
+            {
+                sessionLocked = false;
+                queueEyeRecovery();
+            }
         }
+        if (m->message == WM_POWERBROADCAST)
+        {
+            if (m->wParam == PBT_APMSUSPEND || m->wParam == PBT_APMRESUMEAUTOMATIC ||
+                m->wParam == PBT_APMRESUMESUSPEND)
+            {
+                suspended = m->wParam == PBT_APMSUSPEND;
+                if (suspended)
+                    eyeRecovery.stop();
+                else
+                    queueEyeRecovery();
+                *result = TRUE;
+                return true;
+            }
+            if (m->wParam == PBT_POWERSETTINGCHANGE && m->lParam)
+            {
+                const auto *setting = reinterpret_cast<const POWERBROADCAST_SETTING *>(m->lParam);
+                if (setting->PowerSetting == GUID_SESSION_DISPLAY_STATUS && setting->DataLength == sizeof(DWORD))
+                {
+                    DWORD state;
+                    std::memcpy(&state, setting->Data, sizeof state);
+                    if (state == PowerMonitorOn)
+                        queueEyeRecovery();
+                    *result = TRUE;
+                    return true;
+                }
+            }
+        }
+        if (m->message == WM_DISPLAYCHANGE)
+            queueEyeRecovery();
         return PanelStyle::panelResizeEvent(*this, message, result) || QWidget::nativeEvent(kind, message, result);
     }
 };
