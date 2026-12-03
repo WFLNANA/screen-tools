@@ -21,6 +21,7 @@ class HoverLayer final : public QWidget
     QRectF from, to, current;
     double fromOpacity = 0, toOpacity = 0, opacity = 0;
     bool suppressHoverUntilLeave = false;
+    bool keyboardFocus = false;
 
     void clearHighlight()
     {
@@ -39,7 +40,7 @@ class HoverLayer final : public QWidget
 
     void highlight(QRectF area)
     {
-        if (suppressHoverUntilLeave)
+        if (suppressHoverUntilLeave || host->objectName() == "toolCard" || host->objectName() == "pluginCardTarget")
             return;
         const double target = area.isEmpty() || !host->isEnabled() ? 0. : 1.;
         if (area.isEmpty())
@@ -94,11 +95,10 @@ class HoverLayer final : public QWidget
         transition.setEasingCurve(QEasingCurve::OutCubic);
         connect(&transition, &QVariantAnimation::valueChanged, this,
                 [this](const QVariant &v) { settle(v.toDouble()); });
-        if (auto *button = qobject_cast<QPushButton *>(w); button && button->objectName() == "folderShortcut")
-            connect(button, &QPushButton::clicked, this, [this, button] {
+        if (auto *button = qobject_cast<QToolButton *>(w); button && button->objectName() == "folderShortcut")
+            connect(button, &QToolButton::clicked, this, [this, button] {
                 suppressHoverUntilLeave = button->underMouse();
                 clearHighlight();
-                button->clearFocus();
             });
         if (menu)
             connect(menu, &QMenu::hovered, this, [this](QAction *action) {
@@ -121,6 +121,22 @@ class HoverLayer final : public QWidget
     {
         switch (e->type())
         {
+        case QEvent::FocusIn:
+            if (qobject_cast<QAbstractButton *>(host))
+            {
+                const auto reason = static_cast<QFocusEvent *>(e)->reason();
+                keyboardFocus = reason == Qt::TabFocusReason || reason == Qt::BacktabFocusReason ||
+                                reason == Qt::ShortcutFocusReason;
+                if (keyboardFocus)
+                    raise();
+                update();
+            }
+            break;
+        case QEvent::FocusOut:
+        case QEvent::MouseButtonPress:
+            keyboardFocus = false;
+            update();
+            break;
         case QEvent::Resize:
             setGeometry(host->rect());
             if (!menu && !view && host->underMouse())
@@ -152,17 +168,26 @@ class HoverLayer final : public QWidget
 
     void paintEvent(QPaintEvent *) override
     {
-        if (opacity <= 0 || !host->isEnabled())
+        if (!host->isEnabled() || (opacity <= 0 && !keyboardFocus))
             return;
-        const bool close = host->objectName() == "closeWindow";
-        QColor tint = close ? QColor("#dc5364") : darkTheme() ? QColor("#afc9ff") : QColor("#547fc0");
-        tint.setAlphaF(opacity * (close ? .23 : menu || view ? .17 : .13));
-        const int radius = menu ? 4 : 8;
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
-        p.setBrush(tint);
-        p.drawRoundedRect(current.adjusted(1, 1, -1, -1), radius, radius);
+        if (opacity > 0)
+        {
+            const bool close = host->objectName() == "closeWindow";
+            QColor tint = close ? QColor("#dc5364") : darkTheme() ? QColor("#afc9ff") : QColor("#547fc0");
+            tint.setAlphaF(opacity * (close ? .23 : menu || view ? .17 : .13));
+            const int radius = menu ? 4 : 8;
+            p.setBrush(tint);
+            p.drawRoundedRect(current.adjusted(1, 1, -1, -1), radius, radius);
+        }
+        if (keyboardFocus && host->hasFocus())
+        {
+            p.setBrush(host->palette().color(QPalette::ButtonText));
+            const int length = qMin(16, width() / 2);
+            p.drawRoundedRect(QRectF((width() - length) / 2., height() - 5, length, 2), 1, 1);
+        }
     }
 };
 
@@ -172,7 +197,8 @@ class HoverInstaller final : public QObject
     using QObject::QObject;
     bool eventFilter(QObject *object, QEvent *event) override
     {
-        if (event->type() != QEvent::Show)
+        const auto type = event->type();
+        if (type != QEvent::Show && type != QEvent::FocusIn && type != QEvent::Enter)
             return false;
         auto *w = qobject_cast<QWidget *>(object);
         if (!w || w->property("deskHoverInstalled").toBool())
@@ -185,10 +211,12 @@ class HoverInstaller final : public QObject
             !qobject_cast<QAbstractSpinBox *>(w) && !qobject_cast<QKeySequenceEdit *>(w) &&
             !qobject_cast<QAbstractSlider *>(w))
             return false;
-        if (w->objectName() == "toolCard" || w->property("deskHoverDelegated").toBool())
-            return false; // CardShadow draws its own animated silhouette.
+        if (w->property("deskHoverDelegated").toBool())
+            return false;
         w->setProperty("deskHoverInstalled", true);
-        new HoverLayer(w, view, menu);
+        auto *layer = new HoverLayer(w, view, menu);
+        if (type != QEvent::Show)
+            layer->eventFilter(w, event);
         return false;
     }
 };

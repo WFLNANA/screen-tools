@@ -218,10 +218,10 @@ class TimeButton final : public QToolButton
             QListWidget{background:palette(alternate-base);color:palette(text);border:0;border-radius:9px;outline:0;padding:3px;}
             QListWidget::item{border:0;border-radius:7px;}
             QListWidget::item:selected{background:palette(highlight);color:palette(highlighted-text);}
-            QToolButton#calendarCell,QToolButton#calendarHeader{background:transparent;color:palette(text);border:1px solid transparent;border-radius:7px;padding:0 2px;}
+            QToolButton#calendarCell,QToolButton#calendarHeader{background:transparent;color:palette(text);border-radius:7px;padding:0 2px;}
             QToolButton#calendarHeader{background:palette(alternate-base);font-weight:600;}
             QToolButton#calendarCell[adjacent="true"]{color:palette(placeholder-text);}
-            QToolButton#calendarCell[today="true"],QToolButton#calendarCell:focus,QToolButton#calendarHeader:focus{border-color:palette(highlight);}
+            QToolButton#calendarCell[today="true"]:!checked{background:palette(midlight);color:palette(link);font-weight:600;}
             QToolButton#calendarCell:checked{background:palette(highlight);color:palette(highlighted-text);}
             QToolButton#calendarCell:disabled,QToolButton#calendarHeader:disabled{color:palette(mid);}
             QListWidget QScrollBar:vertical{width:4px;background:transparent;}
@@ -313,7 +313,7 @@ class TimeButton final : public QToolButton
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setBrush(darkTheme() ? QColor("#465366") : QColor("#ffffff"));
-        p.setPen(hasFocus() ? QPen(QColor("#759ee5"), 1.3) : QPen(Qt::NoPen));
+        p.setPen(Qt::NoPen);
         p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1), 7, 7);
         p.setPen(QPen(darkTheme() ? QColor("#cedeef") : QColor("#425b7a"), 1.5, Qt::SolidLine, Qt::RoundCap));
         p.setBrush(Qt::NoBrush);
@@ -327,9 +327,8 @@ void styleTimeEditor(QDateTimeEdit *editor)
 {
     editor->setButtonSymbols(QAbstractSpinBox::NoButtons);
     editor->setMinimumHeight(36);
-    editor->setStyleSheet("QDateTimeEdit{background:palette(alternate-base);color:palette(text);border:1px solid transparent;"
-                          "border-radius:9px;padding:3px 36px 3px 10px;font-family:'Segoe UI';font-size:14px;}"
-                          "QDateTimeEdit:focus{border-color:#759ee5;}");
+    editor->setStyleSheet(fieldStylesheet() + QStringLiteral(
+        "QDateTimeEdit{padding:3px 36px 3px 10px;font-family:'Segoe UI';font-size:14px;}"));
     new TimeButton(editor);
 }
 }

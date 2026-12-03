@@ -362,7 +362,7 @@ void RecordHud::showControls(bool preparation)
 void RecordHud::styleControls()
 {
     const bool dark = PanelStyle::darkTheme();
-    setStyleSheet(QString(
+    setStyleSheet(PanelStyle::fieldStylesheet() + QString(
         "QFrame#recordingSurface{background:%1;border:1px solid %2;border-radius:12px;}"
         "QFrame#recordingDivider{background:%2;}"
         "QLabel{color:%3;background:transparent;font-size:13px;}"
@@ -372,31 +372,26 @@ void RecordHud::styleControls()
         "QLabel#recordingTime{color:%3;font-family:Consolas;font-size:15px;font-weight:600;}"
         "QLabel#recordingCountdownNumber{font-family:Consolas;font-size:26px;font-weight:600;}"
         "QLabel#recordingCountdownTitle{font-size:15px;font-weight:600;}"
-        "QPushButton{background:transparent;color:%3;border:2px solid transparent;border-radius:8px;padding:3px 9px;}"
+        "QPushButton{background:transparent;color:%3;border:0;outline:0;border-radius:8px;padding:3px 9px;}"
         "QPushButton:enabled:hover{background:%5;}"
-        "QPushButton:checked,QPushButton:enabled:pressed{background:%6;border-color:%2;}"
-        "QPushButton:focus{border-color:%7;}"
+        "QPushButton:checked,QPushButton:enabled:pressed{background:%6;}"
         "QPushButton#startRecording{background:#2359ba;color:white;font-weight:600;}"
         "QPushButton#startRecording:hover{background:#1c4b9e;}"
         "QPushButton#startRecording:pressed{background:#163b80;}"
-        "QPushButton#startRecording:focus{border-color:#c2d8ff;}"
         "QPushButton#stopRecording{background:%8;color:%9;}"
         "QPushButton:disabled{color:%4;}"
-        "QPushButton#recordingAudioSource{background:transparent;border-color:transparent;color:%4;}"
+        "QPushButton#recordingAudioSource{background:transparent;color:%4;}"
         "QPushButton#recordingAudioSource:enabled:!checked:hover{color:%3;}"
         "QPushButton#recordingAudioSource:checked{color:%7;}"
-        "QPushButton#recordingAudioSource:focus{text-decoration:underline;}"
         "QFrame[recordingTimingMode=true]{background:palette(alternate-base);border-radius:9px;}"
-        "QFrame[recordingTimingMode=true] QRadioButton{background:transparent;color:%3;border:1px solid transparent;"
+        "QFrame[recordingTimingMode=true] QRadioButton{background:transparent;color:%3;border:0;outline:0;"
         "border-radius:7px;padding:0 8px;spacing:6px;font-size:13px;}"
         "QFrame[recordingTimingMode=true] QRadioButton:hover{background:%5;}"
-        "QFrame[recordingTimingMode=true] QRadioButton:checked{background:%1;border-color:%2;}"
+        "QFrame[recordingTimingMode=true] QRadioButton:checked{background:%1;}"
         "QFrame[recordingTimingMode=true] QRadioButton:pressed{background:%6;}"
-        "QFrame[recordingTimingMode=true] QRadioButton:focus{border-color:%7;}"
-        "QFrame[recordingTimingMode=true] QRadioButton::indicator{width:8px;height:8px;border:1px solid %4;border-radius:5px;}"
-        "QFrame[recordingTimingMode=true] QRadioButton::indicator:checked{background:%7;border-color:%7;}"
-        "QSpinBox{background:%1;color:%3;border:1px solid %2;border-radius:9px;padding:0 10px;}"
-        "QSpinBox:focus{border-color:%7;}")
+        "QFrame[recordingTimingMode=true] QRadioButton::indicator{width:8px;height:8px;background:%4;border:0;border-radius:4px;}"
+        "QFrame[recordingTimingMode=true] QRadioButton::indicator:checked{background:%7;}"
+        "QSpinBox{padding:0 10px;}")
         .arg(dark ? "#222c3b" : "#f9fbfe", dark ? "#46566e" : "#c4d2e4", dark ? "#e8edf6" : "#25364a",
              dark ? "#aab6c7" : "#5f7088", dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
              hudAccent(dark), dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244"));

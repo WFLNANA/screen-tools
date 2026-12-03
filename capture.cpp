@@ -536,8 +536,9 @@ class Overlay final : public QWidget
         s.editor = edit;
         edit->setObjectName("captureText");
         edit->setPlaceholderText("输入文字");
-        edit->setStyleSheet(
-            QString("QLineEdit{color:%1;background:white;border:1px solid #1677ff;padding:2px;}").arg(s.color.name()));
+        const QString surface = s.color.lightness() > 120 ? "rgba(20,24,31,242)" : "rgba(248,251,255,242)";
+        edit->setStyleSheet(QString("QLineEdit{color:%1;background:%2;border:0;outline:0;border-radius:6px;padding:2px 6px;}")
+                                .arg(s.color.name(), surface));
         QFont font("Microsoft YaHei UI");
         font.setPixelSize(19);
         edit->setFont(font);
@@ -650,16 +651,13 @@ class Overlay final : public QWidget
         bar->setAccessibleName("截图工具栏");
         bar->setCursor(Qt::ArrowCursor);
         const QString buttonStyle = QString(
-            "QToolButton{background:transparent;border:2px solid transparent;border-radius:7px;padding:0;color:%1;}"
+            "QToolButton{background:transparent;border:0;outline:0;border-radius:7px;padding:0;color:%1;}"
             "QToolButton:enabled:hover{background:%2;}"
-            "QToolButton:checked,QToolButton:enabled:pressed{background:%3;border-color:%4;}"
+            "QToolButton:checked,QToolButton:enabled:pressed{background:%3;}"
             "QToolButton#capturePrimary{background:#2359ba;color:white;font-weight:600;padding:0 10px;}"
             "QToolButton#capturePrimary:hover{background:#1c4b9e;}"
-            "QToolButton#capturePrimary:pressed{background:#163b80;}"
-            "QToolButton:focus{border-color:%5;}"
-            "QToolButton#capturePrimary:focus{border-color:#cde2ff;}")
-            .arg(ink.name(), dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
-                 dark ? "#789ed8" : "#88a9d8", dark ? "#a8caff" : "#285bb0");
+            "QToolButton#capturePrimary:pressed{background:#163b80;}")
+            .arg(ink.name(), dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff");
         const QString frameStyle = QString("QFrame#%1{background:%2;border:1px solid %3;border-radius:10px;}");
         bar->setStyleSheet(frameStyle.arg("captureTools", surface, border) + buttonStyle);
         auto *rows = new QVBoxLayout(bar);
