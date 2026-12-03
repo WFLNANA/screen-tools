@@ -1,8 +1,10 @@
 #pragma once
+
+#include "system/taskbarmetricoptions.h"
 #include <QtWidgets>
 #include <array>
 #include <functional>
-#include "taskbarmetrics.h"
+#include <utility>
 
 class SettingsPage final : public QObject
 {

@@ -1,56 +1,58 @@
 cmake_minimum_required(VERSION 3.20)
 set(DESKTOOLS_VERSION "1.0.0" CACHE STRING "ScreenDesk release version")
 project(ScreenDesk VERSION ${DESKTOOLS_VERSION} LANGUAGES CXX RC)
+
 set(CMAKE_CXX_STANDARD 17)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 add_compile_options(/utf-8 /EHsc)
-set(panel_sources panelstyle.cpp motion.cpp timepicker.cpp)
-qt_add_executable(ScreenDesk main.cpp systeminfopage.cpp systemsampler.cpp taskbarmetrics.cpp settingspage.cpp capture.cpp longshot.cpp scrollstitch.cpp eyes.cpp audio.cpp recorder.cpp worker.cpp recordhud.cpp ${panel_sources})
-target_link_libraries(ScreenDesk PRIVATE Qt6::Widgets pdh iphlpapi dwmapi ole32 oleaut32 uiautomationcore uuid ksuser gdi32 user32 advapi32 windowscodecs wtsapi32)
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_subdirectory(src)
 
-set_target_properties(ScreenDesk PROPERTIES WIN32_EXECUTABLE TRUE)
-target_sources(ScreenDesk PRIVATE networkpage.cpp releasepage.cpp builtinplugins.cpp screenshotocr.cpp)
 set(DESKTOOLS_PRODUCT_NAME "简助手")
 set(DESKTOOLS_EXECUTABLE_NAME "简助手.exe")
 configure_file(package/app.rc.in app.rc @ONLY)
-target_sources(ScreenDesk PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+qt_add_executable(ScreenDesk WIN32
+    src/app/main.cpp
+    src/app/mainwindow.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
+)
 target_compile_definitions(ScreenDesk PRIVATE DESKTOOLS_VERSION="${DESKTOOLS_VERSION}")
-target_link_libraries(ScreenDesk PRIVATE ws2_32)
-qt_add_resources(ScreenDesk "network_scripts" PREFIX "/network" FILES networkprobe.ps1 networkchange.ps1)
+target_link_libraries(ScreenDesk PRIVATE
+    desk_capture desk_display desk_network desk_plugins desk_builtin_plugins
+    desk_recording desk_settings desk_system desk_ui dwmapi user32 wtsapi32
+)
 qt_add_resources(ScreenDesk "theme_artwork" PREFIX "/themes" BASE "package" FILES package/qinglan-banner.png)
+
 option(DESK_BUILD_SEARCH_PLUGIN "Build the standalone file search plugin" OFF)
 if(DESK_BUILD_SEARCH_PLUGIN)
     set(DESKTOOLS_PRODUCT_NAME "文件快速搜索")
     set(DESKTOOLS_EXECUTABLE_NAME "FileSearch.exe")
     configure_file(package/app.rc.in filesearch.rc @ONLY)
-    qt_add_executable(FileSearch WIN32 filesearchmain.cpp builtinplugins.cpp ${panel_sources}
-                      "${CMAKE_CURRENT_BINARY_DIR}/filesearch.rc")
-    target_link_libraries(FileSearch PRIVATE Qt6::Widgets user32)
+    qt_add_executable(FileSearch WIN32 src/plugins/filesearchmain.cpp "${CMAKE_CURRENT_BINARY_DIR}/filesearch.rc")
+    target_link_libraries(FileSearch PRIVATE desk_builtin_plugins desk_ui user32)
 endif()
+
 option(DESK_TESTS "Build desktop smoke checks" OFF)
 if(DESK_TESTS)
-    add_executable(DeskTests tests/smoke.cpp capture.cpp longshot.cpp scrollstitch.cpp ${panel_sources} recorder.cpp audio.cpp recordhud.cpp)
-    target_include_directories(DeskTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(DeskTests PRIVATE Qt6::Widgets dwmapi ole32 uuid ksuser gdi32 user32 windowscodecs)
-endif()
-if(DESK_TESTS)
-    add_executable(NetworkTests tests/network.cpp networkpage.cpp ${panel_sources})
-    target_include_directories(NetworkTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(NetworkTests PRIVATE Qt6::Widgets iphlpapi ws2_32 user32)
-    qt_add_resources(NetworkTests "test_network_scripts" PREFIX "/network" FILES networkprobe.ps1 networkchange.ps1)
-    add_executable(CaptureUiTests tests/capture_ui.cpp capture.cpp longshot.cpp scrollstitch.cpp recordhud.cpp screenshotocr.cpp ${panel_sources})
-    target_include_directories(CaptureUiTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(CaptureUiTests PRIVATE Qt6::Widgets dwmapi gdi32 user32 ole32 windowscodecs)
-    add_executable(SystemInfoTests tests/systeminfo.cpp systemsampler.cpp ${panel_sources})
-    target_include_directories(SystemInfoTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(SystemInfoTests PRIVATE Qt6::Widgets pdh iphlpapi user32)
-    add_executable(TaskbarClickTests tests/taskbar_click.cpp taskbarmetrics.cpp)
-    target_include_directories(TaskbarClickTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(TaskbarClickTests PRIVATE Qt6::Widgets ole32 oleaut32 uiautomationcore uuid user32 gdi32)
-    add_executable(SettingsTests tests/settings.cpp settingspage.cpp ${panel_sources})
-    target_include_directories(SettingsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(SettingsTests PRIVATE Qt6::Widgets user32 advapi32)
+    add_executable(DeskTests tests/smoke.cpp)
+    target_link_libraries(DeskTests PRIVATE desk_capture desk_recording dwmapi user32)
+
+    add_executable(NetworkTests tests/network.cpp)
+    target_link_libraries(NetworkTests PRIVATE desk_network desk_ui)
+
+    add_executable(CaptureUiTests tests/capture_ui.cpp)
+    target_link_libraries(CaptureUiTests PRIVATE desk_capture desk_recording desk_plugins desk_ui dwmapi user32)
+
+    add_executable(SystemInfoTests tests/systeminfo.cpp)
+    target_link_libraries(SystemInfoTests PRIVATE desk_system desk_ui iphlpapi)
+
+    add_executable(TaskbarClickTests tests/taskbar_click.cpp)
+    target_link_libraries(TaskbarClickTests PRIVATE desk_system user32)
+
+    add_executable(SettingsTests tests/settings.cpp)
+    target_link_libraries(SettingsTests PRIVATE desk_settings desk_ui user32 advapi32)
+
     add_executable(DisplayTests tests/display.cpp)
     target_link_libraries(DisplayTests PRIVATE Qt6::Core advapi32)
 endif()

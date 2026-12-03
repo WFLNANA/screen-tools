@@ -1,0 +1,3 @@
+add_library(desk_ui STATIC panelstyle.cpp motion.cpp timepicker.cpp)
+target_include_directories(desk_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+target_link_libraries(desk_ui PUBLIC Qt6::Widgets PRIVATE user32)

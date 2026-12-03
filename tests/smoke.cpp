@@ -1,6 +1,6 @@
-#include "capture.h"
-#include "recorder.h"
-#include "recordresolution.h"
+#include "capture/capture.h"
+#include "recording/recorder.h"
+#include "recording/recordresolution.h"
 #include <cmath>
 #include <cstdio>
 #include <dwmapi.h>

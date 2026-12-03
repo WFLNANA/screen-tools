@@ -2,6 +2,7 @@
 #include <QImage>
 #include <QMap>
 #include <QPainter>
+#include <QVector>
 #include <array>
 #include <atomic>
 #include <functional>

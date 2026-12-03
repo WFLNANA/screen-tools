@@ -1,6 +1,6 @@
 #include "releasepage.h"
 #include "builtinplugins.h"
-#include "panelstyle.h"
+#include "ui/panelstyle.h"
 #include "screenshotocr.h"
 #include <QAccessible>
 #include <QDesktopServices>

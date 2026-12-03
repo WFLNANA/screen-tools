@@ -81,12 +81,3 @@ class RecordHud final : public QWidget
     void setPreparationSize(QSize outputSize);
     void positionBorder(const QRect &region);
 };
-
-struct DesktopFrame;
-struct PreparedRecordingRegion
-{
-    QRect area;
-    RecordingOptions options;
-};
-std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame &frame, RecordHud &hud,
-                                                             bool speaker, bool microphone, const QString &resolution);

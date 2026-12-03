@@ -1,11 +1,13 @@
 #include "capture.h"
 #include "longshot.h"
-#include "panelstyle.h"
-#include "recordhud.h"
-#include "recordresolution.h"
+#include "ui/panelstyle.h"
+#include "recordingregion.h"
+#include "recording/recordresolution.h"
 #include <QtGui/qscreen_platform.h>
 #include <dwmapi.h>
+#include <algorithm>
 #include <iterator>
+#include <utility>
 #include <stdexcept>
 #include <windows.h>
 
