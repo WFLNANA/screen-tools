@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+set(DESKTOOLS_CALENDAR_VERSION "1.0.0" CACHE STRING "Calendar plugin version")
+project(DeskCalendar VERSION ${DESKTOOLS_CALENDAR_VERSION} LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+get_filename_component(host "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+qt_add_executable(DeskCalendar WIN32 calendar.cpp calendardata.cpp
+    "${host}/panelstyle.cpp" "${host}/motion.cpp" "${host}/timepicker.cpp")
+target_include_directories(DeskCalendar PRIVATE "${host}")
+target_compile_definitions(DeskCalendar PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_compile_options(DeskCalendar PRIVATE /utf-8 /EHsc)
+target_link_libraries(DeskCalendar PRIVATE Qt6::Widgets user32 ole32 icu)
