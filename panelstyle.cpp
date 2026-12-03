@@ -242,16 +242,22 @@ QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage
     }
     else if (g == Glyph::Minimize)
         p.drawLine(13, 28, 35, 28);
-    else if (g == Glyph::Lock)
+    else if (g == Glyph::Lock || g == Glyph::Unlock)
     {
         QPainterPath shackle;
-        shackle.moveTo(16, 22);
-        shackle.lineTo(16, 17);
-        shackle.arcTo(QRectF(16, 9, 16, 16), 180, -180);
-        shackle.lineTo(32, 22);
+        const qreal left = g == Glyph::Lock ? 16 : 20;
+        shackle.moveTo(left, g == Glyph::Lock ? 22 : 16);
+        shackle.arcTo(QRectF(left, 8, 16, 16), 180, -180);
+        shackle.lineTo(left + 16, 22);
         p.drawPath(shackle);
         p.drawRoundedRect(QRectF(12, 22, 24, 16), 3, 3);
         p.drawLine(24, 28, 24, 32);
+    }
+    else if (g == Glyph::Previous || g == Glyph::Next)
+    {
+        const int direction = g == Glyph::Previous ? -1 : 1;
+        p.drawPolyline(QPolygonF{{24. - direction * 4, 14}, {24. + direction * 5, 24},
+                                 {24. - direction * 4, 34}});
     }
     else if (g == Glyph::Play)
     {
@@ -343,6 +349,13 @@ QFrame *surfaceCard()
     auto *frame = new QFrame;
     frame->setObjectName("whiteCard");
     frame->setGraphicsEffect(new CardShadow(frame));
+    return frame;
+}
+
+QFrame *toolBar()
+{
+    auto *frame = new QFrame;
+    frame->setObjectName("deskToolBar");
     return frame;
 }
 
@@ -966,13 +979,17 @@ QPlainTextEdit#ocrResult:focus{border-color:#94b9ff;}
 QToolButton#pluginIcon{background:transparent;border:2px solid transparent;border-radius:12px;}
 QToolButton#pluginIcon:hover{background:#3b4658;}
 QToolButton#pluginIcon:pressed{background:#465676;}
-QFrame#pluginItem{background:rgba(57,68,84,154);border:1px solid transparent;border-radius:16px;}
+QFrame#pluginItem{background:rgba(57,68,84,194);border:1px solid #46566c;border-radius:16px;}
 QFrame#pluginItem:hover{background:#344255;border-color:#566c88;}
 QPushButton#pluginCardTarget{background:transparent;border:2px solid transparent;border-radius:16px;padding:0;}
 QPushButton#pluginCardTarget:enabled:pressed{background:rgba(148,185,255,26);}
-QToolButton#pluginIcon:focus,QPushButton#pluginCardTarget:enabled:focus{border-color:#94b9ff;}
-QPushButton#pluginDetail{padding:4px 10px;min-height:24px;}
+QToolButton#pluginIcon:focus,QPushButton#pluginCardTarget:enabled:focus,QPushButton#pluginDetail:focus{border-color:#94b9ff;}
+QPushButton#pluginDetail{background:transparent;border-color:transparent;padding:4px 8px;}
+QPushButton#pluginDetail:enabled{color:palette(link);}
+QPushButton#pluginDetail:enabled:hover{background:#3e516b;}
+QPushButton#pluginDetail:enabled:pressed{background:#465c79;}
 QFrame#pluginDrawer{background:#252b35;border:1px solid #46566c;border-radius:14px;}
+QFrame#pluginDrawer QPushButton{min-height:26px;}
 QFrame#updateStatusPanel,QPushButton#updateBanner{background:#293543;border:1px solid #3b4b61;border-radius:10px;}
 QLabel#updateStatus,QLabel#updatePercent,QLabel#updateBannerText{font-size:13px;color:#d6e4f5;}
 QLabel#updateBannerAction{font-size:13px;font-weight:600;color:#a2c1ff;}
@@ -980,7 +997,7 @@ QPushButton#updateBanner:hover{background:#344358;}
 QPushButton#updateBanner:pressed{background:#394d68;}
 QPushButton#updateBanner:focus{border-color:#94b9ff;}
 QLabel#updateWarning{background:#46392e;color:#f3ce9d;border:1px solid #655141;border-radius:10px;padding:8px 12px;font-size:13px;}
-QFrame#updateDivider{background:#495565;border:0;}
+QFrame#updateDivider,QFrame#pluginDivider{background:#495565;border:0;}
 QPushButton[updateAction="true"]{min-height:30px;}
 QProgressBar#updateProgress{background:#40516a;border:0;border-radius:3px;}
 QProgressBar#updateProgress::chunk{background:#a2c1ff;border-radius:3px;}
@@ -1019,8 +1036,10 @@ QPlainTextEdit#ocrResult{border-color:#d4dfe7;}
 QPlainTextEdit#ocrResult:focus{border-color:#487ac1;}
 QToolButton#pluginIcon:hover{background:#e1edff;}
 QToolButton#pluginIcon:pressed{background:#cddffb;}
-QFrame#pluginItem{background:rgba(255,255,255,176);}
+QFrame#pluginItem{background:rgba(255,255,255,224);border-color:#dce6ef;}
 QFrame#pluginItem:hover{background:#edf5ff;border-color:#b8cde5;}
+QPushButton#pluginDetail:enabled:hover{background:#deebfa;}
+QPushButton#pluginDetail:enabled:pressed{background:#cfdef3;}
 QPushButton#pluginCardTarget:enabled:pressed{background:rgba(72,122,193,20);}
 QToolButton#pluginIcon:focus,QPushButton#pluginCardTarget:enabled:focus,QPushButton#pluginDetail:focus{border-color:#487ac1;}
 QToolButton#lockWindow:focus{border-color:#487ac1;}
@@ -1033,7 +1052,7 @@ QPushButton#updateBanner:hover{background:#e3edfb;}
 QPushButton#updateBanner:pressed{background:#d7e5f8;}
 QPushButton#updateBanner:focus{border-color:#487ac1;}
 QLabel#updateWarning{background:#fff4e4;color:#7b4717;border-color:#eed6b2;}
-QFrame#updateDivider{background:#dbe4ee;}
+QFrame#updateDivider,QFrame#pluginDivider{background:#dbe4ee;}
 QProgressBar#updateProgress{background:#d6e2f0;}
 QProgressBar#updateProgress::chunk{background:#336ade;}
 QPushButton#updateCheck:focus{border-color:#487ac1;}
@@ -1055,6 +1074,17 @@ QScrollBar:vertical{background:transparent;} QScrollBar::handle:vertical{backgro
             : QStringLiteral("QKeySequenceEdit QLineEdit,QDateTimeEdit{background:#f8fbfd;color:#28313b;border:1px "
                              "solid #ccd7e1;border-radius:6px;padding:5px;}");
     const bool dark = darkTheme();
+    style += QStringLiteral(R"(
+QFrame#deskToolBar { background:%1; border:1px solid %2; border-radius:10px; }
+QFrame#deskToolBarDivider { background:%2; }
+QFrame#deskToolBar QToolButton,QFrame#deskToolBar QPushButton[toolBarAction=true] {
+    background:transparent; color:palette(text); border:2px solid transparent; border-radius:7px;
+}
+QFrame#deskToolBar QToolButton:hover,QFrame#deskToolBar QPushButton[toolBarAction=true]:hover { background:%3; }
+QFrame#deskToolBar QToolButton:pressed,QFrame#deskToolBar QPushButton[toolBarAction=true]:pressed { background:%4; }
+QFrame#deskToolBar QToolButton:focus,QFrame#deskToolBar QPushButton[toolBarAction=true]:focus { border-color:%5; }
+)").arg(dark ? "#222c3b" : "#f9fbfe", dark ? "#46566e" : "#c4d2e4", dark ? "#344359" : "#e7eef9",
+         dark ? "#374e70" : "#dce9ff", dark ? "#a8caff" : "#285bb0");
     style += QStringLiteral(R"(
 QToolButton#navItem{background:transparent;color:%1;border:0;border-radius:10px;padding:4px;font-size:12px;}
 QToolButton#navItem:enabled:hover:!checked:!pressed{background:%2;}

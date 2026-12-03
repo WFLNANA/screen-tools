@@ -95,11 +95,12 @@ public static partial class ReleaseIO
     public static T Read<T>(byte[] bytes, JsonTypeInfo<T> type) =>
         JsonSerializer.Deserialize(bytes, type) ?? throw new InvalidDataException("JSON 内容为空。");
 
-    public static T Load<T>(string path, JsonTypeInfo<T> type)
+    public static T Load<T>(string path, JsonTypeInfo<T> type, FileShare share = FileShare.Read)
     {
-        if (new FileInfo(path).Length > MetadataLimit)
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, share);
+        if (input.Length > MetadataLimit)
             throw new InvalidDataException("元数据过大。");
-        return Read(File.ReadAllBytes(path), type);
+        return JsonSerializer.Deserialize(input, type) ?? throw new InvalidDataException("JSON 内容为空。");
     }
 
     public static byte[] Encode<T>(T value, JsonTypeInfo<T> type) => JsonSerializer.SerializeToUtf8Bytes(value, type);

@@ -5,6 +5,7 @@
 #include "scrollstitch.h"
 #include <QColorSpace>
 #include <QSaveFile>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <dwmapi.h>
@@ -351,6 +352,46 @@ static void checkOcrDialog(const QString &program)
     PanelStyle::setTheme(false);
     fprintf(stderr, "Offline simplified Chinese and English OCR, both themes and keyboard passed.\n");
 }
+static void checkRecordingControlsWithoutExclusion()
+{
+    const auto desktop = freezeDesktop();
+    RecordHud hud([](WId) { return false; });
+    bool started = false, stopped = false;
+    int pauseClicks = 0;
+    hud.togglePause = [&] { ++pauseClicks; };
+    hud.stopRequested = [&] { stopped = true; };
+    hud.prepare(desktop.bounds, false, false, [&](RecordingOptions) { started = true; }, [] {}, {}, true);
+    button(&hud, "开始录制")->click();
+    auto *card = hud.findChild<QWidget *>("recordingCountdown");
+    auto *number = hud.findChild<QLabel *>("recordingCountdownNumber");
+    check(card && card->isVisible() && number && number->text() == "3" && button(card, "取消")->isEnabled(),
+          "the countdown shows a distinct card with a large number and an enabled cancel action");
+    wait(1100);
+    check(number->isVisible() && number->text() == "2", "the countdown card updates the remaining seconds");
+    wait(2200);
+    check(started && hud.isVisible(), "the recording bar stays visible when Windows rejects capture exclusion");
+    check(!card->isVisible(), "the countdown card disappears once recording begins");
+    const auto windows = QApplication::topLevelWidgets();
+    const auto edges = std::count_if(windows.cbegin(), windows.cend(), [](QWidget *window) {
+        return window->objectName() == "recordingEdge" && window->isVisible();
+    });
+    check(edges == 4 * desktop.monitors.size(), "full-screen outlines stay visible when capture exclusion is rejected");
+    hud.updateRecording(true, false, true, {});
+    button(&hud, "暂停")->click();
+    hud.updateRecording(false, true, true, {});
+    button(&hud, "继续")->click();
+    button(&hud, "停止保存")->click();
+    check(pauseClicks == 2 && stopped, "pause, resume and stop still work without capture exclusion");
+    hud.finish();
+
+    bool cancelled = false;
+    hud.prepare(desktop.bounds, false, false, [](RecordingOptions) {}, [&] { cancelled = true; }, {}, true);
+    button(&hud, "开始录制")->click();
+    QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+    QApplication::sendEvent(&hud, &escape);
+    check(cancelled && !hud.isVisible(), "Escape cancels the countdown card and closes the preparation UI");
+}
+
 int main(int argc, char **argv)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -360,8 +401,14 @@ int main(int argc, char **argv)
     app.setStyle("Fusion");
     PanelStyle::setTheme(false);
     const auto args = app.arguments();
+    if (args.value(1) == "--recording-controls")
+    {
+        checkRecordingControlsWithoutExclusion();
+        return 0;
+    }
     if (args.value(1) == "--ocr-program")
         checkOcrDialog(args.value(2));
+    checkRecordingControlsWithoutExclusion();
     checkDocumentStitching();
     QTemporaryDir temp;
     check(temp.isValid(), "temp dir");
@@ -422,6 +469,33 @@ int main(int argc, char **argv)
     check(!shotCursor.isNull() && !recordCursor.isNull() && shotCursor != recordCursor,
           "screenshot and recording show distinct mode cursors before the first mouse move");
     {
+        RecordHud hud;
+        const QPoint center = (a + b) / 2, moveBy(20, 12), growBy(22, 18);
+        auto expected = region.translated(physical(center + moveBy) - physical(center));
+        expected.setBottomRight(physical(b + moveBy + growBy));
+        QTimer::singleShot(100, [&] {
+            auto *under = QApplication::widgetAt(a);
+            check(under && under->window()->objectName() == "captureOverlay",
+                  "recording starts with a desktop selection overlay");
+            auto *view = under->window();
+            auto drag = [&](QPoint from, QPoint to) {
+                mouse(view, QEvent::MouseButtonPress, from);
+                mouse(view, QEvent::MouseMove, to);
+                mouse(view, QEvent::MouseButtonRelease, to);
+            };
+            drag(a, b);
+            check(view->isVisible() && hud.preparing(), "recording keeps the mask while awaiting confirmation");
+            drag(center, center + moveBy);
+            drag(b + moveBy, b + moveBy + growBy);
+            button(&hud, "开始录制")->click();
+            check(!surface("captureOverlay"), "recording dismisses the mask before its countdown");
+        });
+        const auto prepared = prepareRecordingRegion(frame, hud, false, false, "original");
+        check(prepared && prepared->area == expected && !surface("captureOverlay"),
+              "the final recording region uses the moved and resized rectangle with the mask gone");
+        hud.finish();
+    }
+    {
         PanelStyle::setTheme(true);
         RecordHud hud;
         bool started = false;
@@ -429,6 +503,15 @@ int main(int argc, char **argv)
             started = !settings.startAt.isValid() && settings.durationMs == 0;
         }, [] {});
         wait(80);
+        const auto firstSize = hud.size();
+        auto *firstDurationMode = hud.findChild<QFrame *>("recordingDurationMode");
+        check(firstDurationMode != nullptr, "recording duration controls are visible on first opening");
+        const auto firstModes = firstDurationMode->findChildren<QRadioButton *>();
+        check(firstModes.size() == 2, "recording duration offers two choices");
+        firstModes.last()->click();
+        check(hud.width() == firstSize.width(), "opening the minute entry keeps the initial toolbar width");
+        firstModes.first()->click();
+        check(hud.size() == firstSize, "collapsing minutes restores the initial toolbar size");
         auto visibleInDesktopCapture = [](QWidget *widget) {
             DWORD affinity = WDA_NONE;
             return !GetWindowDisplayAffinity(reinterpret_cast<HWND>(widget->winId()), &affinity) || affinity == WDA_NONE;
@@ -482,30 +565,102 @@ int main(int argc, char **argv)
         }
         hud.finish();
         check(!badge->isVisible(), "stop removes recording pointer");
-        hud.prepare(frame.bounds, false, false, [](RecordingOptions) {}, [] {});
+        QCursor::setPos(a);
+        hud.prepare(frame.bounds, false, false, [](RecordingOptions) {}, [] {}, {}, true);
         check(badge->isVisible() && visibleInDesktopCapture(badge) && visibleInDesktopCapture(&hud),
               "starting another preparation restores visibility to the controls and pointer");
+        const auto point = physical(a);
+        MONITORINFO monitor{sizeof(monitor)};
+        check(GetMonitorInfoW(MonitorFromPoint(POINT{point.x(), point.y()}, MONITOR_DEFAULTTONULL), &monitor),
+              "the monitor under the cursor is available");
+        const auto docked = windowBounds(hud);
+        check(qAbs(docked.center().x() - (monitor.rcWork.left + monitor.rcWork.right - 1) / 2) <= 1 &&
+                  docked.bottom() == monitor.rcWork.bottom - 13,
+              "full-screen controls are centered along the bottom of the launch monitor's work area");
+        recordingEdges = 0;
+        for (auto *edge : QApplication::topLevelWidgets())
+            if (edge->objectName() == "recordingEdge" && edge->isVisible())
+            {
+                check(frame.bounds.contains(windowBounds(*edge)), "full-screen borders are drawn on the desktop");
+                ++recordingEdges;
+            }
+        check(recordingEdges == frame.monitors.size() * 4, "each full-screen monitor is outlined");
         hud.cancelPreparation();
         check(!badge->isVisible(), "cancel removes recording pointer");
+        hud.beginScheduled(frame.bounds, {}, true);
+        recordingEdges = 0;
+        for (auto *edge : QApplication::topLevelWidgets())
+            if (edge->objectName() == "recordingEdge" && edge->isVisible())
+            {
+                ++recordingEdges;
+                DWORD edgeAffinity = 0;
+                if (GetWindowDisplayAffinity(reinterpret_cast<HWND>(edge->winId()), &edgeAffinity))
+                    check(edgeAffinity == 0x11 || edgeAffinity == WDA_NONE,
+                          "recording borders use capture exclusion or remain visible as ordinary windows");
+            }
+        check(hud.isVisible() && recordingEdges == frame.monitors.size() * 4,
+              "full-screen controls and outlines remain visible during recording");
+        const auto active = windowBounds(hud);
+        const bool anchored = qAbs(active.center().x() - docked.center().x()) <= 1 &&
+                              active.bottom() == docked.bottom();
+        if (!anchored)
+            fprintf(stderr, "Full-screen HUD anchor before (%d,%d), during (%d,%d)\n", docked.center().x(),
+                    docked.bottom(), active.center().x(), active.bottom());
+        check(anchored, "full-screen controls remain anchored when recording starts");
+        check(!surface("captureOverlay"), "full-screen recording does not use a selection mask");
+        hud.finish();
         PanelStyle::setTheme(false);
         RecordingOptions confirmed;
         hud.prepare(region, true, false, [&](RecordingOptions settings) { confirmed = settings; }, [] {});
-        const auto choices = hud.findChildren<QComboBox *>();
+        for (auto *source : {button(&hud, "系统声音"), button(&hud, "麦克风")})
+        {
+            const auto before = source->grab().toImage();
+            source->click();
+            const auto after = source->grab().toImage();
+            const QRect topEdges(0, 0, before.width(), qRound(5 * before.devicePixelRatio()));
+            check(before != after && before.copy(topEdges) == after.copy(topEdges),
+                  "audio selection changes the label or icon without adding a background or border");
+            source->click();
+        }
+        auto *startMode = hud.findChild<QFrame *>("recordingStartMode");
+        auto *durationMode = hud.findChild<QFrame *>("recordingDurationMode");
+        check(startMode && durationMode, "preparation offers visible start and duration choices");
+        const auto starts = startMode->findChildren<QRadioButton *>();
+        const auto choices = durationMode->findChildren<QRadioButton *>();
         auto *date = hud.findChild<QDateTimeEdit *>();
         auto *duration = hud.findChild<QSpinBox *>();
-        check(choices.size() == 2 && date && duration, "preparation offers start and duration settings");
-        check(!date->isVisible() && !duration->isVisible(), "default timing keeps extra fields collapsed");
-        choices[0]->setFocus();
-        QKeyEvent down(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
-        QApplication::sendEvent(choices[0], &down);
-        choices[1]->setCurrentIndex(1);
+        check(starts.size() == 2 && choices.size() == 2 && date && duration,
+              "preparation offers start and duration settings");
+        auto *immediate = starts[0], *scheduled = starts[1];
+        auto *unlimited = choices[0], *limited = choices[1];
+        check(immediate->isChecked() && unlimited->isChecked() && !date->isVisible() && !duration->isVisible(),
+              "default timing choices keep both editors collapsed");
+        const int compactHeight = hud.height();
+        const int bottom = durationMode->mapTo(&hud, QPoint(0, durationMode->height())).y();
+        check(compactHeight - bottom <= 16, "collapsed timing controls leave no empty editor row");
+        QKeyEvent right(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+        immediate->setFocus();
+        QApplication::sendEvent(immediate, &right);
+        check(scheduled->isChecked() && date->isVisible() && !duration->isVisible(),
+              "the right arrow selects a scheduled start and only reveals the date editor");
+        immediate->click();
+        check(!date->isVisible() && hud.height() == compactHeight, "immediate start collapses the date editor");
+        unlimited->setFocus();
+        QApplication::sendEvent(unlimited, &right);
+        check(limited->isChecked() && duration->isVisible() && hud.height() > compactHeight,
+              "the right arrow selects a limit and expands its minute field");
+        duration->setValue(3);
+        unlimited->click();
+        check(!duration->isVisible() && hud.height() == compactHeight, "switching back restores the compact height");
+        limited->click();
+        check(duration->isVisible() && duration->value() == 3, "the minute entry survives switching modes");
+        scheduled->click();
         check(date->isVisible() && duration->isVisible(), "scheduled start and a time limit reveal their editors");
         date->setDateTime(QDateTime::currentDateTime().addSecs(-300));
         button(&hud, "确认计划")->click();
         check(hud.preparing() && hud.findChild<QLabel *>("recordingTimeError")->isVisible(),
               "a past start stays in preparation and explains the field error");
         date->setDateTime(QDateTime::currentDateTime().addSecs(120));
-        duration->setValue(3);
         button(&hud, "确认计划")->click();
         check(confirmed.startAt > QDateTime::currentDateTime() && confirmed.durationMs == 180000 && confirmed.speaker &&
                   !hud.preparing() && !hud.isVisible() && !badge->isVisible(),

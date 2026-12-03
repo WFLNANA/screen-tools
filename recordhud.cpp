@@ -2,10 +2,13 @@
 #include "panelstyle.h"
 #include "recordclock.h"
 #include <dwmapi.h>
+#include <utility>
 #include <windows.h>
 
 namespace
 {
+constexpr int countdownSeconds = 3;
+
 enum class HudIcon
 {
     Sound,
@@ -13,6 +16,26 @@ enum class HudIcon
     Pause,
     Continue,
     Stop
+};
+const char *hudAccent(bool dark)
+{
+    return dark ? "#a8caff" : "#285bb0";
+}
+class CountdownNumber final : public QLabel
+{
+    void paintEvent(QPaintEvent *) override
+    {
+        const bool dark = PanelStyle::darkTheme();
+        const QRectF ring = QRectF(rect()).adjusted(3, 3, -3, -3);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor(dark ? "#46566e" : "#d8e3f3"), 3));
+        painter.drawEllipse(ring);
+        painter.setPen(QPen(QColor(hudAccent(dark)), 3, Qt::SolidLine, Qt::RoundCap));
+        painter.drawArc(ring, 90 * 16, -360 * 16 * text().toInt() / countdownSeconds);
+        painter.setFont(font());
+        painter.drawText(rect(), Qt::AlignCenter, text());
+    }
 };
 QIcon hudIcon(HudIcon icon, bool active = true)
 {
@@ -25,8 +48,8 @@ QIcon hudIcon(HudIcon icon, bool active = true)
     QColor ink(dark ? "#edf2fa" : "#2d4161");
     if (icon == HudIcon::Stop)
         ink = dark ? "#ff9ca8" : "#a03244";
-    else if (!active)
-        ink = dark ? "#aab6c7" : "#5f7088";
+    else if (icon == HudIcon::Sound || icon == HudIcon::Mic)
+        ink = active ? hudAccent(dark) : (dark ? "#aab6c7" : "#5f7088");
     p.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     if (icon == HudIcon::Sound)
     {
@@ -63,33 +86,47 @@ QIcon hudIcon(HudIcon icon, bool active = true)
     pm.setDevicePixelRatio(2);
     return QIcon(pm);
 }
-bool excludeFromCapture(HWND window)
+bool excludeFromCapture(WId id)
 {
+    const auto window = reinterpret_cast<HWND>(id);
     const auto os = QOperatingSystemVersion::current();
     DWORD affinity = 0;
     constexpr DWORD exclude = 0x11;
-    return os.microVersion() >= 19041 && SetWindowDisplayAffinity(window, exclude) &&
-           GetWindowDisplayAffinity(window, &affinity) && affinity == exclude;
+    if (os.microVersion() < 19041 || !SetWindowDisplayAffinity(window, exclude))
+        return false;
+    if (GetWindowDisplayAffinity(window, &affinity) && affinity == exclude)
+        return true;
+    SetWindowDisplayAffinity(window, WDA_NONE);
+    return false;
 }
 QRect asRectangle(RECT r)
 {
     return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
 }
-BOOL CALLBACK listWorkAreas(HMONITOR monitor, HDC, LPRECT, LPARAM data)
+QPoint physicalCursor()
 {
-    MONITORINFO info{sizeof(info)};
-    if (GetMonitorInfoW(monitor, &info))
-        reinterpret_cast<QList<QRect> *>(data)->append(asRectangle(info.rcWork));
-    return TRUE;
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    return {cursor.x, cursor.y};
+}
+QList<MONITORINFO> monitorInfo()
+{
+    QList<MONITORINFO> monitors;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR monitor, HDC, LPRECT, LPARAM data) -> BOOL {
+        MONITORINFO info{sizeof(info)};
+        if (GetMonitorInfoW(monitor, &info))
+            reinterpret_cast<QList<MONITORINFO> *>(data)->append(info);
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&monitors));
+    return monitors;
 }
 std::optional<QPoint> outsidePosition(const QRect &area, const QRect &bar)
 {
-    QList<QRect> monitors;
-    EnumDisplayMonitors(nullptr, nullptr, listWorkAreas, reinterpret_cast<LPARAM>(&monitors));
     std::optional<QPoint> result;
     qint64 score = std::numeric_limits<qint64>::max();
-    for (QRect screen : monitors)
+    for (const auto &monitor : monitorInfo())
     {
+        const auto screen = asRectangle(monitor.rcWork);
         QRect left = screen, right = screen, top = screen, bottom = screen;
         left.setRight(qMin(screen.right(), area.left() - 1));
         right.setLeft(qMax(screen.left(), area.right() + 1));
@@ -114,9 +151,11 @@ std::optional<QPoint> outsidePosition(const QRect &area, const QRect &bar)
 }
 } // namespace
 
-RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
+RecordHud::RecordHud(std::function<bool(WId)> exclude)
+    : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
     pointerBadge(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
-                              Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus)
+                              Qt::WindowTransparentForInput | Qt::WindowDoesNotAcceptFocus),
+    captureExclusion(exclude ? std::move(exclude) : excludeFromCapture)
 {
     pointerBadge.setObjectName("recordPointerBadge");
     pointerBadge.setAttribute(Qt::WA_ShowWithoutActivating);
@@ -135,9 +174,11 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
     auto *body = new QVBoxLayout(surface);
     body->setContentsMargins(12, 8, 10, 8);
     body->setSpacing(7);
-    auto *row = new QHBoxLayout;
+    controls = new QWidget;
+    auto *row = new QHBoxLayout(controls);
+    row->setContentsMargins(0, 0, 0, 0);
     row->setSpacing(6);
-    body->addLayout(row);
+    body->addWidget(controls);
     // The left grip and clock remain draggable even when buttons fill the rest of the bar.
     auto *grip = new QLabel("⠿");
     grip->setObjectName("recordingGrip");
@@ -169,8 +210,11 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
     };
     speaker = button("系统声音", changeSources);
     mic = button("麦克风", changeSources);
-    speaker->setCheckable(true);
-    mic->setCheckable(true);
+    for (auto *source : {speaker, mic})
+    {
+        source->setObjectName("recordingAudioSource");
+        source->setCheckable(true);
+    }
     row->addSpacing(4);
     cancel = button("取消", [this] { cancelPreparation(); });
     start = button("开始录制", [this] { confirmPreparation(); });
@@ -195,53 +239,98 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
     auto *columns = new QHBoxLayout;
     columns->setSpacing(10);
     timingLayout->addLayout(columns);
-    auto addTimingField = [&](const QString &name, QComboBox *choice, QWidget *editor) {
+    auto addTimingField = [&](const QString &name, const char *objectName, QRadioButton *first, QRadioButton *second,
+                              QWidget *editor) {
+        auto *control = new QFrame;
+        control->setObjectName(objectName);
+        control->setProperty("recordingTimingMode", true);
+        control->setAccessibleName(name);
+        auto *segments = new QHBoxLayout(control);
+        segments->setContentsMargins(3, 3, 3, 3);
+        segments->setSpacing(3);
+        for (auto *choice : {first, second})
+        {
+            choice->setCursor(Qt::PointingHandCursor);
+            choice->setMinimumHeight(30);
+            segments->addWidget(choice, 1);
+        }
+        first->setChecked(true);
+
         auto *column = new QVBoxLayout;
         column->setSpacing(4);
         auto *label = new QLabel(name);
         label->setObjectName("recordingFieldLabel");
-        label->setBuddy(choice);
-        choice->setAccessibleName(name);
+        label->setBuddy(first);
         column->addWidget(label);
-        column->addWidget(choice);
+        column->addWidget(control);
         column->addWidget(editor);
         columns->addLayout(column, 1);
         columns->setAlignment(column, Qt::AlignTop);
     };
-    startMode = PanelStyle::choiceBox();
-    startMode->addItems({"马上开始", "指定时间"});
+    startNow = new QRadioButton("马上开始");
+    scheduledStart = new QRadioButton("指定时间");
+    scheduledStart->setAccessibleDescription("选择录制开始的日期和时间");
     startAt = new QDateTimeEdit;
     startAt->setDisplayFormat("yyyy-MM-dd HH:mm");
     startAt->setAccessibleName("指定开始时间");
     PanelStyle::styleTimeEditor(startAt);
-    addTimingField("开始时间", startMode, startAt);
-    durationMode = PanelStyle::choiceBox();
-    durationMode->addItems({"不限（手动停止）", "按分钟设置"});
+    addTimingField("开始时间", "recordingStartMode", startNow, scheduledStart, startAt);
+    unlimitedDuration = new QRadioButton("不限");
+    limitedDuration = new QRadioButton("限时");
+    unlimitedDuration->setAccessibleDescription("手动停止录制");
+    limitedDuration->setAccessibleDescription("按分钟设置录制时长，到时自动保存");
     minutes = new QSpinBox;
     minutes->setButtonSymbols(QAbstractSpinBox::NoButtons);
     minutes->setMinimumHeight(36);
     minutes->setRange(1, std::numeric_limits<int>::max());
     minutes->setSuffix(" 分钟");
     minutes->setAccessibleName("录制分钟数");
-    addTimingField("录制时长", durationMode, minutes);
+    addTimingField("录制时长", "recordingDurationMode", unlimitedDuration, limitedDuration, minutes);
     scheduleError = new QLabel;
     scheduleError->setObjectName("recordingTimeError");
     scheduleError->setWordWrap(true);
     timingLayout->addWidget(scheduleError);
     body->addWidget(timing);
-    for (auto *choice : {startMode, durationMode})
-        connect(choice, &QComboBox::currentIndexChanged, this, &RecordHud::updateTimingFields);
+    countdownCard = new QWidget;
+    countdownCard->setObjectName("recordingCountdown");
+    auto *countdownLayout = new QHBoxLayout(countdownCard);
+    countdownLayout->setContentsMargins(2, 2, 2, 2);
+    countdownLayout->setSpacing(12);
+    countdownNumber = new CountdownNumber;
+    countdownNumber->setObjectName("recordingCountdownNumber");
+    countdownNumber->setFixedSize(48, 48);
+    countdownLayout->addWidget(countdownNumber);
+    auto *countdownTitle = new QLabel("即将开始录制");
+    countdownTitle->setObjectName("recordingCountdownTitle");
+    countdownLayout->addWidget(countdownTitle);
+    countdownLayout->addStretch();
+    cancelCountdown = new QPushButton("取消");
+    cancelCountdown->setAccessibleName("取消倒计时");
+    cancelCountdown->setToolTip("取消倒计时 (Esc)");
+    cancelCountdown->setCursor(Qt::PointingHandCursor);
+    cancelCountdown->setMinimumHeight(34);
+    countdownLayout->addWidget(cancelCountdown);
+    connect(cancelCountdown, &QPushButton::clicked, this, &RecordHud::cancelPreparation);
+    body->addWidget(countdownCard);
+    countdownCard->hide();
+    connect(scheduledStart, &QRadioButton::toggled, this, &RecordHud::updateTimingFields);
+    connect(limitedDuration, &QRadioButton::toggled, this, [this](bool enabled) {
+        minutes->setVisible(enabled);
+        if (stage == Stage::Prepare)
+            fitTimingControls();
+    });
     connect(startAt, &QDateTimeEdit::dateTimeChanged, this, [this] {
         if (scheduleError->isVisible())
             updateTimingFields();
     });
-    setTabOrder({speaker, mic, startMode, startAt, durationMode, minutes, cancel, start, pause, stop});
+    setTabOrder({speaker, mic, startNow, scheduledStart, startAt, unlimitedDuration, limitedDuration, minutes,
+                 cancel, start, pause, stop});
     countdown.setInterval(1000);
     countdown.setTimerType(Qt::PreciseTimer);
     connect(&countdown, &QTimer::timeout, this, [this] {
         if (--secondsLeft > 0)
         {
-            time->setNum(secondsLeft);
+            updateCountdownNumber();
             return;
         }
         countdown.stop();
@@ -253,6 +342,8 @@ RecordHud::RecordHud() : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Q
 }
 void RecordHud::showControls(bool preparation)
 {
+    countdownCard->hide();
+    controls->show();
     for (auto *b : {start, cancel})
         b->setVisible(preparation);
     for (auto *b : {speaker, mic})
@@ -264,7 +355,9 @@ void RecordHud::showControls(bool preparation)
     stop->setVisible(!preparation);
     time->setVisible(!preparation);
     timing->setVisible(preparation);
-    adjustSize();
+    controls->layout()->activate();
+    controls->updateGeometry();
+    fitTimingControls();
 }
 void RecordHud::styleControls()
 {
@@ -277,6 +370,8 @@ void RecordHud::styleControls()
         "QLabel#recordingFieldLabel{color:%4;font-size:12px;font-weight:600;}"
         "QLabel#recordingTimeError{color:%9;}"
         "QLabel#recordingTime{color:%3;font-family:Consolas;font-size:15px;font-weight:600;}"
+        "QLabel#recordingCountdownNumber{font-family:Consolas;font-size:26px;font-weight:600;}"
+        "QLabel#recordingCountdownTitle{font-size:15px;font-weight:600;}"
         "QPushButton{background:transparent;color:%3;border:2px solid transparent;border-radius:8px;padding:3px 9px;}"
         "QPushButton:enabled:hover{background:%5;}"
         "QPushButton:checked,QPushButton:enabled:pressed{background:%6;border-color:%2;}"
@@ -287,14 +382,28 @@ void RecordHud::styleControls()
         "QPushButton#startRecording:focus{border-color:#c2d8ff;}"
         "QPushButton#stopRecording{background:%8;color:%9;}"
         "QPushButton:disabled{color:%4;}"
-        "QSpinBox{background:palette(alternate-base);color:%3;border:1px solid transparent;border-radius:9px;padding-left:10px;}"
+        "QPushButton#recordingAudioSource{background:transparent;border-color:transparent;color:%4;}"
+        "QPushButton#recordingAudioSource:enabled:!checked:hover{color:%3;}"
+        "QPushButton#recordingAudioSource:checked{color:%7;}"
+        "QPushButton#recordingAudioSource:focus{text-decoration:underline;}"
+        "QFrame[recordingTimingMode=true]{background:palette(alternate-base);border-radius:9px;}"
+        "QFrame[recordingTimingMode=true] QRadioButton{background:transparent;color:%3;border:1px solid transparent;"
+        "border-radius:7px;padding:0 8px;spacing:6px;font-size:13px;}"
+        "QFrame[recordingTimingMode=true] QRadioButton:hover{background:%5;}"
+        "QFrame[recordingTimingMode=true] QRadioButton:checked{background:%1;border-color:%2;}"
+        "QFrame[recordingTimingMode=true] QRadioButton:pressed{background:%6;}"
+        "QFrame[recordingTimingMode=true] QRadioButton:focus{border-color:%7;}"
+        "QFrame[recordingTimingMode=true] QRadioButton::indicator{width:8px;height:8px;border:1px solid %4;border-radius:5px;}"
+        "QFrame[recordingTimingMode=true] QRadioButton::indicator:checked{background:%7;border-color:%7;}"
+        "QSpinBox{background:%1;color:%3;border:1px solid %2;border-radius:9px;padding:0 10px;}"
         "QSpinBox:focus{border-color:%7;}")
         .arg(dark ? "#222c3b" : "#f9fbfe", dark ? "#46566e" : "#c4d2e4", dark ? "#e8edf6" : "#25364a",
              dark ? "#aab6c7" : "#5f7088", dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
-             dark ? "#a8caff" : "#285bb0", dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244"));
+             hudAccent(dark), dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244"));
 }
 void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::function<void(RecordingOptions)> callback,
-                        std::function<void()> onCancel, QSize outputSize)
+                        std::function<void()> onCancel, QSize outputSize, bool fullScreen,
+                        std::function<void()> closeSelection)
 {
     if (stage != Stage::Idle)
         return;
@@ -306,35 +415,60 @@ void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::fun
     SetWindowDisplayAffinity(reinterpret_cast<HWND>(pointerBadge.winId()), WDA_NONE);
     positionPointerBadge();
     followPointer.start();
-    recordedArea = region;
+    setRecordingArea(region, fullScreen);
     options = {};
     begin = std::move(callback);
     cancelled = std::move(onCancel);
+    dismissSelection = std::move(closeSelection);
     const auto now = QDateTime::currentDateTime();
     startAt->setDateTime(now.addSecs(300 - now.time().second()).addMSecs(-now.time().msec()));
     minutes->setValue(30);
-    startMode->setCurrentIndex(0);
-    durationMode->setCurrentIndex(0);
+    startNow->setChecked(true);
+    unlimitedDuration->setChecked(true);
     stage = Stage::Prepare;
     speaker->setChecked(sys);
     mic->setChecked(microphone);
-    mode->setText(outputSize.isEmpty() ? QStringLiteral("录屏 · MP4") :
-                  QStringLiteral("MP4 · %1 × %2").arg(outputSize.width()).arg(outputSize.height()));
+    setPreparationSize(outputSize);
     dot->setStyleSheet("background:#ff646e;border-radius:4px");
-    showControls(true);
     updateTimingFields();
+    showControls(true);
     speaker->setIcon(hudIcon(HudIcon::Sound, sys));
     mic->setIcon(hudIcon(HudIcon::Mic, microphone));
     pause->setIcon(hudIcon(HudIcon::Pause));
     stop->setIcon(hudIcon(HudIcon::Stop));
-    positionBorder(region);
+    if (!dismissSelection)
+        positionBorder(region);
     show();
-    exclusionVerified = false;
+    keepOutsideCapture = false;
     SetWindowDisplayAffinity(reinterpret_cast<HWND>(winId()), WDA_NONE);
-    dock();
+    fitTimingControls();
     raise();
     activateWindow();
     start->setFocus();
+}
+void RecordHud::setRecordingArea(const QRect &region, bool fullScreen)
+{
+    recordedArea = region;
+    fullDesktop = fullScreen;
+    if (fullDesktop)
+    {
+        fullScreenAnchor = physicalCursor();
+        if (auto *display = QGuiApplication::screenAt(QCursor::pos()))
+            setScreen(display);
+    }
+}
+void RecordHud::setPreparationSize(QSize outputSize)
+{
+    mode->setText(outputSize.isEmpty() ? QStringLiteral("录屏 · MP4") :
+                  QStringLiteral("MP4 · %1 × %2").arg(outputSize.width()).arg(outputSize.height()));
+}
+void RecordHud::updatePreparationRegion(const QRect &region, QSize outputSize)
+{
+    if (stage != Stage::Prepare)
+        return;
+    recordedArea = region;
+    setPreparationSize(outputSize);
+    fitTimingControls();
 }
 void RecordHud::dock()
 {
@@ -343,9 +477,21 @@ void RecordHud::dock()
     mode->setToolTip({});
     RECT target{region.left(), region.top(), region.right() + 1, region.bottom() + 1}, bar;
     MONITORINFO m{sizeof(m)};
-    if (GetMonitorInfoW(MonitorFromRect(&target, MONITOR_DEFAULTTONEAREST), &m) && GetWindowRect(handle, &bar))
+    const auto monitor = fullDesktop
+        ? MonitorFromPoint(POINT{fullScreenAnchor.x(), fullScreenAnchor.y()}, MONITOR_DEFAULTTONEAREST)
+        : MonitorFromRect(&target, MONITOR_DEFAULTTONEAREST);
+    if (GetMonitorInfoW(monitor, &m) && GetWindowRect(handle, &bar))
     {
         const int w = bar.right - bar.left, h = bar.bottom - bar.top;
+        if (fullDesktop)
+        {
+            const auto work = asRectangle(m.rcWork);
+            const int x = qMax(work.left(), work.left() + (work.width() - w) / 2);
+            const int y = qMax(work.top(), work.bottom() + 1 - h - 12);
+            SetWindowPos(handle, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            mode->setToolTip("全屏录制时可用托盘或录屏快捷键停止");
+            return;
+        }
         const QRect preferred(region.center().x() - w / 2, region.bottom() + 9, w, h);
         const int x =
             qBound(int(m.rcWork.left), preferred.x(), qMax(int(m.rcWork.left), int(m.rcWork.right) - w));
@@ -362,14 +508,24 @@ void RecordHud::dock()
 }
 void RecordHud::positionBorder(const QRect &area)
 {
-    // All four strips sit wholly outside the captured physical rectangle, even on displays with negative origins.
     constexpr int line = 3;
     const char *outerEdges[] = {"top", "bottom", "left", "right"};
-    const std::array<QRect, 4> strips{QRect(area.left() - line, area.top() - line, area.width() + 2 * line, line),
-                                      QRect(area.left() - line, area.bottom() + 1, area.width() + 2 * line, line),
-                                      QRect(area.left() - line, area.top(), line, area.height()),
-                                      QRect(area.right() + 1, area.top(), line, area.height())};
-    for (size_t i = 0; i < edges.size(); ++i)
+    std::vector<QRect> strips;
+    auto append = [&](const QRect &r) {
+        strips.emplace_back(r.left() - line, r.top() - line, r.width() + 2 * line, line);
+        strips.emplace_back(r.left() - line, r.bottom() + 1, r.width() + 2 * line, line);
+        strips.emplace_back(r.left() - line, r.top(), line, r.height());
+        strips.emplace_back(r.right() + 1, r.top(), line, r.height());
+    };
+    if (fullDesktop)
+    {
+        for (const auto &monitor : monitorInfo())
+            append(asRectangle(monitor.rcMonitor).adjusted(line, line, -line, -line));
+    }
+    else
+        append(area);
+    edges.resize(qMax(edges.size(), strips.size()));
+    for (size_t i = 0; i < strips.size(); ++i)
     {
         auto &edge = edges[i];
         if (!edge)
@@ -379,7 +535,7 @@ void RecordHud::positionBorder(const QRect &area)
             edge->setObjectName("recordingEdge");
             edge->setAttribute(Qt::WA_ShowWithoutActivating);
             edge->setStyleSheet(QString("QWidget#recordingEdge{background:#ff8190;border-%1:1px solid #243041;}")
-                                    .arg(outerEdges[i]));
+                                    .arg(outerEdges[i % 4]));
         }
         const auto &r = strips[i];
         RECT box{r.x(), r.y(), r.right() + 1, r.bottom() + 1};
@@ -389,18 +545,35 @@ void RecordHud::positionBorder(const QRect &area)
             continue;
         }
         HWND h = reinterpret_cast<HWND>(edge->winId());
+        if (!fullDesktop || stage != Stage::Recording)
+            SetWindowDisplayAffinity(h, WDA_NONE);
         edge->show();
         SetWindowPos(h, HWND_TOPMOST, r.x(), r.y(), r.width(), r.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (fullDesktop && stage == Stage::Recording)
+            captureExclusion(edge->winId());
     }
+    for (size_t i = strips.size(); i < edges.size(); ++i)
+        if (edges[i])
+            edges[i]->hide();
 }
 void RecordHud::updateTimingFields()
 {
-    const bool scheduled = startMode->currentIndex() == 1;
+    const bool scheduled = scheduledStart->isChecked();
     startAt->setVisible(scheduled);
-    minutes->setVisible(durationMode->currentIndex() == 1);
+    minutes->setVisible(limitedDuration->isChecked());
     scheduleError->hide();
     start->setText(scheduled ? "确认计划" : "开始录制");
     start->setAccessibleName(start->text());
+    fitTimingControls();
+}
+void RecordHud::fitTimingControls()
+{
+    timing->layout()->activate();
+    timing->updateGeometry();
+    auto *surface = timing->parentWidget();
+    surface->layout()->activate();
+    surface->updateGeometry();
+    layout()->activate();
     adjustSize();
     if (isVisible() && stage == Stage::Prepare)
         dock();
@@ -409,9 +582,9 @@ void RecordHud::confirmPreparation()
 {
     if (stage != Stage::Prepare)
         return;
-    options = {{}, durationMode->currentIndex() == 1 ? qint64(minutes->value()) * 60000 : 0,
+    options = {{}, limitedDuration->isChecked() ? qint64(minutes->value()) * 60000 : 0,
                speaker->isChecked(), mic->isChecked()};
-    if (startMode->currentIndex() == 1)
+    if (scheduledStart->isChecked())
     {
         const auto chosen = startAt->dateTime();
         options.startAt = chosen.addMSecs(-chosen.time().msec() - 1000 * chosen.time().second());
@@ -420,10 +593,14 @@ void RecordHud::confirmPreparation()
             scheduleError->setText("请选择未来的开始时间。");
             scheduleError->show();
             startAt->setFocus();
-            adjustSize();
-            dock();
+            fitTimingControls();
             return;
         }
+    }
+    if (auto dismiss = std::exchange(dismissSelection, {}))
+        dismiss();
+    if (options.startAt.isValid())
+    {
         auto run = std::move(begin);
         const auto confirmed = options;
         finish();
@@ -432,24 +609,28 @@ void RecordHud::confirmPreparation()
         return;
     }
     stage = Stage::Countdown;
-    secondsLeft = 3;
-    mode->setText("录制倒计时");
-    time->setNum(secondsLeft);
-    time->show();
-    speaker->hide();
-    mic->hide();
-    start->hide();
+    secondsLeft = countdownSeconds;
+    updateCountdownNumber();
+    controls->hide();
     timing->hide();
-    adjustSize();
+    countdownCard->show();
+    fitTimingControls();
     dock();
+    positionBorder(recordedArea);
+    cancelCountdown->setFocus();
     countdown.start();
 }
-void RecordHud::beginScheduled(const QRect &region, const RecordingOptions &settings)
+void RecordHud::updateCountdownNumber()
+{
+    countdownNumber->setNum(secondsLeft);
+    countdownNumber->setAccessibleName(QString("剩余 %1 秒").arg(secondsLeft));
+}
+void RecordHud::beginScheduled(const QRect &region, const RecordingOptions &settings, bool fullScreen)
 {
     if (stage != Stage::Idle)
         return;
     styleControls();
-    recordedArea = region;
+    setRecordingArea(region, fullScreen);
     options = settings;
     speaker->setChecked(options.speaker);
     mic->setChecked(options.microphone);
@@ -458,7 +639,7 @@ void RecordHud::beginScheduled(const QRect &region, const RecordingOptions &sett
 void RecordHud::enterRecording()
 {
     setAttribute(Qt::WA_ShowWithoutActivating);
-    badgeExcluded = excludeFromCapture(reinterpret_cast<HWND>(pointerBadge.winId()));
+    badgeExcluded = captureExclusion(pointerBadge.winId());
     if (!badgeExcluded)
     {
         followPointer.stop();
@@ -473,16 +654,18 @@ void RecordHud::enterRecording()
     pause->setEnabled(false);
     stop->setEnabled(true);
     showControls(false);
-    exclusionVerified = false;
     const auto handle = reinterpret_cast<HWND>(winId());
     SetWindowDisplayAffinity(handle, WDA_NONE);
     dock();
     RECT bounds{};
-    const bool outside = GetWindowRect(handle, &bounds) && !recordedArea.intersects(asRectangle(bounds));
-    if (!outside)
-        exclusionVerified = excludeFromCapture(handle);
+    keepOutsideCapture = GetWindowRect(handle, &bounds) && !recordedArea.intersects(asRectangle(bounds));
     stage = Stage::Recording;
-    setVisible(outside || exclusionVerified);
+    cancelled = {};
+    show();
+    if (fullDesktop)
+        dock();
+    if (!keepOutsideCapture && !captureExclusion(winId()))
+        mode->setToolTip("当前桌面无法排除录屏控件，操作栏可能出现在录像中。也可从录屏页或托盘控制。");
     positionBorder(recordedArea);
     DwmFlush();
 }
@@ -558,7 +741,7 @@ void RecordHud::updateRecording(bool ready, bool paused, bool canStop, const QSt
     pause->setEnabled(canStop && (ready || paused));
     stop->setEnabled(canStop);
     dot->setStyleSheet(ticking ? "background:#ff5764;border-radius:4px" : "background:#eeb769;border-radius:4px");
-    if (exclusionVerified || !isVisible())
+    if (!keepOutsideCapture)
         adjustSize();
 }
 void RecordHud::finish()
@@ -570,6 +753,7 @@ void RecordHud::finish()
     options = {};
     begin = {};
     cancelled = {};
+    dismissSelection = {};
     for (auto &edge : edges)
         if (edge)
             edge->hide();
@@ -605,7 +789,7 @@ void RecordHud::closeEvent(QCloseEvent *event)
 bool RecordHud::nativeEvent(const QByteArray &kind, void *message, qintptr *result)
 {
     MSG *msg = static_cast<MSG *>(message);
-    if (stage == Stage::Recording && !exclusionVerified && isVisible() && msg->message == WM_WINDOWPOSCHANGING)
+    if (stage == Stage::Recording && keepOutsideCapture && isVisible() && msg->message == WM_WINDOWPOSCHANGING)
     {
         WINDOWPOS *requested = reinterpret_cast<WINDOWPOS *>(msg->lParam);
         RECT old{};

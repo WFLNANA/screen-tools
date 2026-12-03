@@ -56,11 +56,11 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 目录 ID 使用 `calendar`，名称使用「日历」。插件使用 Windows 10 版本 1903 起提供的系统 ICU。在 Windows x64 构建机上，可单独构建并打包。
 
 ```powershell
-./distribution/build-calendar-plugin.ps1 -QtRoot C:\Qt\6.8.3\msvc2022_64 -Version 1.0.0 `
+./distribution/build-calendar-plugin.ps1 -QtRoot C:\Qt\6.8.3\msvc2022_64 -Version 1.0.1 `
   -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem
 ```
 
-将 `plugins/calendar/1.0.0/` 中的签名清单和 ZIP 上传到同 ID 条目。日历随宿主主题启动。发送到桌面后，可通过日历托盘菜单调整外观、解锁、移出桌面或退出插件。桌面背景图会复制到插件数据目录。节气日期、放假和补班标记随插件版本更新，当前内置 2026 和 2027 年数据。
+将 `plugins/calendar/1.0.1/` 中的签名清单和 ZIP 上传到同 ID 条目。日历随宿主主题启动。解锁时可从桌面日历任意位置拖动，点击日期和控件仍可操作。锁定时鼠标可穿过日历本体，悬停后可点击解锁图标。托盘菜单也可以解锁、调整外观、移出桌面或退出插件。桌面背景图会复制到插件数据目录。节气日期、放假和补班标记随插件版本更新，当前内置 2026 和 2027 年数据。
 
 ## 独立后台部署
 

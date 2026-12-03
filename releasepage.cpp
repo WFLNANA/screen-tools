@@ -262,8 +262,8 @@ class PluginIconTile final : public QWidget
 
 namespace
 {
-constexpr int pluginItemWidth = 232;
-constexpr int pluginGridSpacing = 12;
+constexpr int pluginItemMinimumWidth = 196;
+constexpr int pluginGridSpacing = 16;
 constexpr int updatePopupWidth = 508;
 constexpr int updatePopupInset = 14;
 constexpr int updateCardInset = 18;
@@ -281,6 +281,14 @@ QLabel *label(const QString &text, const char *style = nullptr)
     if (style)
         widget->setObjectName(style);
     return widget;
+}
+
+QFrame *pluginDivider()
+{
+    auto *line = new QFrame;
+    line->setObjectName("pluginDivider");
+    line->setFixedHeight(1);
+    return line;
 }
 
 QPushButton *actionButton(const QString &text, bool primary = false)
@@ -515,28 +523,31 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     catalogView = new QWidget;
     root->addWidget(catalogView);
     auto *layout = new QVBoxLayout(catalogView);
-    layout->setContentsMargins(20 - shadow.left(), 6, 20 - shadow.right(), 14 - shadow.bottom());
-    layout->setSpacing(10);
+    layout->setContentsMargins(20 - shadow.left(), 8, 20 - shadow.right(), 14 - shadow.bottom());
+    layout->setSpacing(12);
     auto *controls = new QVBoxLayout;
     controls->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
     controls->setSpacing(10);
     layout->addLayout(controls);
 
-    auto *heading = new QHBoxLayout;
-    heading->addWidget(label("插件中心", "featureName"), 1);
-    catalogSpinner = PanelStyle::activityIndicator();
-    catalogSpinner->hide();
-    heading->addWidget(catalogSpinner);
-    reload = actionButton("刷新目录");
-    heading->addWidget(reload);
-    controls->addLayout(heading);
+    controls->addWidget(label("插件中心", "featureName"));
 
+    auto *toolbar = new QHBoxLayout;
+    toolbar->setSpacing(8);
     search = new QLineEdit;
     search->setProperty("searchField", true);
     search->setPlaceholderText("搜索名称、分类或描述");
     search->setAccessibleName("搜索插件");
     search->setClearButtonEnabled(true);
-    controls->addWidget(search);
+    search->setMinimumHeight(38);
+    toolbar->addWidget(search, 1);
+    catalogSpinner = PanelStyle::activityIndicator();
+    catalogSpinner->hide();
+    toolbar->addWidget(catalogSpinner);
+    reload = actionButton("刷新目录");
+    reload->setMinimumSize(104, 38);
+    toolbar->addWidget(reload);
+    controls->addLayout(toolbar);
     auto *find = new QShortcut(QKeySequence::Find, this);
     find->setContext(Qt::WidgetWithChildrenShortcut);
     connect(find, &QShortcut::activated, search, [this] { search->setFocus(); search->selectAll(); });
@@ -555,27 +566,31 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     pluginScroll->viewport()->installEventFilter(this);
     auto *pluginBody = new QWidget;
     auto *results = new QVBoxLayout(pluginBody);
-    results->setContentsMargins(0, shadow.top(), 0, shadow.bottom());
-    results->setSpacing(6);
+    results->setContentsMargins(0, 6, 0, shadow.bottom());
+    results->setSpacing(14);
     const auto addSection = [results, shadow](PluginSection &section, const QString &title, const char *objectName) {
         section.container = new QWidget;
         section.container->setObjectName(objectName);
         section.container->setAccessibleName(title);
+        section.container->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         auto *layout = new QVBoxLayout(section.container);
         layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(2);
-        auto *heading = label(title, "section");
+        layout->setSpacing(0);
+        auto *heading = new QHBoxLayout;
         heading->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
-        layout->addWidget(heading);
+        heading->setSpacing(12);
+        heading->addWidget(label(title, "section"));
+        heading->addWidget(pluginDivider(), 1);
+        layout->addLayout(heading);
         section.cards = new QWidget;
+        section.cards->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         section.grid = new QGridLayout(section.cards);
         // Graphics effects render within this widget, including beyond each card's edges.
         section.grid->setContentsMargins(shadow);
         section.grid->setSpacing(pluginGridSpacing);
-        section.grid->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         layout->addWidget(section.cards);
         section.empty = label({}, "muted");
-        section.empty->setContentsMargins(shadow.left(), 5, shadow.right(), 8);
+        section.empty->setContentsMargins(shadow.left(), 12, shadow.right(), 8);
         layout->addWidget(section.empty);
         results->addWidget(section.container);
     };
@@ -621,8 +636,8 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     drawer->setObjectName("pluginDrawer");
     drawer->setAccessibleName("插件详情");
     auto *detail = new QVBoxLayout(drawer);
-    detail->setContentsMargins(18, 14, 18, 16);
-    detail->setSpacing(12);
+    detail->setContentsMargins(20, 16, 20, 20);
+    detail->setSpacing(14);
     drawerClose = new QToolButton;
     drawerClose->setObjectName("pluginIcon");
     drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close));
@@ -640,6 +655,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     detail->addLayout(identity);
     drawerMetadata = label({}, "muted");
     detail->addWidget(drawerMetadata);
+    detail->addWidget(pluginDivider());
     auto *detailScroll = new QScrollArea;
     detailScroll->setWidgetResizable(true);
     detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -663,14 +679,20 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     drawerActivity = label({}, "muted");
     drawerActivity->hide();
     detail->addWidget(drawerActivity);
+    drawerFooter = new QWidget;
+    auto *footer = new QVBoxLayout(drawerFooter);
+    footer->setContentsMargins(0, 0, 0, 0);
+    footer->setSpacing(12);
+    footer->addWidget(pluginDivider());
     auto *detailActions = new QHBoxLayout;
+    detailActions->setSpacing(8);
     drawerAction = actionButton({}, true);
     drawerRemove = actionButton("卸载插件");
     drawerRemove->setProperty("destructive", true);
     detailActions->addWidget(drawerRemove);
-    detailActions->addStretch();
-    detailActions->addWidget(drawerAction);
-    detail->addLayout(detailActions);
+    detailActions->addWidget(drawerAction, 1);
+    footer->addLayout(detailActions);
+    detail->addWidget(drawerFooter);
     drawerMotion = new QPropertyAnimation(drawer, "geometry", this);
     drawerMotion->setDuration(190);
     drawerMotion->setEasingCurve(QEasingCurve::OutCubic);
@@ -787,25 +809,39 @@ void ReleasePage::readInstalledScreenshotOcr()
 
 void ReleasePage::refresh()
 {
-    if (pluginProcess || !activePlugin.isEmpty() || helper().isEmpty())
+    if (catalogLoading || helper().isEmpty())
         return;
     catalogLoading = true;
-    message(catalogStatus, {});
-    pluginProcess = run({"plugins", qApp->applicationVersion(), "online"}, [this](const QJsonObject &response) {
+    run({"plugins", qApp->applicationVersion(), "online"}, [this, revision = pluginRevision](const QJsonObject &response) {
         catalogLoading = false;
+        if (revision != pluginRevision)
+        {
+            updatePluginControls();
+            return;
+        }
+        const bool firstLoad = !hasCatalog;
         hasCatalog = true;
         const bool ok = response.value("ok").toBool();
         const auto text = response.value("message").toString();
+        const bool wasUnavailable = catalogUnavailable;
         catalogUnavailable = !ok || !text.isEmpty();
-        if (ok)
+        auto rows = response.value("plugins").toArray();
+        const bool changed = ok && (!catalogUnavailable || plugins.isEmpty()) && rows != plugins;
+        if (changed)
         {
-            plugins = response.value("plugins").toArray();
+            plugins = std::move(rows);
             ocrInstalled = pluginRow(plugins, screenshotOcrId).value("canOpen").toBool();
         }
         message(catalogStatus, text);
-        renderPlugins();
+        if (firstLoad || changed || (plugins.isEmpty() && wasUnavailable != catalogUnavailable))
+            renderPlugins();
+        else
+            updatePluginControls();
     });
-    renderPlugins();
+    if (hasCatalog)
+        updatePluginControls();
+    else
+        renderPlugins();
 }
 
 void ReleasePage::renderPlugins(bool resetScroll)
@@ -814,14 +850,13 @@ void ReleasePage::renderPlugins(bool resetScroll)
     itemControls.clear();
     for (auto *section : {&installedSection, &uninstalledSection})
     {
+        section->items.clear();
         while (auto *item = section->grid->takeAt(0))
         {
             delete item->widget();
             delete item;
         }
-        section->items.clear();
     }
-    pluginColumns = 0;
     const QString query = search->text().simplified();
     const QStringList terms = query.split(' ', Qt::SkipEmptyParts);
     QList<QJsonObject> installed, uninstalled;
@@ -837,7 +872,9 @@ void ReleasePage::renderPlugins(bool resetScroll)
             }))
             (plugin.value("installed").toString().isEmpty() ? uninstalled : installed).append(plugin);
     }
-    const bool showSections = hasCatalog && (!catalogUnavailable || !plugins.isEmpty());
+    const bool catalogReady = hasCatalog && (!catalogUnavailable || !plugins.isEmpty());
+    const bool noMatches = catalogReady && !query.isEmpty() && installed.isEmpty() && uninstalled.isEmpty();
+    const bool showSections = catalogReady && !noMatches;
     const auto populate = [this, showSections](PluginSection &section, const QList<QJsonObject> &rows,
                                               const QString &emptyText) {
         for (const auto &plugin : rows)
@@ -858,10 +895,15 @@ void ReleasePage::renderPlugins(bool resetScroll)
         title = "插件目录不可用";
         detail = "请使用带插件中心的测试版或安装版。";
     }
-    else if (catalogLoading)
+    else if (catalogLoading && !hasCatalog)
     {
         title = "正在加载插件";
         detail = "正在读取本机插件并连接插件目录。";
+    }
+    else if (noMatches)
+    {
+        title = "未找到匹配的插件";
+        detail = "试试更短的关键词。";
     }
     else if (catalogUnavailable)
     {
@@ -878,6 +920,7 @@ void ReleasePage::renderPlugins(bool resetScroll)
     emptyDetail->setText(detail);
     emptyAction->setText(action);
     emptyAction->setVisible(!action.isEmpty());
+    pluginColumns = 0;
     arrangePluginItems();
     pluginScroll->verticalScrollBar()->setValue(resetScroll ? 0 : scrollPosition);
     updatePluginControls();
@@ -903,8 +946,8 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     auto *item = PanelStyle::surfaceCard();
     item->setParent(parent);
     item->setObjectName("pluginItem");
-    item->setFixedWidth(pluginItemWidth);
-    item->setMinimumHeight(76);
+    item->setMinimumWidth(pluginItemMinimumWidth);
+    item->setFixedHeight(80);
     auto *layers = new QGridLayout(item);
     layers->setContentsMargins(0, 0, 0, 0);
     ItemControls controls;
@@ -918,13 +961,14 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     layers->addWidget(controls.primary, 0, 0);
 
     auto *content = new QHBoxLayout;
-    content->setContentsMargins(6, 8, 12, 8);
-    content->setSpacing(6);
+    content->setContentsMargins(6, 8, 8, 8);
+    content->setSpacing(4);
     controls.icon = new PluginIconTile(plugin, installed, hasUpdate);
     content->addWidget(controls.icon, 0, Qt::AlignVCenter);
     content->addWidget(new PluginTitleLabel(name), 1);
     controls.details = actionButton("详情");
     controls.details->setObjectName("pluginDetail");
+    controls.details->setMinimumSize(44, 36);
     controls.details->setAccessibleName("插件详情 " + name);
     content->addWidget(controls.details, 0, Qt::AlignVCenter);
     layers->addLayout(content, 0, 0);
@@ -945,14 +989,12 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
 QRect ReleasePage::drawerBounds(bool open) const
 {
     const QRect area = drawerLayer->rect();
-    const int extent = qMin(338, qMax(0, area.width() - 18));
+    const int extent = qMin(360, qMax(0, area.width() - 18));
     return QRect(open ? area.width() - extent : area.width(), 0, extent, area.height());
 }
 
 void ReleasePage::showPluginDetails(const QJsonObject &plugin)
 {
-    if (catalogLoading)
-        return;
     drawerPlugin = plugin;
     const auto installed = plugin.value("installed").toString();
 
@@ -1004,7 +1046,7 @@ void ReleasePage::updateDrawerControls()
     const bool installed = !drawerPlugin.value("installed").toString().isEmpty();
     const bool available = !drawerPlugin.value("available").toString().isEmpty();
     const auto activity = activityByPlugin.value(id);
-    const bool busy = catalogLoading || !activePlugin.isEmpty();
+    const bool busy = !activePlugin.isEmpty();
     const bool canCancel = activePlugin == id && activity.cancel;
     drawerAction->setText(canCancel ? "取消下载" :
                           !available ? (id == screenshotOcrId ? "开始截图" : "打开插件") :
@@ -1017,6 +1059,7 @@ void ReleasePage::updateDrawerControls()
     drawerAction->setVisible(actionVisible);
     drawerRemove->setEnabled(!busy);
     drawerRemove->setVisible(installed);
+    drawerFooter->setVisible(actionVisible || installed);
     message(drawerActivity, activity.text);
 }
 
@@ -1118,7 +1161,7 @@ void ReleasePage::arrangePluginItems()
     const auto margins = PanelStyle::cardShadowMargins;
     const int scrollbar = pluginScroll->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, pluginScroll);
     const int width = pluginScroll->width() - margins.left() - margins.right() - scrollbar;
-    const int columns = qMax(1, (width + pluginGridSpacing) / (pluginItemWidth + pluginGridSpacing));
+    const int columns = qMax(1, (width + pluginGridSpacing) / (pluginItemMinimumWidth + pluginGridSpacing));
     if (pluginColumns == columns)
         return;
     pluginColumns = columns;
@@ -1128,6 +1171,12 @@ void ReleasePage::arrangePluginItems()
             delete item;
         for (int index = 0; index < section->items.size(); ++index)
             section->grid->addWidget(section->items[index], index / columns, index % columns);
+        for (int column = 0; column < qMax(columns, section->grid->columnCount()); ++column)
+        {
+            const bool active = column < columns;
+            section->grid->setColumnStretch(column, active ? 1 : 0);
+            section->grid->setColumnMinimumWidth(column, active ? pluginItemMinimumWidth : 0);
+        }
     }
 }
 
@@ -1165,8 +1214,7 @@ void ReleasePage::showPluginActivity(const QString &id, Activity activity)
 
 void ReleasePage::updatePluginControls()
 {
-    const bool busy = catalogLoading || !activePlugin.isEmpty();
-    reload->setEnabled(!busy && !helper().isEmpty());
+    reload->setEnabled(!catalogLoading && !helper().isEmpty());
     reload->setText(catalogLoading && hasCatalog ? "正在刷新…" : "刷新目录");
     catalogSpinner->setVisible(catalogLoading && emptyState->isHidden());
     initialSpinner->setVisible(catalogLoading && !emptyState->isHidden());
@@ -1182,8 +1230,7 @@ void ReleasePage::updatePluginItem(const QString &id)
     if (it == itemControls.cend())
         return;
     const auto activity = activityByPlugin.value(id);
-    it->details->setEnabled(!catalogLoading);
-    it->primary->setEnabled(!catalogLoading && (!it->canOpen || activePlugin.isEmpty()));
+    it->primary->setEnabled(!it->canOpen || activePlugin.isEmpty());
     QString description = activity.text.isEmpty() ? it->state : activity.text;
     if (activity.percent >= 0)
         description += " " + QString::number(activity.percent) + '%';
@@ -1236,6 +1283,7 @@ void ReleasePage::pluginAction(const QString &command, const QString &id, const 
         }
         if (install || uninstall)
         {
+            ++pluginRevision;
             if (id == screenshotOcrId)
                 ocrInstalled = !uninstall;
             refreshAfterAction(id, uninstall, version);

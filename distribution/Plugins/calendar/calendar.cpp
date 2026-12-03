@@ -6,6 +6,7 @@
 #include <QImageReader>
 #include <QLockFile>
 #include <QPainterPath>
+#include <QPointer>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -13,6 +14,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <algorithm>
+#include <optional>
 
 namespace
 {
@@ -52,6 +54,50 @@ QLabel *label(const QString &text = {}, const char *style = nullptr)
     return result;
 }
 
+QPushButton *actionButton(const QString &title, const char *name = nullptr)
+{
+    auto *button = new QPushButton(title);
+    if (name)
+        button->setObjectName(QString::fromLatin1(name));
+    button->setCursor(Qt::PointingHandCursor);
+    button->setMinimumHeight(36);
+    return button;
+}
+
+QToolButton *iconButton(PanelStyle::Glyph glyph, const QString &name)
+{
+    auto *button = new QToolButton;
+    button->setObjectName("pluginIcon");
+    button->setIcon(PanelStyle::icon(glyph, false, qApp->palette().color(QPalette::Text)));
+    button->setIconSize({20, 20});
+    button->setFixedSize(36, 36);
+    button->setFocusPolicy(Qt::StrongFocus);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setAccessibleName(name);
+    button->setToolTip(name);
+    return button;
+}
+
+void separateTools(QHBoxLayout &toolbar)
+{
+    auto *divider = new QFrame;
+    divider->setObjectName("deskToolBarDivider");
+    divider->setFixedSize(1, 18);
+    toolbar.addWidget(divider, 0, Qt::AlignVCenter);
+}
+
+PanelStyle::TitleBar *titleBar(const QString &name, bool minimize = true)
+{
+    auto *bar = new PanelStyle::TitleBar;
+    auto *heading = label(name, "calendarTitle");
+    heading->setAttribute(Qt::WA_TransparentForMouseEvents);
+    static_cast<QHBoxLayout *>(bar->layout())->insertWidget(0, heading);
+    if (!minimize)
+        for (auto *control : bar->findChildren<QToolButton *>(QStringLiteral("windowControl")))
+            control->hide();
+    return bar;
+}
+
 void paintBackground(QPainter &painter, QRect rect, const QImage &image, int transparency)
 {
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
@@ -89,7 +135,7 @@ void paintBackground(QPainter &painter, QRect rect, const QImage &image, int tra
 class DayButton final : public QAbstractButton
 {
   public:
-    explicit DayButton(bool desktop) : desktop(desktop)
+    explicit DayButton(bool desktop)
     {
         setMinimumSize(desktop ? QSize(52, 53) : QSize(62, 57));
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -141,29 +187,15 @@ class DayButton final : public QAbstractButton
 
         const auto text = [&](QRect bounds, const QString &value, QFont font, QColor color) {
             p.setFont(font);
-            if (desktop)
-            {
-                const QFontMetrics metrics(font);
-                const qreal x = bounds.center().x() - metrics.horizontalAdvance(value) / 2.0;
-                const qreal y = bounds.center().y() + (metrics.ascent() - metrics.descent()) / 2.0;
-                QPainterPath outline;
-                outline.addText(QPointF(x, y), font, value);
-                p.strokePath(outline, QPen(dark ? QColor(0, 0, 0, 210) : QColor(255, 255, 255, 222), 2.4,
-                                          Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                p.fillPath(outline, color);
-            }
-            else
-            {
-                p.setPen(color);
-                p.drawText(bounds, Qt::AlignCenter, value);
-            }
+            p.setPen(color);
+            p.drawText(bounds, Qt::AlignCenter, value);
         };
         QFont number = font();
-        number.setPixelSize(desktop ? 20 : 22);
+        number.setPixelSize(21);
         number.setBold(true);
         text(QRect(0, 7, width(), 27), QString::number(date.day()), number, ink);
         QFont subtitle = font();
-        subtitle.setPixelSize(desktop ? 11 : 12);
+        subtitle.setPixelSize(12);
         text(QRect(0, 32, width(), 17), caption, subtitle, ink);
         if (!badge.isEmpty())
         {
@@ -179,7 +211,6 @@ class DayButton final : public QAbstractButton
     }
 
   private:
-    bool desktop;
     bool selected = false;
     bool inMonth = false;
     bool today = false;
@@ -194,58 +225,71 @@ class CalendarView final : public QWidget
     CalendarView(bool desktop, const std::function<void(QDate, bool)> &choose) : choose(choose)
     {
         setObjectName(desktop ? "desktopCalendarView" : "calendarView");
-        auto *columnsLayout = new QHBoxLayout(this);
-        columnsLayout->setContentsMargins(desktop ? 12 : 15, desktop ? 8 : 13, desktop ? 12 : 15, desktop ? 12 : 15);
+        auto *shell = new QVBoxLayout(this);
+        shell->setContentsMargins(desktop ? 10 : 15, desktop ? 8 : 6, desktop ? 10 : 15, desktop ? 10 : 15);
+        shell->setSpacing(10);
+        auto *bar = PanelStyle::toolBar();
+        bar->setAccessibleName(QStringLiteral("日历工具栏"));
+        toolbar = new QHBoxLayout(bar);
+        toolbar->setContentsMargins(6, 5, 6, 5);
+        toolbar->setSpacing(6);
+        shell->addWidget(bar);
+        auto *columnsLayout = new QHBoxLayout;
         columnsLayout->setSpacing(desktop ? 10 : 14);
+        shell->addLayout(columnsLayout, 1);
         QWidget *calendar = desktop ? new QWidget : PanelStyle::surfaceCard();
         auto *left = new QVBoxLayout(calendar);
         left->setContentsMargins(desktop ? 0 : 13, desktop ? 0 : 13, desktop ? 0 : 13, desktop ? 0 : 13);
         left->setSpacing(7);
-        toolbar = new QHBoxLayout;
-        toolbar->setSpacing(5);
-        month = new QDateEdit;
+        year = PanelStyle::choiceBox();
+        year->setObjectName("calendarYear");
+        year->setAccessibleName(QStringLiteral("选择年份"));
+        year->setMinimumWidth(94);
+        for (int value = 1901; value <= 2099; ++value)
+            year->addItem(QStringLiteral("%1 年").arg(value), value);
+        month = PanelStyle::choiceBox();
         month->setObjectName("calendarMonth");
-        month->setDisplayFormat(QStringLiteral("yyyy 年 MM 月"));
-        month->setDateRange(QDate(1901, 1, 1), QDate(2099, 12, 31));
-        month->setButtonSymbols(QAbstractSpinBox::NoButtons);
-        month->setKeyboardTracking(false);
-        month->setMinimumWidth(112);
-        month->setAccessibleName(QStringLiteral("选择年月"));
-        auto *previous = button(QStringLiteral("‹"), QStringLiteral("上个月"));
-        auto *next = button(QStringLiteral("›"), QStringLiteral("下个月"));
-        auto *today = button(QStringLiteral("今天"));
-        auto *holiday = button(QStringLiteral("节假日"));
-        auto *menu = new QMenu(holiday);
-        holiday->setMenu(menu);
-        PanelStyle::styleMenu(*menu);
-        connect(menu, &QMenu::aboutToShow, this, [this, menu] {
-            menu->clear();
-            for (const auto &slot : CalendarData::holidays())
-                if (slot.first.year() == selected.year())
-                {
-                    const QString title = QString::fromUtf8(slot.name) + QStringLiteral("  ") + slot.first.toString("M/d");
-                    connect(menu->addAction(title), &QAction::triggered, this, [this, date = slot.first] { this->choose(date, false); });
-                }
-            if (menu->isEmpty())
-                menu->addAction(QStringLiteral("暂无本年放假安排"))->setEnabled(false);
+        month->setAccessibleName(QStringLiteral("选择月份"));
+        month->setMinimumWidth(76);
+        for (int value = 1; value <= 12; ++value)
+            month->addItem(QStringLiteral("%1 月").arg(value), value);
+        holidays = PanelStyle::choiceBox();
+        holidays->setObjectName("calendarHolidays");
+        holidays->setAccessibleName(QStringLiteral("节假日"));
+        holidays->setMinimumWidth(92);
+        auto *previous = iconButton(PanelStyle::Glyph::Previous, QStringLiteral("上个月"));
+        auto *next = iconButton(PanelStyle::Glyph::Next, QStringLiteral("下个月"));
+        auto *today = actionButton(QStringLiteral("今天"));
+        today->setProperty("toolBarAction", true);
+        connect(year, &QComboBox::activated, this, [this](int index) {
+            this->choose(selected.addYears(year->itemData(index).toInt() - selected.year()), false);
         });
-        connect(month, &QDateEdit::dateChanged, this, [this](QDate date) { this->choose(date, false); });
-        connect(previous, &QPushButton::clicked, this, [this] { this->choose(selected.addMonths(-1), false); });
-        connect(next, &QPushButton::clicked, this, [this] { this->choose(selected.addMonths(1), false); });
+        connect(month, &QComboBox::activated, this, [this](int index) {
+            this->choose(selected.addMonths(month->itemData(index).toInt() - selected.month()), false);
+        });
+        connect(holidays, &QComboBox::activated, this, [this](int index) {
+            const QDate date = holidays->itemData(index).toDate();
+            holidays->setCurrentIndex(0);
+            if (date.isValid())
+                this->choose(date, false);
+        });
+        connect(previous, &QToolButton::clicked, this, [this] { this->choose(selected.addMonths(-1), false); });
+        connect(next, &QToolButton::clicked, this, [this] { this->choose(selected.addMonths(1), false); });
         connect(today, &QPushButton::clicked, this, [this] { this->choose(QDate::currentDate(), false); });
-        toolbar->addWidget(month);
         toolbar->addWidget(previous);
+        toolbar->addWidget(year);
+        toolbar->addWidget(month);
         toolbar->addWidget(next);
+        separateTools(*toolbar);
         toolbar->addWidget(today);
-        toolbar->addWidget(holiday);
+        toolbar->addWidget(holidays);
         toolbar->addStretch();
-        left->addLayout(toolbar);
         auto *grid = new QGridLayout;
         grid->setSpacing(2);
         left->addLayout(grid, 1);
         for (int column = 0; column < columns; ++column)
         {
-            auto *heading = label(weekdays[column], desktop ? "calendarDesktopLabel" : "calendarWeekday");
+            auto *heading = label(weekdays[column], "calendarWeekday");
             heading->setAlignment(Qt::AlignCenter);
             grid->addWidget(heading, 0, column);
             grid->setColumnStretch(column, 1);
@@ -287,14 +331,6 @@ class CalendarView final : public QWidget
         holidayInfo = addDetail(side, QStringLiteral("放假安排"));
         side->addStretch();
         columnsLayout->addWidget(detail);
-        if (desktop)
-        {
-            // A narrow contrast backing keeps headings and date information readable over photographs.
-            const auto headings = findChildren<QLabel *>();
-            for (auto *heading : headings)
-                if (heading != dayTile)
-                    heading->setProperty("calendarDesktopInk", true);
-        }
     }
 
     void showDetails(bool visible)
@@ -305,9 +341,20 @@ class CalendarView final : public QWidget
 
     void display(QDate date, QDate today)
     {
+        if (selected.year() != date.year())
+        {
+            holidays->clear();
+            holidays->addItem(QStringLiteral("节假日"));
+            for (const auto &slot : CalendarData::holidays())
+                if (slot.first.year() == date.year())
+                    holidays->addItem(QString::fromUtf8(slot.name) + QStringLiteral("  ") + slot.first.toString("M/d"),
+                                      slot.first);
+            if (holidays->count() == 1)
+                holidays->addItem(QStringLiteral("暂无本年放假安排"));
+        }
         selected = date;
-        const QSignalBlocker blocker(month);
-        month->setDate(date);
+        year->setCurrentIndex(year->findData(date.year()));
+        month->setCurrentIndex(month->findData(date.month()));
         const QDate first(date.year(), date.month(), 1);
         const QDate start = first.addDays(1 - first.dayOfWeek());
         for (int index = 0; index < cells.size(); ++index)
@@ -367,17 +414,6 @@ class CalendarView final : public QWidget
   private:
     struct DetailRow { QWidget *row; QLabel *value; };
 
-    static QPushButton *button(const QString &text, const QString &name = {})
-    {
-        auto *result = new QPushButton(text);
-        if (!name.isEmpty())
-        {
-            result->setAccessibleName(name);
-            result->setToolTip(name);
-        }
-        return result;
-    }
-
     static DetailRow addDetail(QVBoxLayout *side, const QString &name)
     {
         auto *row = new QWidget;
@@ -401,7 +437,7 @@ class CalendarView final : public QWidget
     std::function<void(QDate, bool)> choose;
     QDate selected;
     QVector<DayButton *> cells;
-    QDateEdit *month = nullptr;
+    QComboBox *year = nullptr, *month = nullptr, *holidays = nullptr;
     QWidget *detail = nullptr;
     QLabel *dateHeading = nullptr, *dayTile = nullptr, *lunar = nullptr, *yearLine = nullptr;
     DetailRow weekday{}, zodiac{}, sign{}, solar{}, phase{}, holidayInfo{};
@@ -445,16 +481,34 @@ class DesktopWindow final : public QWidget
         owner.create();
         zOrderTimer.setInterval(350);
         connect(&zOrderTimer, &QTimer::timeout, this, [this] { placeAboveDesktop(); });
+        hoverTimer.setInterval(55);
+        connect(&hoverTimer, &QTimer::timeout, this, [this] { updateUnlockVisibility(); });
+        unlockSurface.setObjectName("whiteCard");
+        unlockSurface.setWindowTitle(QStringLiteral("解锁桌面日历"));
+        unlockSurface.setAttribute(Qt::WA_ShowWithoutActivating);
+        unlockSurface.setAttribute(Qt::WA_QuitOnClose, false);
+        PanelStyle::roundWindow(unlockSurface, 10);
+        auto *layout = new QHBoxLayout(&unlockSurface);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *button = iconButton(PanelStyle::Glyph::Unlock, QStringLiteral("解锁桌面日历"));
+        button->setToolTip({});
+        layout->addWidget(button);
+        unlockSurface.setFixedSize(button->size());
+        connect(button, &QToolButton::clicked, this, [this] { unlockRequested(); });
+        qApp->installEventFilter(this);
     }
 
     ~DesktopWindow() override
     {
+        qApp->removeEventFilter(this);
         if (windowHandle())
             windowHandle()->setTransientParent(nullptr);
     }
 
     void present(bool locked, const QPoint &position)
     {
+        this->locked = locked;
+        unlockSurface.hide();
         if (windowFlags().testFlag(Qt::WindowTransparentForInput) != locked)
             setWindowFlag(Qt::WindowTransparentForInput, locked);
         winId();
@@ -464,6 +518,14 @@ class DesktopWindow final : public QWidget
         placeAboveDesktop();
         if (!zOrderTimer.isActive())
             zOrderTimer.start();
+        if (locked)
+        {
+            hoverTimer.start();
+            updateUnlockVisibility();
+        }
+        else
+            hoverTimer.stop();
+        update();
     }
 
     void appearance(const QImage &image, int transparency)
@@ -474,11 +536,85 @@ class DesktopWindow final : public QWidget
     }
 
     std::function<void()> moved;
+    std::function<void()> unlockRequested;
+    QWidget *lockAnchor = nullptr;
 
   protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        auto *widget = qobject_cast<QWidget *>(object);
+        if (locked || !isVisible() || !widget || widget->window() != this)
+            return QWidget::eventFilter(object, event);
+        if (event->type() != QEvent::MouseButtonPress && event->type() != QEvent::MouseButtonDblClick &&
+            event->type() != QEvent::MouseMove && event->type() != QEvent::MouseButtonRelease)
+            return QWidget::eventFilter(object, event);
+        auto *mouse = static_cast<QMouseEvent *>(event);
+        const QPoint cursor = mouse->globalPosition().toPoint();
+        if ((event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) &&
+            mouse->button() == Qt::LeftButton)
+        {
+            pressedAt = cursor;
+            windowAtPress = pos();
+            clicked = nullptr;
+            for (auto *target = widget; target && target != this; target = target->parentWidget())
+                if (qobject_cast<QAbstractButton *>(target) || qobject_cast<QComboBox *>(target))
+                {
+                    clicked = target;
+                    break;
+                }
+            if (auto *button = qobject_cast<QAbstractButton *>(clicked.data()))
+                button->setDown(true);
+            grabMouse();
+            return true;
+        }
+        if (!pressedAt)
+            return QWidget::eventFilter(object, event);
+        if (event->type() == QEvent::MouseMove && mouse->buttons().testFlag(Qt::LeftButton))
+        {
+            const QPoint distance = cursor - *pressedAt;
+            if (distance.manhattanLength() < QApplication::startDragDistance() && !manualMove)
+                return true;
+            if (!manualMove)
+            {
+                clearClick();
+                releaseMouse();
+                if (windowHandle()->startSystemMove())
+                {
+                    pressedAt.reset();
+                    return true;
+                }
+                manualMove = true;
+                grabMouse();
+            }
+            move(windowAtPress + distance);
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonRelease && mouse->button() == Qt::LeftButton)
+        {
+            pressedAt.reset();
+            manualMove = false;
+            const auto target = clicked;
+            clearClick();
+            releaseMouse();
+            if (target && target->isEnabled() && target->rect().contains(target->mapFromGlobal(cursor)))
+            {
+                if (auto *button = qobject_cast<QAbstractButton *>(target.data()))
+                    button->click();
+                else if (auto *combo = qobject_cast<QComboBox *>(target.data()))
+                    combo->showPopup();
+            }
+            return true;
+        }
+        return QWidget::eventFilter(object, event);
+    }
+
     void paintEvent(QPaintEvent *) override
     {
         QPainter painter(this);
+        // Windows hit tests layered windows using pixel alpha. Keep even the clear
+        // parts of the unlocked calendar draggable at 100% background transparency.
+        if (!locked)
+            painter.fillRect(rect(), QColor(0, 0, 0, 1));
         paintBackground(painter, rect(), image, transparency);
     }
 
@@ -491,10 +627,56 @@ class DesktopWindow final : public QWidget
     void hideEvent(QHideEvent *event) override
     {
         zOrderTimer.stop();
+        hoverTimer.stop();
+        unlockSurface.hide();
+        if (mouseGrabber() == this)
+            releaseMouse();
+        pressedAt.reset();
+        manualMove = false;
+        clearClick();
         QWidget::hideEvent(event);
     }
 
   private:
+    void clearClick()
+    {
+        if (auto *button = qobject_cast<QAbstractButton *>(clicked.data()))
+            button->setDown(false);
+        clicked = nullptr;
+    }
+
+    void updateUnlockVisibility()
+    {
+        const QRect bounds(mapToGlobal(QPoint()), size());
+        if (!locked || !isVisible() || !lockAnchor || !bounds.contains(QCursor::pos()))
+        {
+            unlockSurface.hide();
+            return;
+        }
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        const HWND underneath = GetAncestor(WindowFromPoint(cursor), GA_ROOT);
+        const HWND popup = reinterpret_cast<HWND>(unlockSurface.effectiveWinId());
+        // A foreground application may cover the calendar. Reveal the control only
+        // over the exposed desktop or over the control itself.
+        if (!underneath || (underneath != popup && underneath != GetShellWindow() &&
+                            !FindWindowExW(underneath, nullptr, L"SHELLDLL_DefView", nullptr)))
+        {
+            unlockSurface.hide();
+            return;
+        }
+        const QPoint position = lockAnchor->mapToGlobal(QPoint{});
+        if (!unlockSurface.isVisible())
+        {
+            unlockSurface.winId();
+            unlockSurface.windowHandle()->setTransientParent(windowHandle());
+            unlockSurface.move(position);
+            unlockSurface.show();
+        }
+        else if (unlockSurface.pos() != position)
+            unlockSurface.move(position);
+    }
+
     void placeAboveDesktop()
     {
         if (!isVisible())
@@ -538,29 +720,15 @@ class DesktopWindow final : public QWidget
     }
 
     QWindow owner;
-    QTimer zOrderTimer;
+    QFrame unlockSurface{nullptr, Qt::Tool | Qt::FramelessWindowHint |
+                                   Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint};
+    QTimer zOrderTimer, hoverTimer;
     QImage image;
+    QPointer<QWidget> clicked;
+    std::optional<QPoint> pressedAt;
+    QPoint windowAtPress;
+    bool locked = false, manualMove = false;
     int transparency = 0;
-};
-
-class DesktopGrip final : public QPushButton
-{
-  public:
-    DesktopGrip() : QPushButton(QStringLiteral("拖动日历"))
-    {
-        setObjectName("calendarGrip");
-        setAccessibleName(QStringLiteral("拖动桌面日历"));
-        setCursor(Qt::SizeAllCursor);
-        setFocusPolicy(Qt::NoFocus);
-    }
-
-  protected:
-    void mousePressEvent(QMouseEvent *event) override
-    {
-        if (event->button() == Qt::LeftButton && window()->windowHandle())
-            window()->windowHandle()->startSystemMove();
-        event->accept();
-    }
 };
 
 class AppearancePreview final : public QWidget
@@ -620,11 +788,7 @@ class Calendar
         constexpr int shadow = PanelStyle::panelShadowMargin;
         layout->setContentsMargins(shadow, shadow, shadow, shadow);
         layout->setSpacing(0);
-        auto *titleBar = new PanelStyle::TitleBar;
-        auto *heading = label(QStringLiteral("日历"), "calendarTitle");
-        heading->setAttribute(Qt::WA_TransparentForMouseEvents);
-        static_cast<QHBoxLayout *>(titleBar->layout())->insertWidget(0, heading);
-        layout->addWidget(titleBar);
+        layout->addWidget(titleBar(QStringLiteral("日历")));
         view = new CalendarView(false, [this](QDate date, bool focus) { select(date, focus ? view : nullptr); });
         layout->addWidget(view);
         details = PanelStyle::toggle(QStringLiteral("显示详细信息"));
@@ -632,35 +796,31 @@ class Calendar
         details->setAccessibleName(QStringLiteral("显示详细信息"));
         details->setChecked(showDetails);
         connect(details, &QCheckBox::toggled, &main, [this](bool enabled) { setDetails(enabled); });
+        separateTools(*view->toolbar);
         view->toolbar->addWidget(label(QStringLiteral("详情")));
         view->toolbar->addWidget(details);
-        auto *appearance = new QPushButton(QStringLiteral("桌面外观"));
-        appearance->setObjectName("calendarAppearance");
+        auto *appearance = actionButton(QStringLiteral("桌面外观"), "calendarAppearance");
+        appearance->setProperty("toolBarAction", true);
         connect(appearance, &QPushButton::clicked, &main, [this] { editAppearance(); });
         view->toolbar->addWidget(appearance);
-        send = new QPushButton;
-        send->setObjectName("accent");
+        send = actionButton({}, "accent");
         connect(send, &QPushButton::clicked, &main, [this] { setDesktop(!desktopEnabled); });
         view->toolbar->addWidget(send);
 
         auto *desktopLayout = new QVBoxLayout(&desktop);
-        desktopLayout->setContentsMargins(12, 9, 12, 0);
-        desktopLayout->setSpacing(3);
-        auto *tools = new QHBoxLayout;
-        grip = new DesktopGrip;
-        tools->addWidget(grip);
-        lockMark = label(QStringLiteral("已锁定"), "calendarLockMark");
-        tools->addWidget(lockMark);
-        tools->addStretch();
-        lock = new QPushButton(QStringLiteral("锁定"));
-        lock->setObjectName("calendarDesktopLock");
-        lock->setIcon(PanelStyle::icon(PanelStyle::Glyph::Lock));
-        connect(lock, &QPushButton::clicked, &main, [this] { setLocked(true); });
-        tools->addWidget(lock);
-        desktopLayout->addLayout(tools);
-        auto *desktopContents = new CalendarView(true, [this](QDate date, bool) { select(date); });
-        desktopView = desktopContents;
-        desktopLayout->addWidget(desktopContents);
+        desktopLayout->setContentsMargins(4, 5, 4, 4);
+        desktopView = new CalendarView(true, [this](QDate date, bool) { select(date); });
+        desktopLayout->addWidget(desktopView);
+        lock = iconButton(PanelStyle::Glyph::Lock, QStringLiteral("锁定桌面日历"));
+        lock->setToolTip({});
+        auto lockSize = lock->sizePolicy();
+        lockSize.setRetainSizeWhenHidden(true);
+        lock->setSizePolicy(lockSize);
+        connect(lock, &QToolButton::clicked, &main, [this] { setLocked(true); });
+        separateTools(*desktopView->toolbar);
+        desktopView->toolbar->addWidget(lock);
+        desktop.lockAnchor = lock;
+        desktop.unlockRequested = [this] { setLocked(false); };
         desktop.appearance(background, transparency);
 
         tray.setToolTip(QStringLiteral("简助手日历"));
@@ -774,9 +934,7 @@ class Calendar
         resetAction->setEnabled(desktopEnabled && !locked);
         positionMenu->setEnabled(desktopEnabled && !locked);
         removeAction->setEnabled(desktopEnabled);
-        grip->setVisible(!locked);
         lock->setVisible(!locked);
-        lockMark->setVisible(locked);
     }
 
     void setDesktop(bool enabled)
@@ -876,14 +1034,23 @@ class Calendar
     {
         QDialog dialog(&main, Qt::Dialog);
         dialog.setWindowTitle(QStringLiteral("桌面外观"));
-        PanelStyle::styleDialog(dialog);
-        auto *layout = new QVBoxLayout(&dialog);
+        dialog.setObjectName("panel");
+        PanelStyle::roundWindow(dialog, 16);
+        auto *shell = new QVBoxLayout(&dialog);
+        constexpr int shadow = PanelStyle::panelShadowMargin;
+        shell->setContentsMargins(shadow, shadow, shadow, shadow);
+        shell->setSpacing(0);
+        shell->addWidget(titleBar(QStringLiteral("桌面外观"), false));
+        auto *card = PanelStyle::surfaceCard();
+        auto *layout = new QVBoxLayout(card);
+        layout->setContentsMargins(16, 16, 16, 16);
+        layout->setSpacing(12);
+        shell->addWidget(card);
         auto *preview = new AppearancePreview(background, transparency);
         layout->addWidget(preview);
         auto *tools = new QHBoxLayout;
-        auto *choose = new QPushButton(QStringLiteral("选择背景图"));
-        auto *reset = new QPushButton(QStringLiteral("恢复主题背景"));
-        choose->setObjectName("calendarChooseImage");
+        auto *choose = actionButton(QStringLiteral("选择背景图"), "calendarChooseImage");
+        auto *reset = actionButton(QStringLiteral("恢复主题背景"));
         reset->setEnabled(!background.isNull());
         tools->addWidget(choose);
         tools->addWidget(reset);
@@ -896,8 +1063,7 @@ class Calendar
         auto *value = label(QStringLiteral("背景透明度   %1%").arg(transparency));
         layout->addWidget(value);
         layout->addWidget(slider);
-        auto *done = new QPushButton(QStringLiteral("完成"));
-        done->setObjectName("accent");
+        auto *done = actionButton(QStringLiteral("完成"), "accent");
         connect(done, &QPushButton::clicked, &dialog, &QDialog::accept);
         layout->addWidget(done, 0, Qt::AlignRight);
         connect(slider, &QSlider::valueChanged, &dialog, [this, value, preview](int amount) {
@@ -972,9 +1138,8 @@ class Calendar
     QMenu *trayMenu = nullptr, *positionMenu = nullptr;
     QAction *lockAction = nullptr, *resetAction = nullptr, *removeAction = nullptr;
     CalendarView *view = nullptr, *desktopView = nullptr;
-    QPushButton *send = nullptr, *lock = nullptr;
-    DesktopGrip *grip = nullptr;
-    QLabel *lockMark = nullptr;
+    QPushButton *send = nullptr;
+    QToolButton *lock = nullptr;
     QCheckBox *details = nullptr;
     int transparency = 0;
     bool locked = false, desktopEnabled = false, showDetails = true, placing = false;
@@ -984,7 +1149,6 @@ void applyTheme(bool dark)
 {
     PanelStyle::setTheme(dark);
     const auto palette = qApp->palette();
-    const QColor text = palette.color(QPalette::Text);
     const QColor muted = palette.color(QPalette::PlaceholderText);
     qApp->setStyleSheet(PanelStyle::stylesheet() + QStringLiteral(R"(
 QLabel#calendarTitle { font-size: 16px; font-weight: 650; padding-left: 12px; }
@@ -992,10 +1156,7 @@ QLabel#calendarWeekday, QLabel#calendarDateHeading { font-weight: 600; }
 QLabel#calendarDetailKey { color: %1; font-size: 12px; }
 QLabel#calendarDetailText { font-size: 12px; }
 QLabel#calendarDateTile { color: white; background: #3269d2; border-radius: 12px; font-size: 38px; font-weight: 650; }
-QLabel[calendarDesktopInk="true"] { background: %2; color: %3; border-radius: 5px; padding: 2px 4px; }
-QLabel#calendarLockMark { background: %2; color: %3; border-radius: 5px; padding: 4px 8px; }
-QPushButton#calendarGrip { padding: 2px 10px; }
-)").arg(muted.name(), dark ? "#30343b" : "#f4f9fd", text.name()));
+)").arg(muted.name()));
 }
 }
 

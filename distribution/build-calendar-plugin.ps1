@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)][string]$ReleaseRepository,
     [Parameter(Mandatory)][string]$ArtifactKey,
     [string]$QtRoot = $env:QT_ROOT,
-    [string]$Version = '1.0.0',
+    [string]$Version = '1.0.1',
     [string]$MinHost = '1.0.0',
     [string]$NotesFile,
     [string]$Dotnet = 'dotnet',

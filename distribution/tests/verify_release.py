@@ -33,6 +33,28 @@ def run(binary, *args, environment=None, success=True):
     return result.stdout
 
 
+def checked_portable_packaging(temp):
+    stage = temp / "portable"
+    stage.mkdir()
+    (stage / "ScreenDesk.exe").write_bytes(b"desktop fixture")
+    destination = temp / "简助手-免安装测试版.exe"
+    original = b"existing complete portable test build"
+    destination.write_bytes(original)
+    pack = [os.sys.executable, str(root.parent / "package/package.py"), str(stage), str(destination)]
+
+    def expect_rejection(message, *extras):
+        result = subprocess.run(pack + list(map(str, extras)), capture_output=True, encoding="utf-8", timeout=30)
+        assert result.returncode != 0 and message in result.stderr, result.stderr
+        assert destination.read_bytes() == original
+
+    expect_rejection("免安装测试版缺少插件助手或发布配置")
+    helper = temp / "UpdateHelper.exe"
+    helper.write_bytes(b"assistant fixture")
+    trust = temp / "release-trust.json"
+    trust.write_text(json.dumps({"channel": "stable"}), encoding="utf-8")
+    expect_rejection("免安装测试版须使用预览渠道发布配置", helper, trust)
+
+
 class Feed(SimpleHTTPRequestHandler):
     requests = []
 
@@ -64,7 +86,18 @@ def checked_installation(temp, public, files, setup, operator):
     run(installed_agent, "register", "1.0.0")
     assert json.loads(state.read_text())["current"] == "1.0.0"
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **kw: Feed(*a, directory=public, **kw))
+    catalog_requested = threading.Event()
+    resume_catalog = threading.Event()
+    pause_catalog = threading.Event()
+
+    class PausableFeed(Feed):
+        def send_head(self):
+            if pause_catalog.is_set() and self.path == "/catalog/stable.json":
+                catalog_requested.set()
+                resume_catalog.wait(timeout=10)
+            return super().send_head()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), lambda *a, **kw: PausableFeed(*a, directory=public, **kw))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         (app / "release-trust.json").write_text(json.dumps({
@@ -113,6 +146,19 @@ def checked_installation(temp, public, files, setup, operator):
         assert len(rows) == 1 and rows[0]["installed"] is None and rows[0]["available"] == "1.0.0"
         assert rows[0]["notes"] == "新增文件搜索。"
         result("plugin-install", "1.0.0", "sample", "1.0.0")
+        pause_catalog.set()
+        with subprocess.Popen([options.dotnet, str(installed_agent), "plugins", "1.0.0", "online"], stdout=subprocess.PIPE,
+                              text=True, encoding="utf-8") as refresh:
+            try:
+                assert catalog_requested.wait(timeout=5), "refresh did not reach the paused catalog"
+                assert result("plugin-open", "1.0.0", "sample")["ok"]
+                assert refresh.poll() is None, "plugin did not open before refresh completed"
+            finally:
+                resume_catalog.set()
+            output, _ = refresh.communicate(timeout=10)
+            assert refresh.returncode == 0, output
+            assert json.loads(output)["plugins"][0]["installed"] == "1.0.0"
+        pause_catalog.clear()
         if os.name == "nt":
             operator("publish-tool", "stable", "1.2.0")
             assert result("prepare")["ready"]
@@ -285,6 +331,7 @@ def checked_plugin_appearance(temp, public, icon):
 
 with TemporaryDirectory(prefix="desktools-release-") as workspace:
     temp = Path(workspace)
+    checked_portable_packaging(temp)
     repo = temp / "repository"
     public = temp / "server/public"
     private = temp / "server/private"

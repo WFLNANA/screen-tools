@@ -20,7 +20,7 @@ class ReleasePage final : public QWidget
     bool screenshotOcrAvailable() const { return ocrInstalled; }
     void extractScreenshotText(QImage image, QWidget &owner);
     bool hasOpenPlugins() const { return !openProcesses.isEmpty(); }
-    bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess && activePlugin.isEmpty(); }
+    bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess && !catalogLoading && activePlugin.isEmpty(); }
     void addUpdateSettings(QVBoxLayout *layout, std::function<void(const QString &, bool ready)> availabilityChanged);
     void reviewUpdate(QWidget &anchor);
     static void acknowledgeStartup();
@@ -103,6 +103,7 @@ class ReleasePage final : public QWidget
            *drawerDescription = nullptr, *drawerDescriptionHeading = nullptr, *drawerNotes = nullptr, *drawerNotesHeading = nullptr,
            *drawerActivity = nullptr;
     QPushButton *drawerAction = nullptr, *drawerRemove = nullptr;
+    QWidget *drawerFooter = nullptr;
     QPropertyAnimation *drawerMotion = nullptr;
     QPointer<QWidget> previousDrawerFocus;
     QJsonObject drawerPlugin;
@@ -118,6 +119,7 @@ class ReleasePage final : public QWidget
     QPushButton *emptyAction = nullptr;
     bool hasCatalog = false, catalogUnavailable = false, catalogLoading = false;
     bool ocrInstalled = false;
+    quint64 pluginRevision = 0;
     int pluginColumns = 0;
     QPushButton *reload = nullptr;
     UpdateView settingsUpdate{}, detailUpdate{};

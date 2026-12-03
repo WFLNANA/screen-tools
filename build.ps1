@@ -19,6 +19,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Use a version like 1.0.0' }
+if ([IO.Path]::GetFileName($Output) -eq '简助手-免安装测试版.exe' -and !$ReleaseTrust) {
+    throw '生成免安装测试版时，请传入预览渠道的 -ReleaseTrust 以打包插件助手。'
+}
 . (Join-Path $PSScriptRoot 'package/qt-runtime.ps1')
 $tools = Get-DeskToolsBuildTools
 $cm = $tools.CMake
