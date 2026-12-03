@@ -1,3 +1,4 @@
+#include "recordclock.h"
 #include "recorder.h"
 #include "worker.h"
 #include <windows.h>
@@ -23,10 +24,12 @@ int recordingWorker(QCoreApplication &app)
                {"message", text},
                {"ready", engine.ready()},
                {"stop", engine.capturing()},
-               {"paused", engine.paused()}});
+               {"paused", engine.paused()},
+               {"elapsedMs", engine.elapsedMs()},
+               {"automaticStop", engine.automaticStop()}});
     };
     engine.done = [&](QString path, QString note) {
-        reply({{"type", "done"}, {"path", path}, {"message", note}});
+        reply({{"type", "done"}, {"path", path}, {"message", note}, {"automaticStop", engine.automaticStop()}});
         app.quit();
     };
     QObject::connect(&poll, &QTimer::timeout, &app, [&] {
@@ -78,7 +81,7 @@ int recordingWorker(QCoreApplication &app)
                 else
                     engine.start(QRect(cmd["x"].toInt(), cmd["y"].toInt(), cmd["w"].toInt(), cmd["h"].toInt()),
                                  cmd["speaker"].toBool(), cmd["mic"].toBool(), cmd["path"].toString(),
-                                 cmd["resolution"].toString());
+                                 cmd["resolution"].toString(), cmd["durationMs"].toInteger());
             }
             catch (const std::exception &e)
             {
@@ -118,6 +121,9 @@ void RecordingClient::begin(QJsonObject cmd)
         worker.waitForFinished(1000);
     live = true;
     hasFrame = holding = stopSent = false;
+    stoppedAtLimit = false;
+    durationMs = cmd["durationMs"].toInteger();
+    elapsedAtStatus = 0;
     canStop = cmd["op"] == "start";
     buffered.clear();
     warnings.clear();
@@ -126,7 +132,8 @@ void RecordingClient::begin(QJsonObject cmd)
     if (status)
         status("正在准备录屏…");
 }
-void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution)
+void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution,
+                            qint64 limitMs)
 {
     begin({{"op", "start"},
            {"x", r.x()},
@@ -136,6 +143,7 @@ void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &outp
            {"speaker", speaker},
            {"mic", mic},
            {"resolution", resolution},
+           {"durationMs", limitMs},
            {"path", output}});
 }
 void RecordingClient::recover(QString path)
@@ -163,6 +171,11 @@ void RecordingClient::setSources(bool speaker, bool microphone)
     if (capturing())
         worker.write(message({{"op", "sources"}, {"speaker", speaker}, {"mic", microphone}}));
 }
+QString RecordingClient::timeText() const
+{
+    const auto elapsed = elapsedAtStatus + (ready() ? statusClock.elapsed() : 0);
+    return recordingTimeText(elapsed, durationMs);
+}
 void RecordingClient::consume()
 {
     buffered += worker.readAllStandardOutput();
@@ -176,6 +189,7 @@ void RecordingClient::consume()
         {
             live = false;
             canStop = hasFrame = false;
+            stoppedAtLimit = o["automaticStop"].toBool();
             if (done)
                 done(o["path"].toString(), msg);
         }
@@ -186,6 +200,9 @@ void RecordingClient::consume()
             hasFrame = o["ready"].toBool();
             holding = o["paused"].toBool();
             canStop = o["stop"].toBool();
+            elapsedAtStatus = o["elapsedMs"].toInteger();
+            stoppedAtLimit = o["automaticStop"].toBool();
+            statusClock.start();
             if (status)
                 status(msg);
         }

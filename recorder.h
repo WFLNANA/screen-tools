@@ -7,6 +7,10 @@ class Recorder : public QObject
 {
     QProcess proc;
     QTimer deadline;
+    QTimer durationTimer;
+    QElapsedTimer activeTime;
+    qint64 segmentOrigin100ns = 0, recordingLimitMs = 0, recordedMs = 0;
+    bool stoppedAtLimit = false;
     void *job = nullptr;
     QString dir, ffmpeg;
     QString sessionRoot, outputName;
@@ -33,6 +37,8 @@ class Recorder : public QObject
     void joinSegments();
     void publish(QString file);
     void recoverNext();
+    void checkRecordingLimit();
+    void stopRecordingClock();
 
   public:
     QStringList warnings;
@@ -40,7 +46,8 @@ class Recorder : public QObject
     std::function<void(QString, QString)> done;
     explicit Recorder(QObject *parent = nullptr);
     ~Recorder();
-    void start(QRect region, bool speaker, bool mic, const QString &output, const QString &resolution = {});
+    void start(QRect region, bool speaker, bool mic, const QString &output, const QString &resolution = {},
+               qint64 durationMs = 0);
     void stop();
     void setPaused(bool pause);
     void setSources(bool speaker, bool microphone);
@@ -49,6 +56,14 @@ class Recorder : public QObject
         return pauseRequested;
     }
     void recover(QString session);
+    qint64 elapsedMs() const
+    {
+        return recordedMs + (activeTime.isValid() ? activeTime.elapsed() : 0);
+    }
+    bool automaticStop() const
+    {
+        return stoppedAtLimit;
+    }
     bool busy() const
     {
         return live;
