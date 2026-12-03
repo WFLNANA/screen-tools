@@ -806,19 +806,24 @@ class ChoiceBox final : public QComboBox
     void paintEvent(QPaintEvent *) override
     {
         const bool expanded = view()->isVisible();
+        const bool transparent = property("deskTransparentControl").toBool();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         auto r = QRectF(rect()).adjusted(1, 1, -1, -1);
-        p.setBrush(darkTheme() ? QColor("#384455") : QColor("#edf2f9"));
+        if (!transparent)
+            p.setBrush(darkTheme() ? QColor("#384455") : QColor("#edf2f9"));
         p.setPen(hasFocus() || expanded ? QPen(QColor("#759ee5"), 1.4) : QPen(Qt::NoPen));
         p.drawRoundedRect(r, 9, 9);
         auto inner = rect().adjusted(12, 0, -29, 0);
         p.setPen(palette().color(QPalette::Text));
         p.drawText(inner, Qt::AlignVCenter | Qt::AlignLeft,
                    fontMetrics().elidedText(currentText(), Qt::ElideMiddle, inner.width()));
-        p.setBrush(darkTheme() ? QColor("#465366") : QColor("#ffffff"));
-        p.setPen(Qt::NoPen);
-        p.drawRoundedRect(QRectF(width()-28, height()/2.-10, 22, 20), 6, 6);
+        if (!transparent)
+        {
+            p.setBrush(darkTheme() ? QColor("#465366") : QColor("#ffffff"));
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(QRectF(width()-28, height()/2.-10, 22, 20), 6, 6);
+        }
         p.setPen(QPen(palette().color(QPalette::Text), 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         double x = width() - 16, y = height() / 2., v = expanded ? -1 : 1;
         p.drawPolyline(QPolygonF{{x - 4, y - v * 2}, {x, y + v * 2}, {x + 4, y - v * 2}});
@@ -961,6 +966,7 @@ QString stylesheet()
 QWidget#panel{color:#f4f4f4;background:transparent;border:0;}
 QFrame#sidebar,QFrame#panelBody{background:transparent;border:0;} QDialog{background:#242424;}
 QLabel{background:transparent;color:#f4f4f4;}
+QLabel#appTitle{font-size:14px;font-weight:600;}
 QLabel#section,QLabel#cardName,QLabel#ocrStatus{font-size:15px;font-weight:600;} QLabel#featureName{font-size:20px;font-weight:650;}
 QLabel#muted,QLabel#pathLabel{font-size:13px;color:#c3c3c3;} QLabel#keycap{font-family:"Segoe UI";font-size:11px;color:#dadada;background:#444444;border-radius:8px;padding:3px 8px;}
 QLabel#metricValue{font-family:"Segoe UI";font-size:34px;font-weight:700;}
@@ -1083,13 +1089,18 @@ QFrame#deskToolBar QToolButton,QFrame#deskToolBar QPushButton[toolBarAction=true
 QFrame#deskToolBar QToolButton:hover,QFrame#deskToolBar QPushButton[toolBarAction=true]:hover { background:%3; }
 QFrame#deskToolBar QToolButton:pressed,QFrame#deskToolBar QPushButton[toolBarAction=true]:pressed { background:%4; }
 QFrame#deskToolBar QToolButton:focus,QFrame#deskToolBar QPushButton[toolBarAction=true]:focus { border-color:%5; }
+QFrame#deskToolBar[deskTransparentControl=true] { background:transparent; border-color:transparent; }
+QFrame#deskToolBar[deskTransparentControl=true] QToolButton,
+QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true] { background:transparent; }
+QFrame#deskToolBar[deskTransparentControl=true] QToolButton:hover,
+QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:hover { border-color:%5; }
 )").arg(dark ? "#222c3b" : "#f9fbfe", dark ? "#46566e" : "#c4d2e4", dark ? "#344359" : "#e7eef9",
          dark ? "#374e70" : "#dce9ff", dark ? "#a8caff" : "#285bb0");
     style += QStringLiteral(R"(
-QToolButton#navItem{background:transparent;color:%1;border:0;border-radius:10px;padding:4px;font-size:12px;}
-QToolButton#navItem:enabled:hover:!checked:!pressed{background:%2;}
-QToolButton#navItem:checked{background:%3;color:palette(link);font-weight:600;}
-QToolButton#navItem:pressed,QPushButton#folderShortcut:pressed{background:%4;}
+QPushButton#navItem{background:transparent;color:%1;border:0;border-radius:10px;min-height:44px;padding:0 12px;text-align:left;font-size:13px;}
+QPushButton#navItem:enabled:hover:!checked:!pressed{background:%2;}
+QPushButton#navItem:checked{background:%3;color:palette(link);font-weight:600;}
+QPushButton#navItem:pressed,QPushButton#folderShortcut:pressed{background:%4;}
 )").arg(dark ? "#c3cfdd" : "#536374", dark ? "#29394c" : "#eaf1f9", dark ? "#344963" : "#e1edfc",
          dark ? "#3d5677" : "#cfdef3");
     style += QStringLiteral(R"(

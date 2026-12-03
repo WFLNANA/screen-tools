@@ -7,6 +7,7 @@
 #include <QLockFile>
 #include <QPainterPath>
 #include <QPointer>
+#include <QRegularExpressionValidator>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QStandardPaths>
@@ -68,6 +69,7 @@ QToolButton *iconButton(PanelStyle::Glyph glyph, const QString &name)
 {
     auto *button = new QToolButton;
     button->setObjectName("pluginIcon");
+    button->setProperty("calendarGlyph", static_cast<int>(glyph));
     button->setIcon(PanelStyle::icon(glyph, false, qApp->palette().color(QPalette::Text)));
     button->setIconSize({20, 20});
     button->setFixedSize(36, 36);
@@ -86,28 +88,44 @@ void separateTools(QHBoxLayout &toolbar)
     toolbar.addWidget(divider, 0, Qt::AlignVCenter);
 }
 
-PanelStyle::TitleBar *titleBar(const QString &name, bool minimize = true)
+PanelStyle::TitleBar *titleBar(const QString &name)
 {
     auto *bar = new PanelStyle::TitleBar;
     auto *heading = label(name, "calendarTitle");
     heading->setAttribute(Qt::WA_TransparentForMouseEvents);
     static_cast<QHBoxLayout *>(bar->layout())->insertWidget(0, heading);
-    if (!minimize)
-        for (auto *control : bar->findChildren<QToolButton *>(QStringLiteral("windowControl")))
-            control->hide();
     return bar;
 }
 
-void paintBackground(QPainter &painter, QRect rect, const QImage &image, int transparency)
+struct DesktopAppearance
+{
+    QImage image;
+    QColor backgroundColor;
+    QColor textColor;
+    int transparency = 0;
+
+    QColor background() const
+    {
+        return backgroundColor.isValid() ? backgroundColor
+                                         : QColor(PanelStyle::darkTheme() ? "#182641" : "#edf4ff");
+    }
+
+    QColor text() const
+    {
+        return textColor.isValid() ? textColor : QColor(PanelStyle::darkTheme() ? "#f2f7ff" : "#172a49");
+    }
+};
+
+void paintBackground(QPainter &painter, QRect rect, const DesktopAppearance &appearance)
 {
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     QPainterPath shape;
     shape.addRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 16, 16);
     painter.save();
     painter.setClipPath(shape);
-    painter.setOpacity(1.0 - transparency / 100.0);
-    const QColor surface = qApp->palette().color(QPalette::Window);
-    if (image.isNull())
+    painter.setOpacity(1.0 - appearance.transparency / 100.0);
+    const QColor surface = appearance.background();
+    if (appearance.image.isNull())
         painter.fillRect(rect, surface);
     else
     {
@@ -115,9 +133,9 @@ void paintBackground(QPainter &painter, QRect rect, const QImage &image, int tra
         layer.fill(surface);
         QPainter backgroundPainter(&layer);
         backgroundPainter.setRenderHint(QPainter::SmoothPixmapTransform);
-        const QSizeF imageSize(image.size().scaled(rect.size(), Qt::KeepAspectRatioByExpanding));
+        const QSizeF imageSize(appearance.image.size().scaled(rect.size(), Qt::KeepAspectRatioByExpanding));
         const QRectF target(QPointF(rect.center()) - QPointF(imageSize.width(), imageSize.height()) / 2.0, imageSize);
-        backgroundPainter.drawImage(target, image);
+        backgroundPainter.drawImage(target, appearance.image);
         QColor tint = surface;
         tint.setAlphaF(0.48);
         backgroundPainter.fillRect(rect, tint);
@@ -126,7 +144,7 @@ void paintBackground(QPainter &painter, QRect rect, const QImage &image, int tra
     }
     painter.restore();
     QColor border = qApp->palette().color(QPalette::Mid);
-    border.setAlpha(90 * (100 - transparency) / 100);
+    border.setAlpha(90 * (100 - appearance.transparency) / 100);
     painter.setPen(border);
     painter.setBrush(Qt::NoBrush);
     painter.drawPath(shape);
@@ -141,6 +159,12 @@ class DayButton final : public QAbstractButton
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setFocusPolicy(Qt::StrongFocus);
         setAttribute(Qt::WA_Hover);
+    }
+
+    void setTextColor(const QColor &color)
+    {
+        customText = color;
+        update();
     }
 
     void display(QDate value, const CalendarData::Day &day, bool selected, bool currentMonth, QDate today)
@@ -176,6 +200,12 @@ class DayButton final : public QAbstractButton
             ink = dark ? QColor("#ff8585") : QColor("#a32838");
         if (!inMonth)
             ink = palette().color(QPalette::PlaceholderText);
+        if (customText.isValid())
+        {
+            ink = customText;
+            if (!inMonth)
+                ink.setAlpha(160);
+        }
         if (selected || underMouse() || hasFocus() || today || isDown() || rest)
         {
             QColor fill = rest && !selected ? ink : accent;
@@ -217,6 +247,7 @@ class DayButton final : public QAbstractButton
     bool weekend = false;
     bool rest = false;
     QString caption, badge;
+    QColor customText;
 };
 
 class CalendarView final : public QWidget
@@ -230,6 +261,7 @@ class CalendarView final : public QWidget
         shell->setSpacing(10);
         auto *bar = PanelStyle::toolBar();
         bar->setAccessibleName(QStringLiteral("日历工具栏"));
+        bar->setProperty("deskTransparentControl", desktop);
         toolbar = new QHBoxLayout(bar);
         toolbar->setContentsMargins(6, 5, 6, 5);
         toolbar->setSpacing(6);
@@ -280,10 +312,14 @@ class CalendarView final : public QWidget
         toolbar->addWidget(year);
         toolbar->addWidget(month);
         toolbar->addWidget(next);
-        separateTools(*toolbar);
+        if (!desktop)
+            separateTools(*toolbar);
         toolbar->addWidget(today);
         toolbar->addWidget(holidays);
         toolbar->addStretch();
+        if (desktop)
+            for (auto *picker : {year, month, holidays})
+                picker->setProperty("deskTransparentControl", true);
         auto *grid = new QGridLayout;
         grid->setSpacing(2);
         left->addLayout(grid, 1);
@@ -337,6 +373,23 @@ class CalendarView final : public QWidget
     {
         detail->setVisible(visible);
         updateGeometry();
+    }
+
+    void setTextColor(const DesktopAppearance &appearance)
+    {
+        QPalette colors = qApp->palette();
+        for (const auto role : {QPalette::Text, QPalette::WindowText, QPalette::ButtonText})
+            colors.setColor(role, appearance.text());
+        setPalette(colors);
+        setStyleSheet(QStringLiteral(
+            "QLabel#calendarWeekday,QLabel#calendarDateHeading,QLabel#calendarDetailKey,QLabel#calendarDetailText,"
+            "QLabel#calendarDateTile{color:%1;} QLabel#calendarDateTile{background:transparent;}")
+                          .arg(appearance.text().name()));
+        for (auto *button : toolbar->parentWidget()->findChildren<QToolButton *>())
+            button->setIcon(PanelStyle::icon(static_cast<PanelStyle::Glyph>(button->property("calendarGlyph").toInt()),
+                                           false, appearance.text()));
+        for (auto *cell : cells)
+            cell->setTextColor(appearance.textColor);
     }
 
     void display(QDate date, QDate today)
@@ -466,6 +519,27 @@ class CalendarWindow final : public QWidget
     }
 };
 
+class UnlockSurface final : public QFrame
+{
+  public:
+    UnlockSurface()
+        : QFrame(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                          Qt::NoDropShadowWindowHint)
+    {
+        setAttribute(Qt::WA_TranslucentBackground);
+        setObjectName("deskToolBar");
+        setProperty("deskTransparentControl", true);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        // Keep a clickable hit area around the glyph on a Windows layered window.
+        painter.fillRect(rect(), QColor(0, 0, 0, 1));
+    }
+};
+
 class DesktopWindow final : public QWidget
 {
   public:
@@ -483,18 +557,16 @@ class DesktopWindow final : public QWidget
         connect(&zOrderTimer, &QTimer::timeout, this, [this] { placeAboveDesktop(); });
         hoverTimer.setInterval(55);
         connect(&hoverTimer, &QTimer::timeout, this, [this] { updateUnlockVisibility(); });
-        unlockSurface.setObjectName("whiteCard");
         unlockSurface.setWindowTitle(QStringLiteral("解锁桌面日历"));
         unlockSurface.setAttribute(Qt::WA_ShowWithoutActivating);
         unlockSurface.setAttribute(Qt::WA_QuitOnClose, false);
-        PanelStyle::roundWindow(unlockSurface, 10);
         auto *layout = new QHBoxLayout(&unlockSurface);
         layout->setContentsMargins(0, 0, 0, 0);
-        auto *button = iconButton(PanelStyle::Glyph::Unlock, QStringLiteral("解锁桌面日历"));
-        button->setToolTip({});
-        layout->addWidget(button);
-        unlockSurface.setFixedSize(button->size());
-        connect(button, &QToolButton::clicked, this, [this] { unlockRequested(); });
+        unlockButton = iconButton(PanelStyle::Glyph::Unlock, QStringLiteral("解锁桌面日历"));
+        unlockButton->setToolTip({});
+        layout->addWidget(unlockButton);
+        unlockSurface.setFixedSize(unlockButton->size());
+        connect(unlockButton, &QToolButton::clicked, this, [this] { unlockRequested(); });
         qApp->installEventFilter(this);
     }
 
@@ -528,10 +600,10 @@ class DesktopWindow final : public QWidget
         update();
     }
 
-    void appearance(const QImage &image, int transparency)
+    void setAppearance(const DesktopAppearance &value)
     {
-        this->image = image;
-        this->transparency = transparency;
+        appearance = value;
+        unlockButton->setIcon(PanelStyle::icon(PanelStyle::Glyph::Unlock, false, value.text()));
         update();
     }
 
@@ -615,7 +687,7 @@ class DesktopWindow final : public QWidget
         // parts of the unlocked calendar draggable at 100% background transparency.
         if (!locked)
             painter.fillRect(rect(), QColor(0, 0, 0, 1));
-        paintBackground(painter, rect(), image, transparency);
+        paintBackground(painter, rect(), appearance);
     }
 
     void moveEvent(QMoveEvent *) override
@@ -720,23 +792,22 @@ class DesktopWindow final : public QWidget
     }
 
     QWindow owner;
-    QFrame unlockSurface{nullptr, Qt::Tool | Qt::FramelessWindowHint |
-                                   Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint};
+    UnlockSurface unlockSurface;
+    QToolButton *unlockButton = nullptr;
     QTimer zOrderTimer, hoverTimer;
-    QImage image;
+    DesktopAppearance appearance;
     QPointer<QWidget> clicked;
     std::optional<QPoint> pressedAt;
     QPoint windowAtPress;
     bool locked = false, manualMove = false;
-    int transparency = 0;
 };
 
 class AppearancePreview final : public QWidget
 {
   public:
-    AppearancePreview(const QImage &image, const int &transparency) : image(image), transparency(transparency)
+    explicit AppearancePreview(const DesktopAppearance &appearance) : appearance(appearance)
     {
-        setFixedHeight(112);
+        setFixedHeight(88);
         setAccessibleName(QStringLiteral("桌面背景预览"));
     }
 
@@ -750,14 +821,181 @@ class AppearancePreview final : public QWidget
             for (int y = 0; y < height(); y += 12)
                 if ((x / 12 + y / 12) % 2)
                     p.fillRect(x, y, 12, 12, checker);
-        paintBackground(p, rect(), image, transparency);
-        p.setPen(palette().color(QPalette::Text));
+        paintBackground(p, rect(), appearance);
+        p.setPen(appearance.text());
         p.drawText(rect(), Qt::AlignCenter, QStringLiteral("桌面日历"));
     }
 
   private:
-    const QImage &image;
-    const int &transparency;
+    const DesktopAppearance &appearance;
+};
+
+class ColorField final : public QWidget
+{
+  public:
+    enum class Use { Background, Text };
+
+    ColorField(const QString &name, QColor value, Use use,
+               const std::function<void(const QColor &)> &changed)
+        : value(value), use(use), changed(changed)
+    {
+        auto *form = new QVBoxLayout(this);
+        form->setContentsMargins(0, 0, 0, 0);
+        form->setSpacing(5);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(6);
+        form->addLayout(row);
+        row->addWidget(label(name));
+        sample = new QFrame;
+        sample->setFixedSize(24, 24);
+        row->addStretch();
+        row->addWidget(sample);
+        field = new QLineEdit;
+        field->setProperty("searchField", true);
+        field->setAccessibleName(name);
+        field->setPlaceholderText(QStringLiteral("跟随主题"));
+        field->setMaxLength(7);
+        field->setFixedWidth(99);
+        field->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("#?[0-9A-Fa-f]{6}")), field));
+        row->addWidget(field);
+        reset = actionButton(QStringLiteral("恢复"));
+        reset->setAccessibleName(name + QStringLiteral("恢复主题"));
+        row->addWidget(reset);
+        connect(field, &QLineEdit::textChanged, this, [this](const QString &text) {
+            if (field->hasAcceptableInput())
+                apply(QColor(text.startsWith('#') ? text : QStringLiteral("#") + text), false);
+        });
+        connect(field, &QLineEdit::editingFinished, this, [this] { updateField(); });
+        connect(reset, &QPushButton::clicked, this, [this] { apply({}); });
+
+        auto *presets = new QHBoxLayout;
+        presets->setSpacing(6);
+        form->addLayout(presets);
+        struct Preset { const char *name; const char *hex; };
+        static constexpr Preset backgrounds[]{
+            {"午夜蓝", "#182641"}, {"深丁香", "#302A51"}, {"松影青", "#193F44"},
+            {"雾蓝", "#EDF4FF"}, {"薄荷霜", "#E7F6F1"}, {"浅藤紫", "#F1EBFF"}
+        };
+        static constexpr Preset foregrounds[]{
+            {"墨蓝", "#172A49"}, {"深青", "#224745"}, {"冰白", "#F2F7FF"},
+            {"冰河蓝", "#BBD7FF"}, {"薄荷白", "#BCEFE1"}, {"浅薰衣草", "#DDCDFF"}
+        };
+        for (const auto &preset : use == Use::Background ? backgrounds : foregrounds)
+        {
+            const QColor color(preset.hex);
+            auto *button = new QToolButton;
+            button->setFixedSize(24, 24);
+            button->setAccessibleName(name + QStringLiteral(" ") + color.name().toUpper());
+            button->setToolTip(QString::fromUtf8(preset.name) + QStringLiteral(" · ") + color.name().toUpper());
+            button->setCursor(Qt::PointingHandCursor);
+            button->setStyleSheet(QStringLiteral("QToolButton{background:%1;border:1px solid palette(mid);border-radius:7px;}"
+                                                  "QToolButton:hover,QToolButton:focus{border:2px solid palette(link);}")
+                                      .arg(color.name()));
+            connect(button, &QToolButton::clicked, this, [this, color] { apply(color); });
+            presets->addWidget(button);
+        }
+        presets->addStretch();
+        updateField();
+    }
+
+    void updateField()
+    {
+        const QSignalBlocker block(field);
+        field->setText(value.isValid() ? value.name().toUpper() : QString{});
+        updateSample();
+    }
+
+  private:
+    void apply(const QColor &color, bool normalize = true)
+    {
+        value = color;
+        if (normalize)
+            updateField();
+        else
+            updateSample();
+        changed(value);
+    }
+
+    void updateSample()
+    {
+        const DesktopAppearance defaults;
+        const QColor shown = value.isValid() ? value : use == Use::Background ? defaults.background() : defaults.text();
+        sample->setStyleSheet(QStringLiteral("background:%1;border:1px solid palette(mid);border-radius:6px;")
+                                  .arg(shown.name()));
+        reset->setEnabled(value.isValid());
+    }
+
+    QColor value;
+    Use use;
+    std::function<void(const QColor &)> changed;
+    QLineEdit *field = nullptr;
+    QFrame *sample = nullptr;
+    QPushButton *reset = nullptr;
+};
+
+class AppearancePanel final : public QFrame
+{
+  public:
+    explicit AppearancePanel(QWidget &calendar)
+        : QFrame(&calendar, Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint), calendar(calendar)
+    {
+        setObjectName("calendarAppearancePanel");
+        setAccessibleName(QStringLiteral("桌面外观"));
+        setWindowTitle(QStringLiteral("桌面外观"));
+        setAttribute(Qt::WA_QuitOnClose, false);
+        PanelStyle::roundWindow(*this, 14);
+        auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+        connect(escape, &QShortcut::activated, this, &QWidget::hide);
+        calendar.installEventFilter(this);
+    }
+
+    void showBesideCalendar()
+    {
+        const auto handle = reinterpret_cast<HWND>(winId());
+        const auto owner = reinterpret_cast<HWND>(calendar.winId());
+        windowHandle()->setTransientParent(calendar.windowHandle());
+        if (GetWindow(handle, GW_OWNER) != owner)
+            SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner));
+        placeBesideCalendar();
+        show();
+        raise();
+        activateWindow();
+    }
+
+  protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == &calendar && isVisible())
+        {
+            if (event->type() == QEvent::Move || event->type() == QEvent::Resize)
+                placeBesideCalendar();
+            else if (event->type() == QEvent::Hide ||
+                     (event->type() == QEvent::WindowStateChange && calendar.isMinimized()))
+                hide();
+        }
+        return QFrame::eventFilter(watched, event);
+    }
+
+  private:
+    void placeBesideCalendar()
+    {
+        const QRect anchor = calendar.frameGeometry().adjusted(PanelStyle::panelShadowMargin,
+                                                                PanelStyle::panelShadowMargin,
+                                                               -PanelStyle::panelShadowMargin,
+                                                               -PanelStyle::panelShadowMargin);
+        const QRect work = calendar.screen()->availableGeometry().adjusted(4, 4, -4, -4);
+        const QSize panel = sizeHint().expandedTo(minimumSizeHint()).expandedTo(minimumSize()).boundedTo(work.size());
+        constexpr int gap = 7;
+        const int right = work.right() - anchor.right() - gap;
+        const int left = anchor.left() - work.left() - gap;
+        const bool rightSide = right >= panel.width() || (left < panel.width() && right >= left);
+        const int x = rightSide ? anchor.right() + gap : anchor.left() - gap - panel.width();
+        setGeometry(qBound(work.left(), x, work.right() - panel.width() + 1),
+                    qBound(work.top(), anchor.top(), work.bottom() - panel.height() + 1),
+                    panel.width(), panel.height());
+    }
+
+    QWidget &calendar;
 };
 
 class Calendar
@@ -770,8 +1008,10 @@ class Calendar
         selected = today = QDate::currentDate();
         showDetails = settings.value("showDetails", true).toBool();
         locked = settings.value("desktop/locked", false).toBool();
-        transparency = qBound(0, settings.value("desktop/transparency", 0).toInt(), 100);
-        background.load(backgroundPath);
+        appearance.transparency = qBound(0, settings.value("desktop/transparency", 0).toInt(), 100);
+        appearance.backgroundColor = QColor(settings.value("desktop/backgroundColor").toString());
+        appearance.textColor = QColor(settings.value("desktop/textColor").toString());
+        appearance.image.load(backgroundPath);
         main.setObjectName("panel");
         main.setWindowTitle(calendarTitle);
         main.setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinimizeButtonHint);
@@ -799,10 +1039,10 @@ class Calendar
         separateTools(*view->toolbar);
         view->toolbar->addWidget(label(QStringLiteral("详情")));
         view->toolbar->addWidget(details);
-        auto *appearance = actionButton(QStringLiteral("桌面外观"), "calendarAppearance");
-        appearance->setProperty("toolBarAction", true);
-        connect(appearance, &QPushButton::clicked, &main, [this] { editAppearance(); });
-        view->toolbar->addWidget(appearance);
+        auto *appearanceButton = actionButton(QStringLiteral("桌面外观"), "calendarAppearance");
+        appearanceButton->setProperty("toolBarAction", true);
+        connect(appearanceButton, &QPushButton::clicked, &main, [this] { editAppearance(); });
+        view->toolbar->addWidget(appearanceButton);
         send = actionButton({}, "accent");
         connect(send, &QPushButton::clicked, &main, [this] { setDesktop(!desktopEnabled); });
         view->toolbar->addWidget(send);
@@ -817,11 +1057,11 @@ class Calendar
         lockSize.setRetainSizeWhenHidden(true);
         lock->setSizePolicy(lockSize);
         connect(lock, &QToolButton::clicked, &main, [this] { setLocked(true); });
-        separateTools(*desktopView->toolbar);
         desktopView->toolbar->addWidget(lock);
         desktop.lockAnchor = lock;
         desktop.unlockRequested = [this] { setLocked(false); };
-        desktop.appearance(background, transparency);
+        applyAppearance();
+        connect(qApp, &QApplication::paletteChanged, &main, [this] { applyAppearance(); });
 
         tray.setToolTip(QStringLiteral("简助手日历"));
         trayMenu = new QMenu;
@@ -1030,91 +1270,138 @@ class Calendar
         savePosition();
     }
 
-    void editAppearance()
+    void applyAppearance()
     {
-        QDialog dialog(&main, Qt::Dialog);
-        dialog.setWindowTitle(QStringLiteral("桌面外观"));
-        dialog.setObjectName("panel");
-        PanelStyle::roundWindow(dialog, 16);
-        auto *shell = new QVBoxLayout(&dialog);
-        constexpr int shadow = PanelStyle::panelShadowMargin;
-        shell->setContentsMargins(shadow, shadow, shadow, shadow);
-        shell->setSpacing(0);
-        shell->addWidget(titleBar(QStringLiteral("桌面外观"), false));
-        auto *card = PanelStyle::surfaceCard();
-        auto *layout = new QVBoxLayout(card);
-        layout->setContentsMargins(16, 16, 16, 16);
-        layout->setSpacing(12);
-        shell->addWidget(card);
-        auto *preview = new AppearancePreview(background, transparency);
-        layout->addWidget(preview);
+        desktop.setAppearance(appearance);
+        desktopView->setTextColor(appearance);
+        if (appearancePreview)
+            appearancePreview->update();
+        if (removeImage)
+            removeImage->setEnabled(!appearance.image.isNull());
+    }
+
+    void setAppearanceColor(QColor &target, const QString &key, const QColor &color)
+    {
+        target = color;
+        if (color.isValid())
+            settings.setValue(key, color.name());
+        else
+            settings.remove(key);
+        applyAppearance();
+    }
+
+    void selectBackgroundImage()
+    {
+        appearancePanel->hide();
+        const auto reopen = qScopeGuard([this] { appearancePanel->showBesideCalendar(); });
+        const QString path = QFileDialog::getOpenFileName(&main, QStringLiteral("选择背景图"),
+                                                         QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+                                                         QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp)"));
+        if (path.isEmpty())
+            return;
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QSize size = reader.size();
+        if (size.width() > 2400 || size.height() > 2400)
+            reader.setScaledSize(size.scaled(QSize(2400, 2400), Qt::KeepAspectRatio));
+        const QImage image = reader.read();
+        if (image.isNull())
+        {
+            PanelStyle::information(&main, QStringLiteral("无法读取背景图"), reader.errorString());
+            return;
+        }
+        QSaveFile output(backgroundPath);
+        if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG") || !output.commit())
+        {
+            PanelStyle::information(&main, QStringLiteral("桌面外观"), QStringLiteral("无法保存背景图。"));
+            return;
+        }
+        appearance.image = image;
+        applyAppearance();
+    }
+
+    void buildAppearancePanel()
+    {
+        appearancePanel = new AppearancePanel(main);
+        auto *layout = new QVBoxLayout(appearancePanel);
+        layout->setContentsMargins(15, 12, 15, 15);
+        layout->setSpacing(8);
+        auto *header = new QHBoxLayout;
+        header->addWidget(label(QStringLiteral("桌面外观"), "section"));
+        header->addStretch();
+        auto *close = iconButton(PanelStyle::Glyph::Close, QStringLiteral("关闭桌面外观"));
+        close->setFixedSize(29, 29);
+        header->addWidget(close);
+        layout->addLayout(header);
+        connect(close, &QToolButton::clicked, appearancePanel, &QWidget::hide);
+
+        appearancePreview = new AppearancePreview(appearance);
+        layout->addWidget(appearancePreview);
+        auto *background = new ColorField(QStringLiteral("背景色"), appearance.backgroundColor, ColorField::Use::Background,
+                                          [this](const QColor &color) {
+            setAppearanceColor(appearance.backgroundColor, "desktop/backgroundColor", color);
+        });
+        layout->addWidget(background);
         auto *tools = new QHBoxLayout;
-        auto *choose = actionButton(QStringLiteral("选择背景图"), "calendarChooseImage");
-        auto *reset = actionButton(QStringLiteral("恢复主题背景"));
-        reset->setEnabled(!background.isNull());
+        tools->addWidget(label(QStringLiteral("背景图")));
+        tools->addStretch();
+        auto *choose = actionButton(QStringLiteral("选择图片"), "calendarChooseImage");
+        removeImage = actionButton(QStringLiteral("清除图片"));
         tools->addWidget(choose);
-        tools->addWidget(reset);
+        tools->addWidget(removeImage);
         layout->addLayout(tools);
+        connect(choose, &QPushButton::clicked, appearancePanel, [this] { selectBackgroundImage(); });
+        connect(removeImage, &QPushButton::clicked, appearancePanel, [this] {
+            if (QFile::exists(backgroundPath) && !QFile::remove(backgroundPath))
+            {
+                appearancePanel->hide();
+                PanelStyle::information(&main, QStringLiteral("桌面外观"), QStringLiteral("无法移除已保存的背景图。"));
+                appearancePanel->showBesideCalendar();
+                return;
+            }
+            appearance.image = {};
+            applyAppearance();
+        });
+
+        auto *ink = new ColorField(QStringLiteral("文字颜色"), appearance.textColor, ColorField::Use::Text,
+                                   [this](const QColor &color) {
+            setAppearanceColor(appearance.textColor, "desktop/textColor", color);
+        });
+        layout->addWidget(ink);
+        auto *transparencyTitle = new QHBoxLayout;
+        transparencyTitle->addWidget(label(QStringLiteral("背景透明度")));
+        transparencyTitle->addStretch();
+        auto *value = label(QStringLiteral("%1%").arg(appearance.transparency), "muted");
+        transparencyTitle->addWidget(value);
+        layout->addLayout(transparencyTitle);
         auto *slider = new QSlider(Qt::Horizontal);
         slider->setObjectName("calendarTransparency");
         slider->setAccessibleName(QStringLiteral("背景透明度"));
         slider->setRange(0, 100);
-        slider->setValue(transparency);
-        auto *value = label(QStringLiteral("背景透明度   %1%").arg(transparency));
-        layout->addWidget(value);
+        slider->setValue(appearance.transparency);
         layout->addWidget(slider);
-        auto *done = actionButton(QStringLiteral("完成"), "accent");
-        connect(done, &QPushButton::clicked, &dialog, &QDialog::accept);
-        layout->addWidget(done, 0, Qt::AlignRight);
-        connect(slider, &QSlider::valueChanged, &dialog, [this, value, preview](int amount) {
-            transparency = amount;
+        connect(slider, &QSlider::valueChanged, appearancePanel, [this, value](int amount) {
+            appearance.transparency = amount;
             settings.setValue("desktop/transparency", amount);
-            value->setText(QStringLiteral("背景透明度   %1%").arg(amount));
-            desktop.appearance(background, transparency);
-            preview->update();
+            value->setText(QStringLiteral("%1%").arg(amount));
+            applyAppearance();
         });
-        connect(choose, &QPushButton::clicked, &dialog, [this, preview, reset, &dialog] {
-            const QString path = QFileDialog::getOpenFileName(&dialog, QStringLiteral("选择背景图"),
-                                                             QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-                                                             QStringLiteral("图片 (*.png *.jpg *.jpeg *.bmp)"));
-            if (path.isEmpty())
-                return;
-            QImageReader reader(path);
-            reader.setAutoTransform(true);
-            const QSize size = reader.size();
-            if (size.width() > 2400 || size.height() > 2400)
-                reader.setScaledSize(size.scaled(QSize(2400, 2400), Qt::KeepAspectRatio));
-            const QImage image = reader.read();
-            if (image.isNull())
-            {
-                PanelStyle::information(&dialog, QStringLiteral("无法读取背景图"), reader.errorString());
-                return;
-            }
-            QSaveFile output(backgroundPath);
-            if (!output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG") || !output.commit())
-            {
-                PanelStyle::information(&dialog, QStringLiteral("桌面外观"), QStringLiteral("无法保存背景图。"));
-                return;
-            }
-            background = image;
-            desktop.appearance(background, transparency);
-            reset->setEnabled(true);
-            preview->update();
+        connect(qApp, &QApplication::paletteChanged, appearancePanel, [background, ink] {
+            background->updateField();
+            ink->updateField();
         });
-        connect(reset, &QPushButton::clicked, &dialog, [this, preview, reset, &dialog] {
-            if (QFile::exists(backgroundPath) && !QFile::remove(backgroundPath))
-            {
-                PanelStyle::information(&dialog, QStringLiteral("桌面外观"), QStringLiteral("无法移除已保存的背景图。"));
-                return;
-            }
-            background = {};
-            desktop.appearance(background, transparency);
-            reset->setEnabled(false);
-            preview->update();
-        });
-        dialog.setMinimumWidth(340);
-        dialog.exec();
-        settings.sync();
+        appearancePanel->setMinimumWidth(328);
+        removeImage->setEnabled(!appearance.image.isNull());
+    }
+
+    void editAppearance()
+    {
+        if (!appearancePanel)
+            buildAppearancePanel();
+        if (appearancePanel->isVisible())
+            appearancePanel->hide();
+        else
+            appearancePanel->showBesideCalendar();
     }
 
     void quit()
@@ -1131,17 +1418,19 @@ class Calendar
     DesktopWindow desktop;
     QSettings settings;
     QString backgroundPath;
-    QImage background;
+    DesktopAppearance appearance;
     QDate selected, today;
     QTimer clock, positionWrite;
     QSystemTrayIcon tray;
     QMenu *trayMenu = nullptr, *positionMenu = nullptr;
     QAction *lockAction = nullptr, *resetAction = nullptr, *removeAction = nullptr;
     CalendarView *view = nullptr, *desktopView = nullptr;
+    AppearancePanel *appearancePanel = nullptr;
+    AppearancePreview *appearancePreview = nullptr;
+    QPushButton *removeImage = nullptr;
     QPushButton *send = nullptr;
     QToolButton *lock = nullptr;
     QCheckBox *details = nullptr;
-    int transparency = 0;
     bool locked = false, desktopEnabled = false, showDetails = true, placing = false;
 };
 

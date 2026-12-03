@@ -59,7 +59,7 @@ class HoverTipFilter final : public QObject
     }
 };
 
-class NavigationButton final : public QToolButton
+class NavigationButton final : public QPushButton
 {
     Glyph graphic;
     bool tabFocused = false;
@@ -84,9 +84,9 @@ class NavigationButton final : public QToolButton
   protected:
     bool hitButton(const QPoint &point) const override { return rect().contains(point); }
 
-    void initStyleOption(QStyleOptionToolButton *option) const override
+    void initStyleOption(QStyleOptionButton *option) const override
     {
-        QToolButton::initStyleOption(option);
+        QPushButton::initStyleOption(option);
         if (!tabFocused && !option->state.testFlag(QStyle::State_KeyboardFocusChange))
             option->state.setFlag(QStyle::State_HasFocus, false);
     }
@@ -94,19 +94,19 @@ class NavigationButton final : public QToolButton
     void focusInEvent(QFocusEvent *event) override
     {
         tabFocused = event->reason() == Qt::TabFocusReason || event->reason() == Qt::BacktabFocusReason;
-        QToolButton::focusInEvent(event);
+        QPushButton::focusInEvent(event);
     }
 
     void mousePressEvent(QMouseEvent *event) override
     {
         tabFocused = false;
-        QToolButton::mousePressEvent(event);
+        QPushButton::mousePressEvent(event);
     }
 
     void paintEvent(QPaintEvent *event) override
     {
-        QToolButton::paintEvent(event);
-        QStyleOptionToolButton option;
+        QPushButton::paintEvent(event);
+        QStyleOptionButton option;
         initStyleOption(&option);
         if (!option.state.testFlag(QStyle::State_HasFocus))
             return;
@@ -650,13 +650,35 @@ class Panel final : public QWidget
         const auto legacyOutput = movies + "/屏幕工具";
         const auto defaultOutput = QDir(legacyOutput).exists() ? legacyOutput : movies + "/简助手";
         output = cfg.value("output", defaultOutput).toString();
-        auto *shell = new QHBoxLayout(this);
+        auto *shell = new QVBoxLayout(this);
         shell->setContentsMargins(margin, margin, margin, margin);
         shell->setSpacing(0);
+        auto *titleBar = new PanelStyle::TitleBar(this, [this] {
+            if (!LockWorkStation())
+                PanelStyle::information(this, "锁屏", "Windows 无法启动锁屏，请稍后重试。", QMessageBox::Warning);
+        });
+        auto *brand = new QWidget;
+        brand->setAttribute(Qt::WA_TransparentForMouseEvents);
+        auto *brandRow = new QHBoxLayout(brand);
+        brandRow->setContentsMargins(0, 0, 0, 0);
+        brandRow->setSpacing(8);
+        auto *logo = new QLabel;
+        logo->setObjectName("appLogo");
+        logo->setPixmap(windowIcon().pixmap(QSize(20, 20), devicePixelRatioF()));
+        brandRow->addWidget(logo);
+        brandRow->addWidget(text(windowTitle(), "appTitle"));
+        auto *titleRow = static_cast<QHBoxLayout *>(titleBar->layout());
+        titleRow->setContentsMargins(8, 0, 12, 0);
+        titleRow->insertWidget(0, brand);
+        shell->addWidget(titleBar);
+
+        auto *content = new QHBoxLayout;
+        content->setSpacing(0);
+        shell->addLayout(content, 1);
         auto *side = new QFrame;
         side->setObjectName("sidebar");
-        side->setFixedWidth(84);
-        shell->addWidget(side);
+        side->setFixedWidth(124);
+        content->addWidget(side);
         auto *sideLayout = new QVBoxLayout(side);
         sideLayout->setContentsMargins(0, 0, 0, 0);
         auto *navScroll = new QScrollArea;
@@ -669,16 +691,8 @@ class Panel final : public QWidget
         navScroll->setWidget(navBody);
         sideLayout->addWidget(navScroll);
         auto *nav = new QVBoxLayout(navBody);
-        nav->setContentsMargins(8, 18, 8, 14);
+        nav->setContentsMargins(8, 8, 8, 14);
         nav->setSpacing(3);
-        auto *badge = new QHBoxLayout;
-        badge->setContentsMargins(0, 0, 0, 13);
-        auto *mark = new QLabel;
-        mark->setPixmap(appIcon().pixmap(QSize(37, 37), devicePixelRatioF()));
-        badge->addStretch();
-        badge->addWidget(mark);
-        badge->addStretch();
-        nav->addLayout(badge);
         auto navItem = [&](int index, Glyph graphic, QString title) {
             auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
@@ -687,10 +701,8 @@ class Panel final : public QWidget
             b->setText(title);
             b->setAccessibleName(title);
             b->setCursor(Qt::PointingHandCursor);
-            b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setCheckable(true);
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            b->setFixedHeight(54);
             navigation->addButton(b, index);
             nav->addWidget(b);
         };
@@ -713,15 +725,10 @@ class Panel final : public QWidget
         folderShortcut->setIconSize({22, 22});
         auto *body = new QFrame;
         body->setObjectName("panelBody");
-        shell->addWidget(body, 1);
+        content->addWidget(body, 1);
         auto *root = new QVBoxLayout(body);
         root->setContentsMargins(6, 0, 6, 8);
         root->setSpacing(0);
-        auto *titleBar = new PanelStyle::TitleBar(body, [this] {
-            if (!LockWorkStation())
-                PanelStyle::information(this, "锁屏", "Windows 无法启动锁屏，请稍后重试。", QMessageBox::Warning);
-        });
-        root->addWidget(titleBar);
         auto *updateNotice = new QWidget;
         auto *noticeInset = new QHBoxLayout(updateNotice);
         noticeInset->setContentsMargins(20, 0, 20, 6);
