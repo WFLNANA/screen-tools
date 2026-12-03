@@ -14,7 +14,7 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
         try
         {
             var state = Path.Combine(folder, "install-state.json");
-            return File.Exists(state) ? Load(state, Json.PluginLocal) : null;
+            return File.Exists(state) ? Load(state, Json.PluginLocal, FileShare.Read | FileShare.Delete) : null;
         }
         catch (IOException) { return null; }
         catch (System.Text.Json.JsonException) { return null; }
@@ -29,11 +29,6 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
 
     public async Task<Response> List(bool online)
     {
-        using var gate = paths.Lock();
-        var local = Directory.Exists(paths.Plugins)
-            ? Directory.EnumerateDirectories(paths.Plugins).Select(ReadLocal).OfType<PluginLocal>()
-                .ToDictionary(plugin => plugin.Manifest.Id, StringComparer.Ordinal)
-            : new Dictionary<string, PluginLocal>(StringComparer.Ordinal);
         PluginListing[] listings = [];
         ReleaseFeed? feed = null;
         string? warning = null;
@@ -52,6 +47,10 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
                 warning = "暂时无法刷新插件目录。已安装插件可继续使用。";
             }
         }
+        var local = Directory.Exists(paths.Plugins)
+            ? Directory.EnumerateDirectories(paths.Plugins).Select(ReadLocal).OfType<PluginLocal>()
+                .ToDictionary(plugin => plugin.Manifest.Id, StringComparer.Ordinal)
+            : new Dictionary<string, PluginLocal>(StringComparer.Ordinal);
         var iconPaths = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
         using var iconDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var icons = listings.Concat(local.Values.Select(plugin => plugin.Listing))

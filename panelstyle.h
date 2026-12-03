@@ -32,7 +32,10 @@ enum class Glyph
     Download,
     Check,
     Refresh,
-    Lock
+    Lock,
+    Unlock,
+    Previous,
+    Next
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
@@ -48,6 +51,7 @@ void setTheme(bool dark);
 QString stylesheet();
 void styleMenu(QMenu &menu);
 QFrame *surfaceCard();
+QFrame *toolBar();
 inline constexpr QMargins cardShadowMargins{10, 10, 10, 13};
 constexpr int panelShadowMargin = 14;
 void roundWindow(QWidget &widget, int radius);

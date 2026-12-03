@@ -1,6 +1,8 @@
 #include "capture.h"
 #include "longshot.h"
 #include "panelstyle.h"
+#include "recordhud.h"
+#include "recordresolution.h"
 #include <QtGui/qscreen_platform.h>
 #include <dwmapi.h>
 #include <iterator>
@@ -337,6 +339,7 @@ struct Session
     bool accepted = false;
     bool exiting = false;
     ExtractScreenshotText extractText;
+    std::function<void(const QRect &)> recordingRegionChanged;
 
     Session(const DesktopFrame &f, bool edit, QString dir, ExtractScreenshotText extract = {})
         : frame(f), editing(edit), directory(std::move(dir)), extractText(std::move(extract))
@@ -897,7 +900,8 @@ class Overlay final : public QWidget
         p.setPen(QPen(ink, 2.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPath(corners);
 
-        if (s.editing && !s.targeting && s.gesture != Gesture::Select && s.tool == Tool::Select)
+        if ((s.editing || s.recordingRegionChanged) && !s.targeting && s.gesture != Gesture::Select &&
+            s.tool == Tool::Select)
         {
             const QRectF grips = area.adjusted(4, 4, -4, -4);
             if (grips.width() < 10 || grips.height() < 10)
@@ -1150,6 +1154,12 @@ class Overlay final : public QWidget
         }
         if (!s.editing && !s.selection.isEmpty())
         {
+            if (s.recordingRegionChanged)
+            {
+                s.refresh();
+                s.recordingRegionChanged(s.selection);
+                return;
+            }
             if (!s.scrolling || validLongShotRegion(s.selection))
             {
                 s.finish(true);
@@ -1376,6 +1386,33 @@ std::optional<QRect> pickRegion(const DesktopFrame &frame)
     if (session.accepted)
         return session.selection;
     return {};
+}
+
+std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame &frame, RecordHud &hud,
+                                                             bool speaker, bool microphone, const QString &resolution)
+{
+    Session session(frame, false, {});
+    std::optional<PreparedRecordingRegion> prepared;
+    session.recordingRegionChanged = [&](const QRect &area) {
+        const auto size = recordResolution(resolution).encodedSize(area.size());
+        if (hud.preparing())
+        {
+            hud.updatePreparationRegion(area, size);
+            return;
+        }
+        hud.prepare(area, speaker, microphone,
+            [&](RecordingOptions options) {
+                prepared = PreparedRecordingRegion{session.selection, options};
+                session.finish(true);
+            }, [&] { session.finish(false); }, size, false, [&] {
+                for (auto *view : session.views)
+                    view->hide();
+            });
+    };
+    run(session);
+    if (hud.preparing())
+        hud.cancelPreparation();
+    return prepared;
 }
 
 void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling,

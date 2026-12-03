@@ -37,6 +37,7 @@ internal sealed class ReleaseFeed
         if (catalog.Channel != trust.Channel || catalog.Sequence <= 0 || catalog.Expires <= DateTimeOffset.UtcNow)
             throw new InvalidDataException("发布目录已过期或渠道无效。");
         var path = Path.Combine(cache, trust.Channel + ".sequence.json");
+        using var gate = await LocalPaths.WaitForLock(path + ".lock");
         var recorded = File.Exists(path) ? Load(path, Json.Int64) : 0;
         if (catalog.Sequence < recorded)
             throw new InvalidDataException("发布目录序号早于本机已验证的目录。");

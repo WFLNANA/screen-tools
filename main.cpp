@@ -153,7 +153,7 @@ class Panel final : public QWidget
     QFrame *timeRow = new QFrame;
     QLabel *docSample = new QLabel;
     QButtonGroup *levels = new QButtonGroup(this);
-    QPushButton *startArea = nullptr, *startFull = nullptr, *stop = nullptr, *openLast = nullptr,
+    QPushButton *startArea = nullptr, *startFull = nullptr, *pauseRecording = nullptr, *stop = nullptr, *openLast = nullptr,
                 *cancelPlanButton = nullptr;
     QAction *stopAction = nullptr, *pauseAction = nullptr;
     QString output, last, statusText;
@@ -287,8 +287,13 @@ class Panel final : public QWidget
         stopAction->setEnabled(rec.capturing());
         speaker->setEnabled(!busy && !pending);
         mic->setEnabled(!busy && !pending);
-        pauseAction->setEnabled(rec.capturing() && (rec.ready() || rec.paused()));
-        pauseAction->setText(rec.paused() ? "继续录制" : "暂停录制");
+        const bool canPause = rec.capturing() && (rec.ready() || rec.paused());
+        const QString pauseLabel = rec.paused() ? "继续录制" : "暂停录制";
+        pauseRecording->setVisible(rec.capturing());
+        pauseRecording->setEnabled(canPause);
+        pauseRecording->setText(pauseLabel);
+        pauseAction->setEnabled(canPause);
+        pauseAction->setText(pauseLabel);
         QString value = pending ? planSummary() : statusText;
         const auto clock = rec.capturing() ? rec.timeText() : QString();
         hud.setRecordingTime(clock);
@@ -373,8 +378,24 @@ class Panel final : public QWidget
         const auto handle = reinterpret_cast<HWND>(winId());
         if (!SetWindowDisplayAffinity(handle, 0x11) || QOperatingSystemVersion::current().microVersion() < 19041)
             hide();
-        hud.beginScheduled(area, plan.options);
+        hud.beginScheduled(area, plan.options, plan.fullScreen);
         startRecording(plan, area);
+    }
+    void submitRecording(RecordingOptions options, const QRect &area, const QString &preset, bool full,
+                         const QRegion &displays, bool reopen)
+    {
+        RecordingPlan plan{options, full, area, displays, preset, output};
+        if (options.startAt.isValid())
+        {
+            recordingPlan = std::move(plan);
+            go(1);
+            recordingUI();
+            tray.showMessage("已安排定时录屏", planSummary());
+            if (reopen)
+                showPanel();
+        }
+        else
+            guard([this, &plan] { startRecording(plan, plan.area); });
     }
     void capture(bool record, bool full, bool scrolling = false)
     {
@@ -408,37 +429,29 @@ class Panel final : public QWidget
             captureScreenshot(frame, output, full, scrolling, extractText);
             return;
         }
-        std::optional<QRect> selected = full ? std::optional<QRect>(frame.bounds) : pickRegion(frame);
-        if (!selected)
-            return;
-        const QRect region = *selected;
         const QString preset = resolution->currentData().toString();
-        QRegion selectedDisplays;
         if (!full)
-            for (const auto &monitor : frame.monitors)
-                selectedDisplays += region.intersected(monitor.physical);
-        DwmFlush();
-        hud.prepare(
-            region, speaker->isChecked(), mic->isChecked(),
-            [this, region, preset, full, selectedDisplays, reopen](RecordingOptions options) {
-                RecordingPlan plan{options, full, region, selectedDisplays, preset, output};
-                if (options.startAt.isValid())
-                {
-                    recordingPlan = std::move(plan);
-                    go(1);
-                    recordingUI();
-                    tray.showMessage("已安排定时录屏", planSummary());
-                    if (reopen)
-                        showPanel();
-                }
-                else
-                    guard([this, &plan] { startRecording(plan, plan.area); });
-            },
-            [this, reopen] {
-                recordingUI();
-                if (reopen)
-                    showPanel();
-            }, recordResolution(preset).encodedSize(region.size()));
+        {
+            const auto region = prepareRecordingRegion(frame, hud, speaker->isChecked(), mic->isChecked(), preset);
+            if (region)
+            {
+                QRegion selectedDisplays;
+                for (const auto &monitor : frame.monitors)
+                    selectedDisplays += region->area.intersected(monitor.physical);
+                submitRecording(region->options, region->area, preset, false, selectedDisplays, reopen);
+            }
+            return;
+        }
+        const auto area = frame.bounds;
+        hud.prepare(area, speaker->isChecked(), mic->isChecked(),
+                    [this, area, preset, reopen](RecordingOptions options) {
+                        submitRecording(options, area, preset, true, {}, reopen);
+                    },
+                    [this, reopen] {
+                        recordingUI();
+                        if (reopen)
+                            showPanel();
+                    }, recordResolution(preset).encodedSize(area.size()), true);
         recordingUI();
     }
     bool inPeriod() const
@@ -629,7 +642,7 @@ class Panel final : public QWidget
         setObjectName("panel");
         setStyleSheet(PanelStyle::stylesheet());
         constexpr int margin = PanelStyle::panelShadowMargin;
-        const QSize minimumSize(856 + 2 * margin, 556 + 2 * margin);
+        const QSize minimumSize(950 + 2 * margin, 600 + 2 * margin);
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(minimumSize);
         resize(minimumSize);
@@ -835,6 +848,7 @@ class Panel final : public QWidget
         recordState->setWordWrap(true);
         current->addWidget(text("录制状态", "cardName"));
         current->addStretch();
+        pauseRecording = button(current, "暂停录制", [this] { rec.setPaused(!rec.paused()); });
         stop = button(current, "停止并保存", [this] { rec.stop(); });
         cancelPlanButton = button(current, "取消计划", [this] { clearRecordingPlan("已取消录屏计划"); });
         recordState->setObjectName("featureName");
@@ -1099,7 +1113,11 @@ class Panel final : public QWidget
         });
         connect(&tray, &QSystemTrayIcon::activated, this, [this](auto why) {
             if (why == QSystemTrayIcon::Trigger || why == QSystemTrayIcon::DoubleClick)
+            {
+                if (rec.capturing())
+                    go(1);
                 showPanel();
+            }
         });
         tray.show();
         hud.sourcesChanged = [this](bool system, bool microphone) { rec.setSources(system, microphone); };
@@ -1134,16 +1152,14 @@ class Panel final : public QWidget
                     PanelStyle::information(this, "录制结果", msg.left(500));
                 qApp->quit();
             }
-            else if (rec.automaticStop() || (fromPlan && path.isEmpty()))
+            else if (path.isEmpty() && (rec.automaticStop() || fromPlan))
             {
-                tray.showMessage("录屏", path.isEmpty() && !msg.isEmpty() ? msg.left(240) : statusText);
+                tray.showMessage("录屏", msg.isEmpty() ? statusText : msg.left(240));
             }
             else
             {
                 go(1);
                 showPanel();
-                if (!path.isEmpty())
-                    QTimer::singleShot(0, this, [this, path] { playRecording(path); });
             }
         };
         statusText = "等待录制";

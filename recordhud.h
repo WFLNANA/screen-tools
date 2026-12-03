@@ -1,8 +1,9 @@
 #pragma once
 #include <QtWidgets>
-#include <array>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <vector>
 
 struct RecordingOptions
 {
@@ -14,10 +15,12 @@ struct RecordingOptions
 class RecordHud final : public QWidget
 {
   public:
-    RecordHud();
+    explicit RecordHud(std::function<bool(WId)> captureExclusion = {});
     void prepare(const QRect &physicalRegion, bool speaker, bool microphone, std::function<void(RecordingOptions)> start,
-                 std::function<void()> cancel, QSize outputSize = {});
-    void beginScheduled(const QRect &physicalRegion, const RecordingOptions &options);
+                 std::function<void()> cancel, QSize outputSize = {}, bool fullScreen = false,
+                 std::function<void()> dismissSelection = {});
+    void updatePreparationRegion(const QRect &physicalRegion, QSize outputSize);
+    void beginScheduled(const QRect &physicalRegion, const RecordingOptions &options, bool fullScreen = false);
     void cancelPreparation();
     bool preparing() const;
     void updateRecording(bool ready, bool paused, bool canStop, const QString &message);
@@ -42,10 +45,11 @@ class RecordHud final : public QWidget
         Recording
     };
     Stage stage = Stage::Idle;
-    QLabel *dot, *time, *mode, *scheduleError;
-    QPushButton *speaker, *mic, *start, *cancel, *pause, *stop;
-    QWidget *timing;
-    QComboBox *startMode, *durationMode;
+    QLabel *dot, *time, *mode, *scheduleError, *countdownNumber;
+    QPushButton *speaker, *mic, *start, *cancel, *pause, *stop, *cancelCountdown;
+    QWidget *controls, *timing, *countdownCard;
+    QRadioButton *startNow, *scheduledStart;
+    QRadioButton *unlimitedDuration, *limitedDuration;
     QDateTimeEdit *startAt;
     QSpinBox *minutes;
     QTimer countdown;
@@ -56,16 +60,32 @@ class RecordHud final : public QWidget
     RecordingOptions options;
     int secondsLeft = 0;
     QPoint drag;
-    bool exclusionVerified = false;
+    bool keepOutsideCapture = false;
+    bool fullDesktop = false;
+    QPoint fullScreenAnchor;
     QRect recordedArea;
-    std::array<std::unique_ptr<QWidget>, 4> edges;
+    std::vector<std::unique_ptr<QWidget>> edges;
     std::function<void(RecordingOptions)> begin;
-    std::function<void()> cancelled;
+    std::function<void()> cancelled, dismissSelection;
+    std::function<bool(WId)> captureExclusion;
     void confirmPreparation();
+    void updateCountdownNumber();
     void updateTimingFields();
+    void fitTimingControls();
     void enterRecording();
     void styleControls();
     void dock();
     void showControls(bool preparation);
+    void setRecordingArea(const QRect &region, bool fullScreen);
+    void setPreparationSize(QSize outputSize);
     void positionBorder(const QRect &region);
 };
+
+struct DesktopFrame;
+struct PreparedRecordingRegion
+{
+    QRect area;
+    RecordingOptions options;
+};
+std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame &frame, RecordHud &hud,
+                                                             bool speaker, bool microphone, const QString &resolution);

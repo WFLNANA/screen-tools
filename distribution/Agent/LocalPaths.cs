@@ -30,19 +30,23 @@ internal sealed class LocalPaths
         return File.Exists(localized) ? localized : SafePath(folder, "ScreenDesk.exe");
     }
 
-    public IDisposable Lock()
+    public IDisposable Lock() => Lock(Path.Combine(Cache, "operation.lock"));
+
+    private static IDisposable Lock(string path)
     {
-        Directory.CreateDirectory(Cache);
-        try { return new FileStream(Path.Combine(Cache, "operation.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
         catch (IOException ex) { throw new IOException("另一个安装或更新任务正在进行，请稍后重试。", ex); }
     }
 
-    public async Task<IDisposable> WaitForLock()
+    public Task<IDisposable> WaitForLock() => WaitForLock(Path.Combine(Cache, "operation.lock"));
+
+    internal static async Task<IDisposable> WaitForLock(string path)
     {
         var started = Environment.TickCount64;
         while (true)
         {
-            try { return Lock(); }
+            try { return Lock(path); }
             catch (IOException) when (Environment.TickCount64 - started < 30_000)
             {
                 await Task.Delay(200);
