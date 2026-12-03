@@ -6,10 +6,19 @@ bool darkTheme()
 {
     return qApp->property("deskDarkTheme").toBool();
 }
-void setTheme(bool dark)
+bool qinglanTheme()
+{
+    return qApp->property("deskQinglanTheme").toBool();
+}
+void setQinglanOpacity(int percent)
+{
+    qApp->setProperty("deskQinglanOpacity", qBound(65, percent, 100));
+}
+void setTheme(bool dark, Theme theme)
 {
     installHoverMotion();
     qApp->setProperty("deskDarkTheme", dark);
+    qApp->setProperty("deskQinglanTheme", theme == Theme::Qinglan);
     QPalette pal = qApp->style()->standardPalette();
     for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
         pal.setColor(role, dark ? QColor("#f2f2f2") : QColor("#20252b"));
@@ -22,6 +31,19 @@ void setTheme(bool dark)
     pal.setColor(QPalette::Link, dark ? QColor("#a2c1ff") : QColor("#285cb3"));
     pal.setColor(QPalette::HighlightedText, Qt::white);
     pal.setColor(QPalette::PlaceholderText, dark ? QColor("#c3c3c3") : QColor("#586570"));
+    if (theme == Theme::Qinglan)
+    {
+        for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+            pal.setColor(role, QColor(dark ? "#edf0ff" : "#151d3b"));
+        pal.setColor(QPalette::PlaceholderText, QColor(dark ? "#b6c3e1" : "#4e5c7b"));
+        pal.setColor(QPalette::Window, QColor(dark ? "#192038" : "#f2f6ff"));
+        pal.setColor(QPalette::Base, QColor(dark ? "#28314d" : "#ffffff"));
+        pal.setColor(QPalette::Button, pal.color(QPalette::Base));
+        pal.setColor(QPalette::AlternateBase, QColor(dark ? "#26304e" : "#e9edfc"));
+        pal.setColor(QPalette::Midlight, QColor(dark ? "#37316a" : "#eae8ff"));
+        pal.setColor(QPalette::Link, QColor(dark ? "#c4b7ff" : "#5944c3"));
+        pal.setColor(QPalette::Highlight, QColor(dark ? "#6948ca" : "#5944c3"));
+    }
     qApp->setPalette(pal);
     QApplication::setEffectEnabled(Qt::UI_AnimateCombo, false);
 }
@@ -66,7 +88,8 @@ QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage
         p.end();
         return QIcon(image);
     }
-    const QColor ink = lineColor.isValid() ? lineColor : tile ? QColor(Qt::white) : QColor("#515b70");
+    const QColor ink = lineColor.isValid() ? lineColor : tile ? QColor(Qt::white)
+        : qinglanTheme() ? qApp->palette().color(QPalette::PlaceholderText) : QColor("#515b70");
     p.setPen(QPen(ink, tile ? 3.0 : 2.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
 
@@ -339,7 +362,7 @@ class CardShadow final : public QGraphicsEffect
     }
     void draw(QPainter *p) override
     {
-        const int alpha = darkTheme() ? 16 : 7;
+        const int alpha = qinglanTheme() ? (darkTheme() ? 11 : 4) : (darkTheme() ? 16 : 7);
         drawShadow(*p, QRectF(card->rect()), 16, qRound(6 + level * 3), qRound(2 + level), qRound(alpha * (1 + level)));
         drawSource(p);
     }
@@ -598,7 +621,8 @@ class Switch final : public QCheckBox
         if (!isEnabled())
             p.setOpacity(0.55);
         p.setPen(Qt::NoPen);
-        p.setBrush(isChecked() ? QColor("#3467de") : QColor("#8792a3"));
+        p.setBrush(isChecked() ? (qinglanTheme() ? palette().color(QPalette::Highlight) : QColor("#3467de"))
+                               : QColor("#8792a3"));
         p.drawRoundedRect(QRectF(3, 5, 34, 16), 8, 8);
         p.setBrush(Qt::white);
         p.drawEllipse(QPointF(isChecked() ? 28 : 12, 13), 6, 6);
@@ -645,7 +669,8 @@ TitleBar::TitleBar(QWidget *parent, const std::function<void()> &lockScreen,
 }
 void TitleBar::refreshIcons()
 {
-    const QColor ink = darkTheme() ? QColor("#d1d1d1") : QColor("#535d69");
+    const QColor ink = qinglanTheme() ? qApp->palette().color(QPalette::PlaceholderText)
+                                    : QColor(darkTheme() ? "#d1d1d1" : "#535d69");
     for (auto *button : findChildren<QToolButton *>(Qt::FindDirectChildrenOnly))
         button->setIcon(icon(Glyph(button->property("deskGlyph").toInt()), false, ink));
 }
@@ -694,13 +719,14 @@ class ChoiceDelegate final : public QStyledItemDelegate
         if (active || current)
         {
             p->setPen(Qt::NoPen);
-            p->setBrush(darkTheme() ? (active ? QColor("#485976") : QColor("#3f4959"))
-                                    : (active ? QColor("#e4efff") : QColor("#f1f6ff")));
+            p->setBrush(qinglanTheme() ? owner->palette().color(active ? QPalette::Midlight : QPalette::AlternateBase)
+                : darkTheme() ? QColor(active ? "#485976" : "#3f4959") : QColor(active ? "#e4efff" : "#f1f6ff"));
             p->drawRoundedRect(r, 8, 8);
         }
         QRect label = r.adjusted(11, 0, -29, 0);
         p->setFont(owner->font());
-        p->setPen(current ? (darkTheme() ? QColor("#ddeaff") : QColor("#254c98"))
+        p->setPen(current ? (qinglanTheme() ? owner->palette().color(QPalette::Link)
+                                          : QColor(darkTheme() ? "#ddeaff" : "#254c98"))
                           : owner->palette().color(QPalette::Text));
         p->drawText(label, Qt::AlignVCenter | Qt::AlignLeft,
                     opt.fontMetrics.elidedText(index.data().toString(), Qt::ElideRight, label.width()));
@@ -708,7 +734,8 @@ class ChoiceDelegate final : public QStyledItemDelegate
         {
             auto c = r.center();
             int x = r.right() - 17;
-            p->setBrush(darkTheme() ? QColor("#729cf0") : QColor("#4a73c9"));
+            p->setBrush(qinglanTheme() ? owner->palette().color(QPalette::Highlight)
+                                      : QColor(darkTheme() ? "#729cf0" : "#4a73c9"));
             p->setPen(Qt::NoPen);
             p->drawEllipse(QPointF(x, c.y()), 8, 8);
             p->setPen(QPen(Qt::white, 1.5, Qt::SolidLine, Qt::RoundCap,
@@ -828,7 +855,7 @@ class ChoiceBox final : public QComboBox
                    fontMetrics().elidedText(currentText(), Qt::ElideMiddle, inner.width()));
         if (!transparent)
         {
-            p.setBrush(darkTheme() ? QColor("#465366") : QColor("#ffffff"));
+            p.setBrush(qinglanTheme() ? palette().color(QPalette::Base) : QColor(darkTheme() ? "#465366" : "#ffffff"));
             p.setPen(Qt::NoPen);
             p.drawRoundedRect(QRectF(width()-28, height()/2.-10, 22, 20), 6, 6);
         }
@@ -867,18 +894,30 @@ class RoundedSurface final : public QObject
                              w->objectName() == "updatePopup";
         const int margin = panel ? panelShadowMargin : (menu || control) ? 8 : 0;
         const QRectF box = QRectF(w->rect()).adjusted(margin, margin, -margin, -margin);
+        const bool qinglan = qinglanTheme();
+        const int shapeRadius = qinglan && panel ? 24 : radius;
         if (margin)
-            drawShadow(p, box, radius, control ? 4 : margin - 3, control ? 2 : 3, darkTheme() ? 18 : 12);
-        const QColor tint = darkTheme() ? QColor(30, 37, 47) : QColor(243, 249, 253);
+            drawShadow(p, box, shapeRadius, control ? 4 : margin - 3, control ? 2 : 3, darkTheme() ? 18 : 12);
+        const QColor tint = qinglan ? qApp->palette().color(QPalette::Window)
+            : darkTheme() ? QColor(30, 37, 47) : QColor(243, 249, 253);
         QColor top = tint.lighter(darkTheme() ? 113 : 101), bottom = tint;
         top.setAlpha(panel ? 240 : 249);
         bottom.setAlpha(panel ? 235 : 249);
+        if (qinglan && panel)
+        {
+            const QVariant opacity = qApp->property("deskQinglanOpacity");
+            const qreal alpha = (opacity.isValid() ? opacity.toInt() : 84) / 100.;
+            top = QColor(darkTheme() ? "#252d50" : "#f8faff");
+            bottom = QColor(darkTheme() ? "#191f37" : "#e2eaff");
+            top.setAlphaF(alpha);
+            bottom.setAlphaF(alpha);
+        }
         QLinearGradient surface(box.topLeft(), box.bottomRight());
         surface.setColorAt(0, top);
         surface.setColorAt(1, bottom);
-        p.setPen(Qt::NoPen);
+        p.setPen(qinglan && panel ? QPen(QColor(darkTheme() ? "#68749a" : "#fdfdff")) : Qt::NoPen);
         p.setBrush(surface);
-        p.drawRoundedRect(box, radius, radius);
+        p.drawRoundedRect(box, shapeRadius, shapeRadius);
         return false;
     }
 };
@@ -965,8 +1004,9 @@ void styleMenu(QMenu &menu)
         QMenu::separator{height:1px;background:%4;margin:5px 7px;}
         QMenu::icon{padding-left:7px;}
         QMenu#trayMenu::icon{left:6px;}
-    )").arg(dark ? "#e9f1ff" : "#214d9b", dark ? "#344963" : "#e1edfc", dark ? "#8491a3" : "#7a8797",
-             dark ? "#465365" : "#dce5ef"));
+    )").arg(qinglanTheme() ? "palette(link)" : dark ? "#e9f1ff" : "#214d9b",
+             qinglanTheme() ? "palette(midlight)" : dark ? "#344963" : "#e1edfc",
+             dark ? "#8491a3" : "#7a8797", dark ? "#465365" : "#dce5ef"));
 }
 QString fieldStylesheet()
 {
@@ -977,6 +1017,60 @@ QLineEdit:disabled,QPlainTextEdit:disabled,QAbstractSpinBox:disabled,QKeySequenc
 QAbstractSpinBox QLineEdit,QAbstractSpinBox QLineEdit:focus,QKeySequenceEdit QLineEdit,QKeySequenceEdit QLineEdit:focus{background:transparent;padding:0;}
 QPlainTextEdit#ocrResult{font-size:15px;}
 )");
+}
+
+static QString qinglanStylesheet(bool dark)
+{
+    QString style = QStringLiteral(R"(
+QDialog{background:palette(window);}
+QLabel{color:palette(text);}
+QLabel#muted,QLabel#pathLabel,QLabel#metricDetail{color:palette(placeholder-text);}
+QFrame#sidebar{border-right:1px solid %1;}
+QLabel#keycap{color:palette(placeholder-text);background:palette(base);border:1px solid %1;}
+QPushButton{background:palette(alternate-base);color:palette(text);}
+QPushButton:enabled:hover,QPushButton:enabled:pressed,QPushButton:checked{background:palette(midlight);}
+QPushButton:disabled{color:palette(placeholder-text);background:transparent;}
+QPushButton#accent:enabled{color:white;background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #5866d8,stop:1 #6b46d6);}
+QPushButton#accent:enabled:pressed{background:#4935a4;}
+QPushButton#navItem{color:palette(placeholder-text);}
+QPushButton#navItem:enabled:hover:!checked:!pressed{background:palette(alternate-base);}
+QPushButton#navItem:checked,QPushButton#navItem:pressed{background:palette(midlight);color:palette(link);}
+QPushButton#toolCard,QFrame#whiteCard,QFrame#pluginItem{border:1px solid %1;background:%2;}
+QPushButton#toolCard{min-height:64px;}
+QPushButton#toolCard[tint]{min-height:106px;}
+QPushButton#toolCard[tint="blue"]{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %3,stop:1 %2);}
+QPushButton#toolCard[tint="violet"]{background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %4,stop:1 %2);}
+QPushButton#toolCard:enabled:hover,QPushButton#toolCard:enabled:pressed{border-color:palette(link);}
+QPushButton#toolCard:enabled:pressed{background:palette(midlight);}
+QPushButton#pluginCardTarget{background:transparent;}
+QFrame#pluginDrawer{background:palette(window);border-color:%1;}
+QFrame#updateDivider,QFrame#pluginDivider,QFrame#deskToolBarDivider{background:%1;}
+QFrame#updateStatusPanel,QPushButton#updateBanner{background:palette(alternate-base);border-color:%1;}
+QLabel#updateStatus,QLabel#updatePercent,QLabel#updateBannerText{color:palette(text);}
+QLabel#updateBannerAction,QPushButton#pluginDetail:enabled{color:palette(link);}
+QPushButton#pluginDetail:enabled:hover,QPushButton#pluginDetail:enabled:pressed,
+QToolButton#pluginIcon:hover,QToolButton#pluginIcon:pressed,
+QPushButton#updateBanner:hover,QPushButton#updateBanner:pressed{background:palette(midlight);}
+QProgressBar#updateProgress,QSlider::groove:horizontal{background:%5;}
+QProgressBar#updateProgress::chunk,QSlider::sub-page:horizontal{background:palette(highlight);}
+QSlider::handle:horizontal{border-color:palette(highlight);}
+QLabel#notice,QToolButton#level:checked{background:palette(midlight);color:palette(link);}
+QToolButton#level{color:palette(placeholder-text);}
+QScrollBar:vertical{background:transparent;} QScrollBar::handle:vertical{background:%5;}
+QFrame#deskToolBar{background:palette(base);border-color:%1;}
+QFrame#deskToolBar QToolButton:hover,QFrame#deskToolBar QToolButton:pressed,
+QFrame#deskToolBar QPushButton[toolBarAction=true]:hover,QFrame#deskToolBar QPushButton[toolBarAction=true]:pressed{background:palette(midlight);}
+QTabBar[sectionTabs="true"]::tab{color:palette(placeholder-text);}
+QTabBar[sectionTabs="true"]::tab:selected{color:palette(link);background:palette(midlight);}
+QTabBar[sectionTabs="true"]::tab:hover{background:palette(midlight);}
+QTableWidget#dnsResults,QTableWidget#pluginResults{color:palette(text);selection-color:palette(text);selection-background-color:palette(midlight);}
+QTableWidget#dnsResults::item:selected,QTableWidget#pluginResults::item:selected{background:palette(midlight);}
+QTableWidget#dnsResults::item:focus,QTableWidget#pluginResults::item:focus{border-color:palette(link);}
+QTableWidget#dnsResults QHeaderView::section,QTableWidget#pluginResults QHeaderView::section{color:palette(placeholder-text);}
+QLabel#qinglanHeading{font-size:32px;font-weight:700;}
+)").arg(dark ? "#4b567d" : "#fdfdff", dark ? "rgba(40,49,78,231)" : "rgba(255,255,255,222)",
+        dark ? "#28385c" : "#e6eeff", dark ? "#37305d" : "#eee8ff", dark ? "#596893" : "#a3b1d1");
+    return style;
 }
 
 QString stylesheet()
@@ -1112,6 +1206,8 @@ QTableWidget#dnsResults QHeaderView::section,QTableWidget#pluginResults QHeaderV
 )")
                  .arg(dark ? "#c3cfdd" : "#536374", dark ? "#f2f5fa" : "#202a35",
                       dark ? "#a2c1ff" : "#285cb3", dark ? "#364b67" : "#deebfc");
+    if (qinglanTheme())
+        style += qinglanStylesheet(dark);
     return style;
 }
 } // namespace PanelStyle

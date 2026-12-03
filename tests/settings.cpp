@@ -175,7 +175,12 @@ int main(int argc, char **argv)
         prefs.restore();
         host.show();
         app.processEvents();
-        auto *theme = named<QComboBox>(host, "主题");
+        auto *light = named<QRadioButton>(host, "浅色");
+        auto *dark = named<QRadioButton>(host, "深色");
+        auto *follow = named<QRadioButton>(host, "跟随系统");
+        auto *classic = named<QRadioButton>(host, "经典");
+        auto *qinglan = named<QRadioButton>(host, "晴岚");
+        auto *opacity = named<QSlider>(host, "窗口不透明度");
         auto *on = button(host, "开机自启动");
         auto *edit = button(host, "区域截图快捷键");
         auto *monitor = button(host, "启用系统信息");
@@ -194,14 +199,21 @@ int main(int argc, char **argv)
             monitor->click();
             check(rows->isEnabled() && appliedRows == TaskbarRows::Double, "row preference survives reenabling");
             check(gpu->isEnabled() && gpu->isChecked(), "reenabling preserves metric selection");
-            check(theme->currentIndex() == 1 && on->isChecked() && prefs.shortcutText(1) == "Ctrl+Alt+F23",
+            check(dark->isChecked() && on->isChecked() && prefs.shortcutText(1) == "Ctrl+Alt+F23",
                   "persisted options");
+            check(qinglan->isChecked() && PanelStyle::qinglanTheme() && PanelStyle::darkTheme() &&
+                      opacity->isVisible() && opacity->value() == 72,
+                  "theme style and opacity restored independently of color mode");
             on->click();
             startup.sync();
             check(!startup.contains("DeskTools.ScreenDesk"), "startup disabled");
             break;
         }
         check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
+        check(classic->isChecked() && !PanelStyle::qinglanTheme() && !opacity->isVisible(),
+              "legacy settings use classic theme by default");
+        for (auto *option : {classic, qinglan, light, dark, follow})
+            check(option->isVisible(), "all appearance options visible at once");
         check(monitor->isChecked() && !gpu->isChecked(), "monitor defaults");
         check(rows->currentText() == "自动" && appliedRows == TaskbarRows::Automatic, "legacy automatic layout");
         check(position->currentText() == "默认" && appliedPosition == TaskbarPosition::Default, "legacy taskbar position");
@@ -214,20 +226,42 @@ int main(int argc, char **argv)
         rows->setCurrentText("双行");
         check(appliedRows == TaskbarRows::Double, "double row applied immediately");
         gpu->click();
-        monitor->click();
-        theme->setCurrentIndex(1);
+        dark->click();
         check(PanelStyle::darkTheme(), "theme change");
+        const auto classicStyle = PanelStyle::stylesheet();
+        clickAt(*qinglan, QPoint(qinglan->width() / 2, 20));
+        check(qinglan->isChecked() && !classic->isChecked() && PanelStyle::darkTheme() &&
+                  PanelStyle::qinglanTheme() && opacity->isVisible() && opacity->value() == 84,
+              "qinglan applies immediately while keeping dark mode");
+        opacity->setValue(72);
+        light->click();
+        check(!PanelStyle::darkTheme() && PanelStyle::qinglanTheme(), "qinglan light mode");
+        follow->click();
+        check(follow->isChecked() && !light->isChecked() && !dark->isChecked() && cfg.value("ui/theme").toInt() == 2 &&
+                  PanelStyle::darkTheme() == (app.styleHints()->colorScheme() == Qt::ColorScheme::Dark),
+              "system choice uses the current OS color scheme");
+        dark->click();
+        qinglan->setFocus();
+        QKeyEvent left(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
+        QApplication::sendEvent(qinglan, &left);
+        check(PanelStyle::darkTheme() && !PanelStyle::qinglanTheme() && !opacity->isVisible() &&
+                  classic->hasFocus() && PanelStyle::stylesheet() == classicStyle,
+              "switching back restores unmodified classic styling");
+        qinglan->click();
+        check(cfg.value("ui/themeStyle") == "qinglan" && cfg.value("ui/qinglanOpacity").toInt() == 72,
+              "theme style and opacity persisted");
         PopupTrace trace;
-        theme->view()->window()->installEventFilter(&trace);
-        theme->showPopup();
+        rows->view()->window()->installEventFilter(&trace);
+        rows->showPopup();
         app.processEvents();
-        auto *popup = theme->view()->window();
+        auto *popup = rows->view()->window();
         const QRect opened = popup->geometry();
         QEventLoop loop;
         QTimer::singleShot(180, &loop, &QEventLoop::quit);
         loop.exec();
         check(popup->geometry() == opened && !trace.initial.isNull() && !trace.shifted, "stable popup bounds");
-        theme->hidePopup();
+        rows->hidePopup();
+        monitor->click();
         on->click();
         startup.sync();
         check(startup.value("DeskTools.ScreenDesk").toString().endsWith("\" --startup"), "quoted startup command");

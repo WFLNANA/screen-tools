@@ -59,6 +59,55 @@ class HoverTipFilter final : public QObject
     }
 };
 
+class QinglanBanner final : public QWidget
+{
+  public:
+    QinglanBanner()
+    {
+        setFixedHeight(90);
+        auto *content = new QVBoxLayout(this);
+        content->setContentsMargins(20, 12, 20, 12);
+        content->setSpacing(2);
+        auto *heading = new QLabel("截图录屏");
+        heading->setObjectName("qinglanHeading");
+        auto *description = new QLabel("框选截图、滚动长图与桌面录制");
+        description->setObjectName("muted");
+        content->addStretch();
+        content->addWidget(heading);
+        content->addWidget(description);
+        content->addStretch();
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        static const QPixmap landscape(":/themes/qinglan-banner.png");
+        const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath clip;
+        clip.addRoundedRect(box, 16, 16);
+        QPainter p(this);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        p.setClipPath(clip);
+        if (!landscape.isNull())
+        {
+            const qreal scale = qMax(box.width() / landscape.width(), box.height() / landscape.height());
+            const QSizeF size = landscape.size() * scale;
+            const QPointF origin(box.center().x() - size.width() / 2,
+                                 box.top() - (size.height() - box.height()) * 0.12);
+            p.drawPixmap(QRectF(origin, size), landscape, QRectF(landscape.rect()));
+        }
+        const bool dark = PanelStyle::darkTheme();
+        QLinearGradient wash(box.topLeft(), box.topRight());
+        wash.setColorAt(0, QColor(dark ? "#202744" : "#f2f4ff"));
+        wash.setColorAt(0.34, dark ? QColor(32, 39, 68, 238) : QColor(238, 242, 255, 239));
+        wash.setColorAt(1, dark ? QColor(38, 49, 87, 126) : QColor(228, 235, 255, 27));
+        p.fillRect(box, wash);
+        p.setClipping(false);
+        p.setPen(QColor(dark ? "#4b567d" : "#fdfdff"));
+        p.drawPath(clip);
+    }
+};
+
 class NavigationButton final : public QPushButton
 {
     Glyph graphic;
@@ -73,7 +122,8 @@ class NavigationButton final : public QPushButton
 
     void refreshIcon()
     {
-        const QColor normal(PanelStyle::darkTheme() ? "#c3cfdd" : "#536374");
+        const QColor normal = PanelStyle::qinglanTheme() ? qApp->palette().color(QPalette::PlaceholderText)
+                                                       : QColor(PanelStyle::darkTheme() ? "#c3cfdd" : "#536374");
         const QColor accent = qApp->palette().color(QPalette::Link);
         QIcon artwork;
         artwork.addPixmap(PanelStyle::icon(graphic, false, normal).pixmap(128), QIcon::Normal, QIcon::Off);
@@ -761,6 +811,9 @@ class Panel final : public QWidget
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
         auto *home = page("截图录屏");
+        auto *banner = new QinglanBanner;
+        banner->hide();
+        home->addWidget(banner);
 
         auto *grid = new QGridLayout;
         grid->setSpacing(12);
@@ -974,16 +1027,22 @@ class Panel final : public QWidget
         auto *settingsLayout = page("设置");
         preferences = new SettingsPage(
             settingsLayout, healthLayout, cfg, winId(), this,
-            [this, titleBar] {
+            [this, titleBar, home, banner, grid] {
+                const bool qinglan = PanelStyle::qinglanTheme();
+                banner->setVisible(qinglan);
+                home->setSpacing(qinglan ? 8 : 12);
+                grid->setVerticalSpacing(qinglan ? 8 : 12);
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
-                const QColor normal = PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69");
+                const QColor normal = qinglan ? qApp->palette().color(QPalette::PlaceholderText)
+                    : QColor(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
                 for (auto *b : navigation->buttons())
                     static_cast<NavigationButton *>(b)->refreshIcon();
                 for (auto *a : trayMenu.actions())
                     if (a->property("deskGlyph").isValid())
                         a->setIcon(PanelStyle::icon(Glyph(a->property("deskGlyph").toInt()), false, normal));
                 titleBar->refreshIcons();
+                hud.refreshTheme();
                 update();
             },
             [this] {
@@ -1337,7 +1396,8 @@ int main(int argc, char **argv)
     const auto arguments = a.arguments();
     if (arguments.value(1) == "--builtin-plugin")
         return runBuiltinPlugin(arguments.value(2), arguments.value(3) == "dark",
-                                arguments.value(4) == "--data-dir" ? arguments.value(5) : QString{});
+                                arguments.value(4) == "--data-dir" ? arguments.value(5) : QString{},
+                                arguments.value(6) == "--qinglan");
     a.setQuitOnLastWindowClosed(false);
     HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\DeskTools.ScreenDesk.5643");
     if (mutex && GetLastError() == ERROR_ALREADY_EXISTS)
