@@ -51,6 +51,17 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 
 将生成的 `plugins/screenshot-ocr/1.0.0/manifest.json` 和 `plugin.zip` 上传到对应的插件目录条目。
 
+### 桌面日历插件
+
+目录 ID 使用 `calendar`，名称使用「日历」。插件使用 Windows 10 版本 1903 起提供的系统 ICU。在 Windows x64 构建机上，可单独构建并打包。
+
+```powershell
+./distribution/build-calendar-plugin.ps1 -QtRoot C:\Qt\6.8.3\msvc2022_64 -Version 1.0.0 `
+  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem
+```
+
+将 `plugins/calendar/1.0.0/` 中的签名清单和 ZIP 上传到同 ID 条目。日历随宿主主题启动。发送到桌面后，可通过日历托盘菜单调整外观、解锁、移出桌面或退出插件。桌面背景图会复制到插件数据目录。节气日期、放假和补班标记随插件版本更新，当前内置 2026 和 2027 年数据。
+
 ## 独立后台部署
 
 1. 使用 .NET 10 SDK 和 Node.js 22.12+（或 Node.js 24 LTS）构建自包含 Linux 版本。`dotnet publish` 会按锁文件安装依赖、检查 TypeScript 并打包 React 后台。将完整输出安装到 `/opt/desktools-admin/<版本>`，设置 `/opt/desktools-admin/current` 指向该目录，确保 `Admin` 可执行。
