@@ -11,6 +11,7 @@
 #include "settings/settingspage.h"
 #include "system/systeminfopage.h"
 #include "system/taskbarmetrics.h"
+#include "ui/notification.h"
 #include "ui/panelstyle.h"
 #include <cstring>
 #include <exception>
@@ -24,6 +25,7 @@
 namespace
 {
 using PanelStyle::Glyph;
+using PanelStyle::Notification;
 
 class HoverTipFilter final : public QObject
 {
@@ -35,18 +37,20 @@ class HoverTipFilter final : public QObject
     }
 };
 
-class QinglanBanner final : public QWidget
+class ThemeBanner final : public QWidget
 {
+    QLabel *description;
+
   public:
-    QinglanBanner()
+    ThemeBanner()
     {
         setFixedHeight(90);
         auto *content = new QVBoxLayout(this);
         content->setContentsMargins(20, 12, 20, 12);
         content->setSpacing(2);
         auto *heading = new QLabel("截图录屏");
-        heading->setObjectName("qinglanHeading");
-        auto *description = new QLabel("框选截图、滚动长图与桌面录制");
+        heading->setObjectName("themeHeading");
+        description = new QLabel;
         description->setObjectName("muted");
         content->addStretch();
         content->addWidget(heading);
@@ -54,32 +58,56 @@ class QinglanBanner final : public QWidget
         content->addStretch();
     }
 
+    void refreshTheme()
+    {
+        const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
+        setFixedHeight(jigui ? 116 : 90);
+        description->setText(jigui ? "框选截图、拼接长图、录制桌面" : "框选截图、滚动长图与桌面录制");
+        setVisible(PanelStyle::theme() != PanelStyle::Theme::Classic);
+        update();
+    }
+
   protected:
     void paintEvent(QPaintEvent *) override
     {
         static const QPixmap landscape(":/themes/qinglan-banner.png");
+        static const QPixmap station(":/themes/jigui-banner.png");
+        const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
+        const auto &artwork = jigui ? station : landscape;
         const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath clip;
-        clip.addRoundedRect(box, 16, 16);
+        const int radius = jigui ? 12 : 16;
+        clip.addRoundedRect(box, radius, radius);
         QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         p.setClipPath(clip);
-        if (!landscape.isNull())
+        if (!artwork.isNull())
         {
-            const qreal scale = qMax(box.width() / landscape.width(), box.height() / landscape.height());
-            const QSizeF size = landscape.size() * scale;
+            const qreal scale = qMax(box.width() / artwork.width(), box.height() / artwork.height());
+            const QSizeF size = artwork.size() * scale;
             const QPointF origin(box.center().x() - size.width() / 2,
-                                 box.top() - (size.height() - box.height()) * 0.12);
-            p.drawPixmap(QRectF(origin, size), landscape, QRectF(landscape.rect()));
+                                 box.top() - (size.height() - box.height()) * (jigui ? 0.5 : 0.12));
+            p.drawPixmap(QRectF(origin, size), artwork, QRectF(artwork.rect()));
         }
         const bool dark = PanelStyle::darkTheme();
         QLinearGradient wash(box.topLeft(), box.topRight());
         wash.setColorAt(0, QColor(dark ? "#202744" : "#f2f4ff"));
         wash.setColorAt(0.34, dark ? QColor(32, 39, 68, 238) : QColor(238, 242, 255, 239));
         wash.setColorAt(1, dark ? QColor(38, 49, 87, 126) : QColor(228, 235, 255, 27));
+        if (jigui)
+        {
+            wash.setColorAt(0, QColor("#0b1124"));
+            wash.setColorAt(0.34, QColor(11, 20, 40, 235));
+            wash.setColorAt(1, QColor(11, 20, 40, PanelStyle::softGlow() ? 110 : 10));
+        }
         p.fillRect(box, wash);
+        if (jigui)
+        {
+            p.fillRect(QRectF(box.left() + 20, box.bottom() - 12, 27, 2), palette().color(QPalette::Link));
+            p.fillRect(QRectF(box.left() + 50, box.bottom() - 12, 11, 2), QColor("#b49df6"));
+        }
         p.setClipping(false);
-        p.setPen(QColor(dark ? "#4b567d" : "#fdfdff"));
+        p.setPen(QColor(jigui ? "#496685" : dark ? "#4b567d" : "#fdfdff"));
         p.drawPath(clip);
     }
 };
@@ -98,7 +126,7 @@ class NavigationButton final : public QPushButton
 
     void refreshIcon()
     {
-        const QColor normal = PanelStyle::qinglanTheme() ? qApp->palette().color(QPalette::PlaceholderText)
+        const QColor normal = PanelStyle::theme() != PanelStyle::Theme::Classic ? qApp->palette().color(QPalette::PlaceholderText)
                                                        : QColor(PanelStyle::darkTheme() ? "#c3cfdd" : "#536374");
         const QColor accent = qApp->palette().color(QPalette::Link);
         QIcon artwork;
@@ -179,7 +207,8 @@ class Panel final : public QWidget
     TaskbarMetrics taskbarMetrics;
     QStackedWidget *tabs = new QStackedWidget;
     QButtonGroup *navigation = new QButtonGroup(this);
-    QLabel *note = new QLabel, *recordState = new QLabel;
+    QLabel *recordState = new QLabel;
+    Notification notifications;
     PanelStyle::FolderLabel *where = new PanelStyle::FolderLabel;
     QCheckBox *speaker = PanelStyle::toggle("系统声音"), *mic = PanelStyle::toggle("麦克风"),
               *blue = PanelStyle::toggle("防蓝光模式"), *green = PanelStyle::toggle("豆沙绿护眼"),
@@ -213,14 +242,13 @@ class Panel final : public QWidget
         }
         catch (const std::exception &e)
         {
-            say(QString::fromUtf8(e.what()));
+            say(QString::fromUtf8(e.what()), Notification::Tone::Warning);
             showPanel();
         }
     }
-    void say(QString s)
+    void say(const QString &message, Notification::Tone tone = Notification::Tone::Info)
     {
-        note->setText(s);
-        note->setVisible(!s.trimmed().isEmpty());
+        notifications.showMessage(message, tone);
     }
     void showPanel()
     {
@@ -445,22 +473,35 @@ class Panel final : public QWidget
     }
     void runToolbox(Toolbox::Tool tool)
     {
-        if (selecting || sessionLocked || suspended || quitting)
+        if (selecting || sessionLocked || suspended || quitting || QApplication::activeModalWidget())
             return;
         if (rec.busy() || hud.preparing())
         {
-            say("请先结束当前录制或录制准备。");
+            say("请先结束当前录制或录制准备。", Notification::Tone::Warning);
             return;
         }
         selecting = true;
+        const bool reopen = isVisible() && !isMinimized();
+        const bool activate = isActiveWindow();
         bool leaveHidden = false;
-        const auto restore = qScopeGuard([this, &leaveHidden] {
+        const auto restore = qScopeGuard([this, reopen, activate, &leaveHidden] {
             selecting = false;
-            if (!leaveHidden && !quitting && !sessionLocked && !suspended)
+            if (!reopen || leaveHidden || quitting || sessionLocked || suspended)
+                return;
+            if (activate)
                 showPanel();
+            else
+            {
+                const bool previous = testAttribute(Qt::WA_ShowWithoutActivating);
+                setAttribute(Qt::WA_ShowWithoutActivating, true);
+                show();
+                setAttribute(Qt::WA_ShowWithoutActivating, previous);
+            }
         });
-        say({});
-        hide();
+        if (auto *popup = QApplication::activePopupWidget())
+            popup->close();
+        if (reopen)
+            hide();
         QApplication::processEvents();
         if (!quitting && !sessionLocked && !suspended)
             leaveHidden = toolbox->run(tool);
@@ -478,6 +519,7 @@ class Panel final : public QWidget
         }
         selecting = true;
         auto clear = qScopeGuard([this] { selecting = false; });
+        notifications.dismiss();
         hud.cancelPreparation();
         bool reopen = isVisible();
         hide();
@@ -594,11 +636,9 @@ class Panel final : public QWidget
                 errors << m;
         }
         if (!errors.isEmpty())
-            say(errors.join("；"));
+            say(errors.join("；"), Notification::Tone::Warning);
         else if (fullscreen && !wasFull && (blue->isChecked() || green->isChecked()))
             say("全屏期间已暂停护眼");
-        else if (force || refreshDisplay || wasFull != fullscreen)
-            say({});
         wasFull = fullscreen;
         if (docSample->property("colored").isValid() && docSample->property("colored").toBool() == greenActive)
             return;
@@ -624,7 +664,8 @@ class Panel final : public QWidget
         lastActive = blue->isChecked();
         greenActive = green->isChecked();
         applyEyes(false);
-        say(msg.isEmpty() ? "已恢复原色" : msg);
+        say(msg.isEmpty() ? "已恢复原色" : msg,
+            msg.isEmpty() ? Notification::Tone::Success : Notification::Tone::Warning);
     }
     void recover()
     {
@@ -673,10 +714,7 @@ class Panel final : public QWidget
     {
         if (releases && releases->hasOpenPlugins())
         {
-            const QString text = "请先关闭插件窗口，再退出简助手。";
-            say(text);
-            if (!isVisible())
-                tray.showMessage("简助手", text);
+            say("请先关闭插件窗口，再退出简助手。", Notification::Tone::Warning);
             return;
         }
         if (hud.preparing())
@@ -740,6 +778,13 @@ class Panel final : public QWidget
             go(ToolboxTools);
             showPanel();
         });
+        auto *pinAction = trayAction(Glyph::Pin, "置顶其它应用", this, [this] {
+            QTimer::singleShot(0, this, [this] { runToolbox(Toolbox::Tool::PinWindow); });
+        });
+        auto *colorAction = trayAction(Glyph::Pipette, "颜色拾取", this, [this] {
+            QTimer::singleShot(0, this, [this] { runToolbox(Toolbox::Tool::PickColor); });
+        });
+        trayMenu.addSeparator();
         trayAction(Glyph::Device, "插件中心", this, [this] {
             go(Plugins);
             showPanel();
@@ -751,7 +796,8 @@ class Panel final : public QWidget
         });
         trayAction(Glyph::Exit, "退出", this, [this] { requestExit(); });
         connect(&trayMenu, &QMenu::aboutToShow, this,
-                [this, shotAction, recordAction, fullRecordAction, cancelRecordAction, planInfo, cancelPlanAction] {
+                [this, shotAction, recordAction, fullRecordAction, cancelRecordAction, planInfo, cancelPlanAction,
+                 pinAction, colorAction] {
             const bool busy = rec.busy(), preparing = hud.preparing(), available = !busy && !selecting;
             const bool pending = recordingPlan.has_value();
             shotAction->setEnabled(available);
@@ -763,15 +809,20 @@ class Panel final : public QWidget
                 QString key = preferences->shortcutText(id);
                 return key.isEmpty() ? text : text + "\t" + key;
             };
-            shotAction->setText(keyLabel("区域截图", 1));
-            recordAction->setText(preparing ? "区域录屏" : keyLabel("区域录屏", 2));
+            shotAction->setText(keyLabel("区域截图", SettingsPage::CaptureShortcut));
+            recordAction->setText(preparing ? "区域录屏" : keyLabel("区域录屏", SettingsPage::RecordShortcut));
+            pinAction->setText(keyLabel("置顶其它应用", SettingsPage::PinShortcut));
+            colorAction->setText(keyLabel("颜色拾取", SettingsPage::ColorShortcut));
+            const bool toolsAvailable = available && !preparing && !sessionLocked && !suspended && !quitting;
+            pinAction->setEnabled(toolsAvailable);
+            colorAction->setEnabled(toolsAvailable);
             cancelRecordAction->setVisible(preparing);
-            cancelRecordAction->setText(keyLabel("取消录制准备", 2));
+            cancelRecordAction->setText(keyLabel("取消录制准备", SettingsPage::RecordShortcut));
             planInfo->setVisible(pending);
             if (pending)
                 planInfo->setText(planSummary());
             cancelPlanAction->setVisible(pending);
-            stopAction->setText(keyLabel("停止并保存", 2));
+            stopAction->setText(keyLabel("停止并保存", SettingsPage::RecordShortcut));
             pauseAction->setVisible(busy);
             stopAction->setVisible(busy);
         });
@@ -813,7 +864,6 @@ class Panel final : public QWidget
             else
                 statusText = "录制未完成";
             recordingUI();
-            say(msg.left(500));
             if (quitting)
             {
                 if (!msg.isEmpty())
@@ -828,6 +878,7 @@ class Panel final : public QWidget
             {
                 go(CaptureTools);
                 showPanel();
+                say(msg.left(500));
             }
         };
     }
@@ -843,7 +894,7 @@ class Panel final : public QWidget
         setObjectName("panel");
         setStyleSheet(PanelStyle::stylesheet());
         constexpr int margin = PanelStyle::panelShadowMargin;
-        const QSize minimumSize(950 + 2 * margin, 600 + 2 * margin);
+        const QSize minimumSize(1000 + 2 * margin, 660 + 2 * margin);
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(minimumSize);
         resize(minimumSize);
@@ -874,6 +925,7 @@ class Panel final : public QWidget
         titleRow->setContentsMargins(8, 0, 12, 0);
         titleRow->insertWidget(0, brand);
         shell->addWidget(titleBar);
+        notifications.attachTo(*titleBar);
 
         auto *content = new QHBoxLayout;
         content->setSpacing(0);
@@ -945,7 +997,7 @@ class Panel final : public QWidget
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
         auto *home = page("截图录屏");
-        auto *banner = new QinglanBanner;
+        auto *banner = new ThemeBanner;
         banner->hide();
         home->addWidget(banner);
 
@@ -1162,13 +1214,13 @@ class Panel final : public QWidget
         preferences = new SettingsPage(
             settingsLayout, healthLayout, cfg, winId(), this,
             [this, titleBar, home, banner, grid] {
-                const bool qinglan = PanelStyle::qinglanTheme();
-                banner->setVisible(qinglan);
-                home->setSpacing(qinglan ? 8 : 12);
-                grid->setVerticalSpacing(qinglan ? 8 : 12);
+                const bool custom = PanelStyle::theme() != PanelStyle::Theme::Classic;
+                banner->refreshTheme();
+                home->setSpacing(custom ? 8 : 12);
+                grid->setVerticalSpacing(custom ? 8 : 12);
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
-                const QColor normal = qinglan ? qApp->palette().color(QPalette::PlaceholderText)
+                const QColor normal = custom ? qApp->palette().color(QPalette::PlaceholderText)
                     : QColor(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
                 for (auto *b : navigation->buttons())
                     static_cast<NavigationButton *>(b)->refreshIcon();
@@ -1176,13 +1228,14 @@ class Panel final : public QWidget
                     if (a->property("deskGlyph").isValid())
                         a->setIcon(PanelStyle::icon(Glyph(a->property("deskGlyph").toInt()), false, normal));
                 titleBar->refreshIcons();
+                notifications.refreshTheme();
                 hud.refreshTheme();
                 if (toolbox)
                     toolbox->refreshTheme();
                 update();
             },
             [this] {
-                for (int i : {1, 2})
+                for (int i : {SettingsPage::CaptureShortcut, SettingsPage::RecordShortcut})
                 {
                     auto *tile = shortcutTiles.value(i);
                     auto *cap = tile->findChild<QLabel *>("keycap");
@@ -1192,11 +1245,7 @@ class Panel final : public QWidget
                 }
             },
             [this] { return rec.busy() || hud.preparing() || selecting; },
-            [this](QString msg) {
-                say(msg);
-                if (!isVisible())
-                    tray.showMessage("简助手", msg);
-            });
+            [this](QString msg) { say(msg); });
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
         tabs->addWidget(new NetworkPage(tabs));
@@ -1210,7 +1259,8 @@ class Panel final : public QWidget
         }, [this](const QString &text) { tray.showMessage("简助手", text); },
         [this] { guard([this] { capture(false, false); }); }, tabs);
         tabs->addWidget(releases);
-        toolbox = new Toolbox(page("工具箱"), this, [this](Toolbox::Tool tool) { runToolbox(tool); });
+        toolbox = new Toolbox(page("工具箱"), cfg, notifications, this,
+                              [this](Toolbox::Tool tool) { runToolbox(tool); });
         releases->addUpdateSettings(settingsLayout,
             [this, updateNotice, updateBanner, updateMessage, updateLink](const QString &version, bool ready) {
                 updateNotice->setVisible(!version.isEmpty());
@@ -1241,13 +1291,6 @@ class Panel final : public QWidget
             taskbarMetrics.setMetrics(enabled ? items : QList<TaskMetric>{}, rows, position);
             systemInfo->setSamplingEnabled(enabled);
         };
-        auto *notice = new QHBoxLayout;
-        notice->setContentsMargins(18, 0, 18, 0);
-        note->setObjectName("notice");
-        note->setWordWrap(true);
-        notice->addWidget(note);
-        root->addLayout(notice);
-        say({});
         go(CaptureTools);
         setupTray(openFolderShortcut);
         connectRecordingControls();
@@ -1337,12 +1380,26 @@ class Panel final : public QWidget
             }
             QTimer::singleShot(0, this, [this, id] {
                 guard([this, id] {
-                    if (id == 2 && hud.preparing())
-                        hud.cancelPreparation();
-                    else if (id == 2 && rec.busy())
-                        rec.stop();
-                    else
-                        capture(id == 2, false);
+                    switch (id)
+                    {
+                    case SettingsPage::CaptureShortcut:
+                        capture(false, false);
+                        break;
+                    case SettingsPage::RecordShortcut:
+                        if (hud.preparing())
+                            hud.cancelPreparation();
+                        else if (rec.busy())
+                            rec.stop();
+                        else
+                            capture(true, false);
+                        break;
+                    case SettingsPage::PinShortcut:
+                        runToolbox(Toolbox::Tool::PinWindow);
+                        break;
+                    case SettingsPage::ColorShortcut:
+                        runToolbox(Toolbox::Tool::PickColor);
+                        break;
+                    }
                 });
             });
             *result = 0;

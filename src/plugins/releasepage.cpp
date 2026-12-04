@@ -57,9 +57,14 @@ class PluginArtwork
 
     bool hasBackground() const { return background.isValid(); }
 
-    QIcon icon(bool tile, QColor defaultInk = {}) const
+    QIcon icon(bool tile, const QPalette &palette, QColor defaultInk = {}) const
     {
         auto foreground = ink.isValid() ? ink : defaultInk;
+        if (tile && image.isNull() && !ink.isValid() && !background.isValid() &&
+            PanelStyle::theme() == PanelStyle::Theme::Qinglan)
+        {
+            return PanelStyle::icon(glyph, true, palette.color(QPalette::Link), palette.color(QPalette::Midlight));
+        }
         if (!ink.isValid() && background.isValid() && image.isNull())
         {
             const auto linear = [](qreal channel) {
@@ -137,8 +142,11 @@ class PluginIconTile final : public QWidget
     void changeEvent(QEvent *event) override
     {
         QWidget::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange && !installed)
+        if (event->type() == QEvent::PaletteChange)
+        {
             updateArt();
+            update();
+        }
     }
 
     void showEvent(QShowEvent *event) override
@@ -186,7 +194,7 @@ class PluginIconTile final : public QWidget
   private:
     void updateArt()
     {
-        art = artwork.icon(installed || artwork.hasBackground(),
+        art = artwork.icon(installed || artwork.hasBackground(), palette(),
                            installed ? QColor{} : palette().color(QPalette::Link));
     }
 
@@ -994,9 +1002,7 @@ void ReleasePage::showPluginDetails(const QJsonObject &plugin)
     drawerPlugin = plugin;
     const auto installed = plugin.value("installed").toString();
 
-    drawerIcon->setPixmap(PluginArtwork(plugin).icon(true).pixmap(QSize(52, 52), devicePixelRatioF()));
-    drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close, false,
-                             PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69")));
+    updateDrawerArtwork();
     drawerName->setText(plugin.value("name").toString());
     const auto description = plugin.value("description").toString().trimmed();
     drawerDescriptionHeading->setVisible(!description.isEmpty());
@@ -1034,6 +1040,20 @@ void ReleasePage::showPluginDetails(const QJsonObject &plugin)
         drawerMotion->setEndValue(drawerBounds(true));
         drawerMotion->start();
     }
+}
+
+void ReleasePage::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange && drawerOpen)
+        updateDrawerArtwork();
+}
+
+void ReleasePage::updateDrawerArtwork()
+{
+    drawerIcon->setPixmap(PluginArtwork(drawerPlugin).icon(true, palette()).pixmap(QSize(52, 52), devicePixelRatioF()));
+    drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close, false,
+                             PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69")));
 }
 
 void ReleasePage::updateDrawerControls()
@@ -1371,8 +1391,9 @@ void ReleasePage::openPlugin(const QString &id, const QJsonObject &response)
     {
         process->setProgram(QCoreApplication::applicationFilePath());
         QStringList args{"--builtin-plugin", id, theme, "--data-dir", response.value("dataDir").toString()};
-        if (PanelStyle::qinglanTheme())
-            args.append("--qinglan");
+        args.append({"--theme-style", PanelStyle::themeKey(PanelStyle::theme())});
+        if (PanelStyle::softGlow())
+            args.append("--soft-glow");
         process->setArguments(args);
     }
     else

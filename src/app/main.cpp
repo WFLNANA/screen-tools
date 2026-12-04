@@ -107,7 +107,9 @@ int main(int argc, char **argv)
     if (arguments.value(1) == "--builtin-plugin")
         return runBuiltinPlugin(arguments.value(2), arguments.value(3) == "dark",
                                 arguments.value(4) == "--data-dir" ? arguments.value(5) : QString{},
-                                arguments.value(6) == "--qinglan");
+                                arguments.value(6) == "--qinglan" ? QStringLiteral("qinglan") :
+                                    arguments.value(6) == "--theme-style" ? arguments.value(7) : QString{},
+                                arguments.value(8) == "--soft-glow");
 
     app.setQuitOnLastWindowClosed(false);
     const bool startup = arguments.contains("--startup");

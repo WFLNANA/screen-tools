@@ -146,11 +146,13 @@ int main(int argc, char **argv)
     QSettings cfg(files.filePath("settings.ini"), QSettings::IniFormat);
     cfg.setValue("keys/capture", "Ctrl+Alt+F21");
     cfg.setValue("keys/record", "Ctrl+Alt+F22");
+    cfg.setValue("keys/pinWindow", "Ctrl+Alt+F16");
+    cfg.setValue("keys/pickColor", "Ctrl+Alt+F17");
     const QString branch = "Software\\DeskTools.Test." + QUuid::createUuid().toString(QUuid::Id128);
     const QString path = "HKEY_CURRENT_USER\\" + branch;
     QSettings startup(path, QSettings::NativeFormat);
     auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(branch.utf16())); });
-    for (int pass = 0; pass < 2; ++pass)
+    for (int pass = 0; pass < 3; ++pass)
     {
         QWidget host;
         auto *pages = new QStackedLayout(&host);
@@ -175,11 +177,19 @@ int main(int argc, char **argv)
         prefs.restore();
         host.show();
         app.processEvents();
+        check(prefs.shortcutText(SettingsPage::PinShortcut) == "Ctrl+Alt+F16" &&
+                  prefs.shortcutText(SettingsPage::ColorShortcut) == "Ctrl+Alt+F17" &&
+                  prefs.actionForRegistration(SettingsPage::PinShortcut) == SettingsPage::PinShortcut &&
+                  prefs.actionForRegistration(SettingsPage::ColorShortcut) == SettingsPage::ColorShortcut,
+              "both desktop tool shortcuts register from their saved settings");
         auto *light = named<QRadioButton>(host, "浅色");
         auto *dark = named<QRadioButton>(host, "深色");
         auto *follow = named<QRadioButton>(host, "跟随系统");
         auto *classic = named<QRadioButton>(host, "经典");
         auto *qinglan = named<QRadioButton>(host, "晴岚");
+        auto *jigui = named<QRadioButton>(host, "极轨");
+        auto *standard = named<QRadioButton>(host, "标准辉光");
+        auto *soft = named<QRadioButton>(host, "柔和辉光");
         auto *opacity = named<QSlider>(host, "窗口不透明度");
         auto *on = button(host, "开机自启动");
         auto *edit = button(host, "区域截图快捷键");
@@ -188,7 +198,14 @@ int main(int argc, char **argv)
         auto *rows = named<QComboBox>(host, "任务栏行数");
         auto *position = named<QComboBox>(host, "任务栏位置");
         auto *shutdownMode = named<QComboBox>(*health, "关机方式");
-        if (pass)
+        if (pass == 2)
+        {
+            check(jigui->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Jigui &&
+                      PanelStyle::darkTheme() && PanelStyle::softGlow() && opacity->value() == 80,
+                  "jigui theme, soft glow and window opacity restored");
+            break;
+        }
+        if (pass == 1)
         {
             check(shutdownMode->currentText() == "直接关闭", "saved shutdown mode restored");
             check(!monitor->isChecked() && !gpu->isEnabled() && gpu->isChecked(), "monitor preferences restored");
@@ -201,18 +218,19 @@ int main(int argc, char **argv)
             check(gpu->isEnabled() && gpu->isChecked(), "reenabling preserves metric selection");
             check(dark->isChecked() && on->isChecked() && prefs.shortcutText(1) == "Ctrl+Alt+F23",
                   "persisted options");
-            check(qinglan->isChecked() && PanelStyle::qinglanTheme() && PanelStyle::darkTheme() &&
+            check(qinglan->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Qinglan && PanelStyle::darkTheme() &&
                       opacity->isVisible() && opacity->value() == 72,
                   "theme style and opacity restored independently of color mode");
             on->click();
             startup.sync();
             check(!startup.contains("DeskTools.ScreenDesk"), "startup disabled");
-            break;
+            jigui->click();
+            continue;
         }
         check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
-        check(classic->isChecked() && !PanelStyle::qinglanTheme() && !opacity->isVisible(),
+        check(classic->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Classic && !opacity->isVisible(),
               "legacy settings use classic theme by default");
-        for (auto *option : {classic, qinglan, light, dark, follow})
+        for (auto *option : {classic, qinglan, jigui, light, dark, follow})
             check(option->isVisible(), "all appearance options visible at once");
         check(monitor->isChecked() && !gpu->isChecked(), "monitor defaults");
         check(rows->currentText() == "自动" && appliedRows == TaskbarRows::Automatic, "legacy automatic layout");
@@ -231,11 +249,25 @@ int main(int argc, char **argv)
         const auto classicStyle = PanelStyle::stylesheet();
         clickAt(*qinglan, QPoint(qinglan->width() / 2, 20));
         check(qinglan->isChecked() && !classic->isChecked() && PanelStyle::darkTheme() &&
-                  PanelStyle::qinglanTheme() && opacity->isVisible() && opacity->value() == 84,
+                  PanelStyle::theme() == PanelStyle::Theme::Qinglan && opacity->isVisible() && opacity->value() == 84,
               "qinglan applies immediately while keeping dark mode");
         opacity->setValue(72);
         light->click();
-        check(!PanelStyle::darkTheme() && PanelStyle::qinglanTheme(), "qinglan light mode");
+        check(!PanelStyle::darkTheme() && PanelStyle::theme() == PanelStyle::Theme::Qinglan, "qinglan light mode");
+        jigui->click();
+        check(PanelStyle::theme() == PanelStyle::Theme::Jigui && PanelStyle::darkTheme() &&
+                  standard->isVisible() && standard->isChecked() && !light->isVisible() && opacity->value() == 88 &&
+                  opacity->minimum() == 75,
+              "jigui uses its own dark appearance, glow controls and opacity range");
+        const auto standardAccent = app.palette().color(QPalette::Link);
+        soft->click();
+        opacity->setValue(80);
+        check(PanelStyle::softGlow() && app.palette().color(QPalette::Link) != standardAccent,
+              "soft glow changes the active palette immediately");
+        qinglan->click();
+        check(light->isVisible() && light->isChecked() && !standard->isVisible() && !PanelStyle::darkTheme() &&
+                  !PanelStyle::softGlow() && opacity->value() == 72,
+              "leaving jigui restores the previous color mode and independent opacity");
         follow->click();
         check(follow->isChecked() && !light->isChecked() && !dark->isChecked() && cfg.value("ui/theme").toInt() == 2 &&
                   PanelStyle::darkTheme() == (app.styleHints()->colorScheme() == Qt::ColorScheme::Dark),
@@ -244,7 +276,7 @@ int main(int argc, char **argv)
         qinglan->setFocus();
         QKeyEvent left(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
         QApplication::sendEvent(qinglan, &left);
-        check(PanelStyle::darkTheme() && !PanelStyle::qinglanTheme() && !opacity->isVisible() &&
+        check(PanelStyle::darkTheme() && PanelStyle::theme() == PanelStyle::Theme::Classic && !opacity->isVisible() &&
                   classic->hasFocus() && PanelStyle::stylesheet() == classicStyle,
               "switching back restores unmodified classic styling");
         qinglan->click();
@@ -282,6 +314,12 @@ int main(int argc, char **argv)
         check(prefs.captureRegisteredShortcut(2) && !prefs.captureRegisteredShortcut(2), "hotkey only consumed while listening");
         check(prefs.shortcutText(1) == "Ctrl+Alt+F23" && edit->text() == "Ctrl+Alt+F23",
               "conflict preserves old hotkey");
+        auto *pickColor = button(host, "颜色拾取快捷键");
+        pickColor->click();
+        check(prefs.captureRegisteredShortcut(SettingsPage::PinShortcut) &&
+                  prefs.shortcutText(SettingsPage::ColorShortcut) == "Ctrl+Alt+F17" &&
+                  pickColor->text() == "Ctrl+Alt+F17",
+              "a pin shortcut conflict preserves the existing color picker shortcut");
         check(RegisterHotKey(reinterpret_cast<HWND>(handle), 81, MOD_CONTROL | MOD_ALT, VK_F21), "old key released");
         UnregisterHotKey(reinterpret_cast<HWND>(handle), 81);
         button(host, "清除区域截图快捷键")->click();

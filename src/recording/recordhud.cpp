@@ -19,7 +19,9 @@ enum class HudIcon
 };
 const char *hudAccent(bool dark)
 {
-    if (PanelStyle::qinglanTheme())
+    if (PanelStyle::theme() == PanelStyle::Theme::Jigui)
+        return PanelStyle::softGlow() ? "#9cd9e4" : "#73f4f1";
+    if (PanelStyle::theme() == PanelStyle::Theme::Qinglan)
         return dark ? "#c4b7ff" : "#5944c3";
     return dark ? "#a8caff" : "#285bb0";
 }
@@ -364,7 +366,8 @@ void RecordHud::showControls(bool preparation)
 void RecordHud::styleControls()
 {
     const bool dark = PanelStyle::darkTheme();
-    const bool qinglan = PanelStyle::qinglanTheme();
+    const bool qinglan = PanelStyle::theme() == PanelStyle::Theme::Qinglan;
+    const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
     setStyleSheet(PanelStyle::fieldStylesheet() + QString(
         "QFrame#recordingSurface{background:%1;border:1px solid %2;border-radius:12px;}"
         "QFrame#recordingDivider{background:%2;}"
@@ -395,16 +398,22 @@ void RecordHud::styleControls()
         "QFrame[recordingTimingMode=true] QRadioButton::indicator{width:8px;height:8px;background:%4;border:0;border-radius:4px;}"
         "QFrame[recordingTimingMode=true] QRadioButton::indicator:checked{background:%7;}"
         "QSpinBox{padding:0 10px;}")
-        .arg(qinglan ? (dark ? "rgba(36,44,73,244)" : "rgba(245,247,255,244)") : dark ? "#222c3b" : "#f9fbfe",
-             qinglan ? (dark ? "#66749d" : "#ffffff") : dark ? "#46566e" : "#c4d2e4",
-             qinglan ? "palette(text)" : dark ? "#e8edf6" : "#25364a",
+        .arg(jigui ? "rgba(14,23,39,246)" : qinglan ? (dark ? "rgba(36,44,73,244)" : "rgba(245,247,255,244)") : dark ? "#222c3b" : "#f9fbfe",
+             jigui ? "#4a697f" : qinglan ? (dark ? "#66749d" : "#ffffff") : dark ? "#46566e" : "#c4d2e4",
+             qinglan || jigui ? "palette(text)" : dark ? "#e8edf6" : "#25364a",
              dark ? "#aab6c7" : "#5f7088", dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
              hudAccent(dark), dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244")
         + (qinglan ? QStringLiteral(
             "QPushButton#startRecording{background:#5944c3;}"
             "QPushButton#startRecording:hover{background:#503ab5;}"
             "QPushButton#startRecording:pressed{background:#473399;}"
-            "QPushButton:enabled:hover,QPushButton:checked{background:palette(midlight);}") : QString{}));
+            "QPushButton:enabled:hover,QPushButton:checked{background:palette(midlight);}") : QString{})
+        + (jigui ? QStringLiteral(
+            "QFrame#recordingSurface{border-radius:10px;}"
+            "QPushButton:enabled:hover,QPushButton:checked{background:palette(midlight);}"
+            "QPushButton#startRecording{background:palette(highlight);color:palette(highlighted-text);}"
+            "QPushButton#startRecording:hover{background:#a7f6f7;}"
+            "QPushButton#startRecording:pressed{background:#75b6c8;}") : QString{}));
 }
 void RecordHud::refreshTheme()
 {

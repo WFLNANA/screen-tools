@@ -23,7 +23,8 @@ target_link_libraries(ScreenDesk PRIVATE
     desk_capture desk_display desk_network desk_plugins desk_builtin_plugins
     desk_recording desk_settings desk_system desk_ui dwmapi user32 wtsapi32
 )
-qt_add_resources(ScreenDesk "theme_artwork" PREFIX "/themes" BASE "package" FILES package/qinglan-banner.png)
+qt_add_resources(ScreenDesk "theme_artwork" PREFIX "/themes" BASE "package"
+    FILES package/qinglan-banner.png package/jigui-banner.png)
 
 option(DESK_BUILD_SEARCH_PLUGIN "Build the standalone file search plugin" OFF)
 if(DESK_BUILD_SEARCH_PLUGIN)
@@ -53,6 +54,9 @@ if(DESK_TESTS)
 
     add_executable(SettingsTests tests/settings.cpp)
     target_link_libraries(SettingsTests PRIVATE desk_settings desk_ui user32 advapi32)
+
+    add_executable(PluginThemeTests tests/plugin_theme.cpp)
+    target_link_libraries(PluginThemeTests PRIVATE desk_plugins desk_ui)
 
     add_executable(DisplayTests tests/display.cpp)
     target_link_libraries(DisplayTests PRIVATE Qt6::Core advapi32)

@@ -4,7 +4,7 @@
 
 namespace PanelStyle
 {
-enum class Theme { Classic, Qinglan };
+enum class Theme { Classic, Qinglan, Jigui };
 enum class Glyph
 {
     Toolbox,
@@ -38,7 +38,9 @@ enum class Glyph
     Previous,
     Next,
     Pin,
-    Pipette
+    Pipette,
+    Info,
+    Warning
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
@@ -47,17 +49,21 @@ QIcon icon(Glyph glyph, bool tile = false, QColor ink = {}, QColor background = 
 QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut = {});
 QCheckBox *toggle(const QString &name);
 bool darkTheme();
-bool qinglanTheme();
+Theme theme();
+bool softGlow();
+QString themeKey(Theme theme);
+Theme themeFromKey(const QString &key);
 bool motionEnabled();
 void installHoverMotion();
 void styleTimeEditor(QDateTimeEdit *editor);
-void setTheme(bool dark, Theme theme = Theme::Classic);
-void setQinglanOpacity(int percent);
+void setTheme(bool dark, Theme theme = Theme::Classic, bool softGlow = false);
+void setThemeOpacity(int percent);
 QString fieldStylesheet();
 QString stylesheet();
 void styleMenu(QMenu &menu);
 QFrame *surfaceCard();
 QFrame *toolBar();
+void paintFloatingSurface(QPainter &painter, const QRectF &bounds, qreal radius);
 inline constexpr QMargins cardShadowMargins{10, 10, 10, 13};
 constexpr int panelShadowMargin = 14;
 void roundWindow(QWidget &widget, int radius);

@@ -8,15 +8,21 @@
 
 class SettingsPage final : public QObject
 {
+  public:
+    enum Shortcut { CaptureShortcut = 1, RecordShortcut, PinShortcut, ColorShortcut, ShortcutCount = ColorShortcut };
+
+  private:
     QSettings &cfg;
     WId window;
-    std::array<int, 2> registrations{};
-    std::array<QKeySequence, 2> sequences;
-    std::array<QPushButton *, 2> editors{};
+    std::array<int, ShortcutCount> registrations{};
+    std::array<QKeySequence, ShortcutCount> sequences;
+    std::array<QPushButton *, ShortcutCount> editors{};
     int listening = -1;
-    QButtonGroup *themeStyle, *colorMode;
+    QButtonGroup *themeStyle, *colorMode, *glowMode;
     QComboBox *repeat, *shutdownMode;
-    QWidget *opacityRow;
+    QWidget *opacityRow, *colorOptions, *glowOptions;
+    QSlider *opacity;
+    QLabel *opacityValue;
     QCheckBox *startup;
     QCheckBox *monitor;
     QComboBox *taskbarRows;

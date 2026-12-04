@@ -1,8 +1,11 @@
 #include "toolbox.h"
 #include "capture/capture.h"
+#include "ui/notification.h"
 #include "ui/panelstyle.h"
 #include <QtGui/qscreen_platform.h>
+#include <QtMath>
 #include <algorithm>
+#include <array>
 #include <iterator>
 #include <stdexcept>
 #include <vector>
@@ -12,6 +15,7 @@
 namespace
 {
 using PanelStyle::Glyph;
+using PanelStyle::Notification;
 using Tool = Toolbox::Tool;
 
 HWND handleOf(const DesktopWindow &window)
@@ -61,6 +65,21 @@ QString hexValue(QColor color)
     return color.name().toUpper();
 }
 
+QPixmap pinArtwork(int size, qreal scale, QColor ink)
+{
+    QPixmap image(qCeil(size * scale), qCeil(size * scale));
+    image.setDevicePixelRatio(scale);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    const QRect bounds(2, 2, size - 4, size - 4);
+    const auto edge = PanelStyle::icon(Glyph::Pin, false, Qt::white);
+    for (const auto offset : {QPoint(-1, 0), QPoint(1, 0), QPoint(0, -1), QPoint(0, 1)})
+        edge.paint(&painter, bounds.translated(offset));
+    PanelStyle::icon(Glyph::Pin, false, ink).paint(&painter, bounds);
+    painter.end();
+    return image;
+}
+
 class PickerView;
 
 struct Picker
@@ -81,7 +100,7 @@ struct Picker
         if (!applicationWindow(target))
             return QStringLiteral("请选择其它应用的主窗口 · Esc 取消");
         if (topmost(handleOf(*target)))
-            return QStringLiteral("此窗口已置顶");
+            return QStringLiteral("请选择尚未置顶的窗口");
         return QStringLiteral("单击或 Enter 置顶 · Esc 取消");
     }
 
@@ -124,24 +143,29 @@ class PickerView final : public QWidget
     {
         const QRectF cursor = local({picker.pointer, QSize(1, 1)});
         const bool color = picker.tool == Tool::PickColor;
-        const int w = color ? 174 : qMin(width() - 12, 260);
+        const int w = color ? 196 : qMin(width() - 12, 260);
         const int h = color ? 94 : 36;
         const int x = qBound(6, qRound(cursor.x()) + 18, qMax(6, width() - w - 6));
         const int y = qBound(6, qRound(cursor.y()) + (cursor.y() + h + 24 < height() ? 18 : -h - 16),
                              qMax(6, height() - h - 6));
         const QRect box(x, y, w, h);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(palette().color(QPalette::Mid));
-        painter.setBrush(palette().color(QPalette::Base));
-        painter.drawRoundedRect(box, 8, 8);
-        painter.setPen(palette().color(QPalette::Text));
         if (!color)
         {
+            painter.setPen(palette().color(QPalette::Mid));
+            painter.setBrush(palette().color(QPalette::Base));
+            painter.drawRoundedRect(box, 8, 8);
+            painter.setPen(palette().color(QPalette::Text));
             painter.drawText(box.adjusted(8, 0, -8, 0), Qt::AlignCenter, picker.windowHint());
             return;
         }
+        PanelStyle::paintFloatingSurface(painter, box, 12);
         const QPoint sample = picker.pointer - picker.frame.bounds.topLeft();
-        const QRect grid(x + 11, y + 10, 70, 70);
+        const QRect grid(x + 12, y + 12, 70, 70);
+        painter.save();
+        QPainterPath mask;
+        mask.addRoundedRect(grid, 8, 8);
+        painter.setClipPath(mask);
         painter.fillRect(grid, palette().color(QPalette::AlternateBase));
         for (int row = -3; row <= 3; ++row)
             for (int col = -3; col <= 3; ++col)
@@ -151,15 +175,29 @@ class PickerView final : public QWidget
                     painter.fillRect(QRect(grid.x() + (col + 3) * 10, grid.y() + (row + 3) * 10, 10, 10),
                                      picker.frame.image.pixelColor(sample + QPoint(col, row)));
             }
-        const QRect center(grid.topLeft() + QPoint(30, 30), QSize(10, 10));
-        painter.setPen(QPen(Qt::black, 3));
-        painter.drawRect(center);
-        painter.setPen(Qt::white);
-        painter.drawRect(center);
+        painter.restore();
+        const QPointF center = QRectF(grid).center();
+        const QLineF crosshair[] = {QLineF(center + QPointF(-11, 0), center + QPointF(-6, 0)),
+                                    QLineF(center + QPointF(6, 0), center + QPointF(11, 0)),
+                                    QLineF(center + QPointF(0, -11), center + QPointF(0, -6)),
+                                    QLineF(center + QPointF(0, 6), center + QPointF(0, 11))};
+        for (const auto &pen : {QPen(Qt::black, 3, Qt::SolidLine, Qt::RoundCap),
+                               QPen(Qt::white, 1, Qt::SolidLine, Qt::RoundCap)})
+        {
+            painter.setPen(pen);
+            painter.drawLines(crosshair, 4);
+        }
+        painter.save();
+        auto valueFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        valueFont.setPointSizeF(font().pointSizeF());
+        valueFont.setWeight(QFont::DemiBold);
+        painter.setFont(valueFont);
         painter.setPen(palette().color(QPalette::Text));
-        painter.drawText(QRect(x + 92, y + 12, 76, 21), Qt::AlignLeft | Qt::AlignVCenter,
+        painter.drawText(QRect(x + 94, y + 11, 92, 22), Qt::AlignLeft | Qt::AlignVCenter,
                          hexValue(picker.frame.image.pixelColor(sample)));
-        painter.drawText(QRect(x + 92, y + 36, 76, 45), Qt::TextWordWrap, QStringLiteral("单击复制\nEsc 取消"));
+        painter.restore();
+        painter.setPen(palette().color(QPalette::PlaceholderText));
+        painter.drawText(QRect(x + 94, y + 38, 92, 44), Qt::AlignTop, QStringLiteral("单击复制\nEsc 取消"));
     }
 
   public:
@@ -171,7 +209,8 @@ class PickerView final : public QWidget
         setGeometry(tile.screen->geometry());
         setMouseTracking(true);
         setFocusPolicy(Qt::StrongFocus);
-        setCursor(picker.tool == Tool::PickColor ? Qt::CrossCursor : Qt::ArrowCursor);
+        if (picker.tool == Tool::PickColor)
+            setCursor(Qt::CrossCursor);
         setAccessibleName(picker.tool == Tool::PickColor ? "拾取屏幕颜色" : "选择要置顶的窗口");
     }
 
@@ -273,10 +312,18 @@ std::optional<QPoint> Picker::exec()
     pointer = initial;
     QObject::connect(qApp, &QGuiApplication::screenAdded, &guard, [this] { finish(false); });
     QObject::connect(qApp, &QGuiApplication::screenRemoved, &guard, [this] { finish(false); });
-    for (const auto &view : views)
-        view->showFullScreen();
     if (!active)
         active = views.front().get();
+    const bool pinning = tool == Tool::PinWindow;
+    if (pinning)
+        QApplication::setOverrideCursor(QCursor(pinArtwork(32, active->screen()->devicePixelRatio(), QColor("#243552")),
+                                                16, 27));
+    const auto restoreCursor = qScopeGuard([pinning] {
+        if (pinning)
+            QApplication::restoreOverrideCursor();
+    });
+    for (const auto &view : views)
+        view->showFullScreen();
     active->activateWindow();
     active->setFocus();
     if (!finished)
@@ -286,19 +333,37 @@ std::optional<QPoint> Picker::exec()
 }
 
 constexpr wchar_t pinProperty[] = L"JianAssistant.PinnedWindow.0AC88079";
+constexpr int markerSize = 28;
+
+class PinMarker final : public QPushButton
+{
+    QPixmap artwork;
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const auto scale = devicePixelRatioF();
+        if (artwork.isNull() || artwork.devicePixelRatio() != scale)
+            artwork = pinArtwork(22, scale, QColor("#243552"));
+        QPainter painter(this);
+        // A nearly transparent hit surface keeps the space around the glyph clickable on Windows.
+        painter.fillRect(rect(), QColor(0, 0, 0, 1));
+        const int size = isDown() ? 20 : 22;
+        painter.drawPixmap(QRect((width() - size) / 2, (height() - size) / 2, size, size), artwork);
+    }
+};
 
 struct PinnedWindow
 {
     HWND target;
     QString title;
-    std::unique_ptr<QPushButton> marker;
+    std::unique_ptr<PinMarker> marker;
+    QPixmap appIcon;
     HWND propertyToken = nullptr;
 
     HWND markerHandle() const { return reinterpret_cast<HWND>(marker->winId()); }
     bool exists() const { return propertyToken && GetPropW(target, pinProperty) == propertyToken; }
 };
-
-constexpr int markerSize = 28;
 
 QPoint markerPosition(HWND window, const QRect &visible, const QRect &outer, int size)
 {
@@ -388,6 +453,82 @@ QLabel *label(const QString &text, const QString &style = {})
     return result;
 }
 
+class WindowTitle final : public QLabel
+{
+    QString title;
+
+  public:
+    explicit WindowTitle(const QString &fullTitle) : title(fullTitle)
+    {
+        setTextFormat(Qt::PlainText);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        setAccessibleName(title);
+        setToolTip(title);
+        setProperty("deskAllowTooltip", true);
+        setText(title);
+    }
+
+  protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QLabel::resizeEvent(event);
+        setText(fontMetrics().elidedText(title, Qt::ElideRight, width()));
+    }
+};
+
+QPixmap appIcon(HWND window)
+{
+    DWORD_PTR icon = 0;
+    SendMessageTimeoutW(window, WM_GETICON, ICON_SMALL2, 0, SMTO_ABORTIFHUNG, 45, &icon);
+    if (!icon)
+        icon = GetClassLongPtrW(window, GCLP_HICONSM);
+    if (!icon)
+        icon = GetClassLongPtrW(window, GCLP_HICON);
+    return icon ? QPixmap::fromImage(QImage::fromHICON(reinterpret_cast<HICON>(icon))) : QPixmap{};
+}
+
+constexpr int recentColorLimit = 12;
+constexpr int swatchesPerRow = 6;
+constexpr auto historyKey = "toolbox/recentColors";
+
+class ColorSwatch final : public QPushButton
+{
+    QColor color;
+
+  public:
+    ColorSwatch()
+    {
+        setFixedSize(44, 40);
+        setCursor(Qt::PointingHandCursor);
+        setProperty("deskAllowTooltip", true);
+    }
+
+    void showColor(QColor sample)
+    {
+        color = sample;
+        const QString hex = hexValue(color);
+        setAccessibleName(QStringLiteral("查看 %1 的色值").arg(hex));
+        setToolTip(hex);
+        show();
+        update();
+    }
+
+    QColor sample() const { return color; }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const bool active = underMouse() || hasFocus() || isDown();
+        const auto colors = palette();
+        const auto edge = colors.color(active ? QPalette::Link : QPalette::Mid);
+        painter.setPen(QPen(edge, active ? 2 : 1));
+        painter.setBrush(color);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 8, 8);
+    }
+};
+
 QVBoxLayout *section(QHBoxLayout *row, const QString &title)
 {
     auto *card = PanelStyle::surfaceCard();
@@ -402,9 +543,10 @@ QVBoxLayout *section(QHBoxLayout *row, const QString &title)
 
 struct Toolbox::State
 {
-    State(Toolbox &owner, QVBoxLayout *page, const std::function<void(Tool)> &launch) : owner(owner)
+    State(Toolbox &owner, QVBoxLayout *page, QSettings &settings, Notification &notifications,
+          const std::function<void(Tool)> &launch)
+        : owner(owner), settings(settings), notifications(notifications)
     {
-        page->addWidget(label("工具箱", "featureName"));
         auto *tools = new QHBoxLayout;
         tools->setSpacing(12);
         page->addLayout(tools);
@@ -430,33 +572,27 @@ struct Toolbox::State
         auto *colors = section(details, "最近拾取");
         emptyColor = label("暂无拾取记录", "muted");
         colors->addWidget(emptyColor);
-        colorDetails = new QWidget;
-        colors->addWidget(colorDetails);
-        auto *sample = new QHBoxLayout(colorDetails);
-        sample->setContentsMargins(0, 0, 0, 0);
-        swatch = new QLabel;
-        swatch->setFixedSize(30, 30);
-        sample->addWidget(swatch, 0, Qt::AlignTop);
-        auto *values = new QVBoxLayout;
-        sample->addLayout(values, 1);
-        for (const bool hex : {true, false})
+        auto *grid = new QGridLayout;
+        grid->setAlignment(Qt::AlignLeft);
+        grid->setSpacing(6);
+        colors->addLayout(grid);
+        for (int i = 0; i < recentColorLimit; ++i)
         {
-            auto *row = new QHBoxLayout;
-            auto *value = label({});
-            value->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            value->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            (hex ? hexLabel : rgbLabel) = value;
-            row->addWidget(value, 1);
-            auto *copy = new QPushButton(hex ? "复制 HEX" : "复制 RGB");
-            copy->setCursor(Qt::PointingHandCursor);
-            row->addWidget(copy);
-            values->addLayout(row);
-            QObject::connect(copy, &QPushButton::clicked, &owner, [this, hex] { copyColor(hex); });
+            auto *swatch = new ColorSwatch;
+            swatches[i] = swatch;
+            grid->addWidget(swatch, i / swatchesPerRow, i % swatchesPerRow);
+            QObject::connect(swatch, &QPushButton::clicked, &owner, [this, swatch] { openColorFormats(*swatch); });
         }
-        colorDetails->hide();
-        status = label({}, "muted");
-        status->setWordWrap(true);
-        page->addWidget(status);
+        const auto stored = settings.value(historyKey).toStringList();
+        for (const auto &hex : stored)
+        {
+            const QColor color(hex);
+            if (color.isValid() && !recentColors.contains(color.rgb()))
+                recentColors.append(color.rgb());
+            if (recentColors.size() == recentColorLimit)
+                break;
+        }
+        refreshColors();
         page->addStretch();
         QObject::connect(&track, &QTimer::timeout, &owner, [this] { updatePins(); });
     }
@@ -477,14 +613,22 @@ struct Toolbox::State
     }
 
     Toolbox &owner;
+    QSettings &settings;
+    Notification &notifications;
     QTimer track;
     std::vector<PinnedWindow> pins;
     QList<QWidget *> rows;
     QVBoxLayout *pinList;
-    QWidget *colorDetails;
     QPushButton *pinCard;
-    QLabel *emptyPins, *emptyColor, *hexLabel, *rgbLabel, *swatch, *status;
+    QLabel *emptyPins, *emptyColor;
+    QList<QRgb> recentColors;
+    std::array<ColorSwatch *, recentColorLimit> swatches;
     Picker *picker = nullptr;
+
+    void showError(const QString &message)
+    {
+        notifications.showMessage(message, Notification::Tone::Warning);
+    }
 
     void rebuildList()
     {
@@ -498,22 +642,42 @@ struct Toolbox::State
         emptyPins->setVisible(pins.empty());
         for (const auto &pin : pins)
         {
-            auto *row = new QWidget;
+            auto *row = new QFrame;
+            row->setObjectName("pinnedWindowRow");
+            row->setStyleSheet(QStringLiteral(
+                "QFrame#pinnedWindowRow {background:palette(alternate-base);border-radius:8px;}"
+                "QToolButton#unpinWindow {background:transparent;border:1px solid transparent;border-radius:6px;padding:0;}"
+                "QToolButton#unpinWindow:hover,QToolButton#unpinWindow:pressed {background:palette(midlight);}"
+                "QToolButton#unpinWindow:focus {border-color:palette(link);}"));
             auto *line = new QHBoxLayout(row);
-            line->setContentsMargins(0, 0, 0, 0);
-            auto *title = label(pin.title);
-            title->setWordWrap(true);
-            line->addWidget(title, 1);
-            auto *remove = new QPushButton("取消置顶");
+            line->setContentsMargins(8, 4, 4, 4);
+            line->setSpacing(8);
+            auto *icon = new QLabel;
+            icon->setFixedSize(20, 20);
+            icon->setAlignment(Qt::AlignCenter);
+            icon->setPixmap(pin.appIcon.isNull() ? PanelStyle::icon(Glyph::Panel).pixmap(18, 18)
+                                                 : pin.appIcon.scaled(18, 18, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            line->addWidget(icon);
+            line->addWidget(new WindowTitle(pin.title), 1);
+            auto *remove = new QToolButton;
+            remove->setObjectName("unpinWindow");
+            remove->setIcon(PanelStyle::icon(Glyph::Close, false, qApp->palette().color(QPalette::ButtonText)));
+            remove->setIconSize({14, 14});
+            remove->setFixedSize(30, 30);
+            remove->setFocusPolicy(Qt::StrongFocus);
             remove->setAccessibleName("取消置顶 " + pin.title);
+            remove->setToolTip("取消置顶");
+            remove->setProperty("deskAllowTooltip", true);
             remove->setCursor(Qt::PointingHandCursor);
             line->addWidget(remove);
             pinList->addWidget(row);
             rows.append(row);
-            QObject::connect(remove, &QPushButton::clicked, &owner, [this, id = pin.target] {
-                unpin(id);
-                if (pinCard->isVisible())
-                    pinCard->setFocus();
+            QObject::connect(remove, &QToolButton::clicked, &owner, [this, index = rows.size() - 1, id = pin.target] {
+                if (!unpin(id) || !pinCard->isVisible())
+                    return;
+                auto *next = rows.empty() ? nullptr
+                    : rows.at(qMin(index, rows.size() - 1))->findChild<QToolButton *>();
+                (next ? static_cast<QWidget *>(next) : pinCard)->setFocus();
             });
         }
         if (pins.empty())
@@ -540,17 +704,6 @@ struct Toolbox::State
                 positionMarker(pin);
     }
 
-    void styleMarker(PinnedWindow &pin)
-    {
-        const auto palette = qApp->palette();
-        const auto accent = palette.color(QPalette::Link);
-        pin.marker->setIcon(PanelStyle::icon(Glyph::Pin, false, accent));
-        pin.marker->setStyleSheet(QStringLiteral(
-            "QPushButton { background:%1; border:1px solid %2; border-radius:6px; padding:0; }"
-            "QPushButton:hover,QPushButton:pressed { background:%3; }")
-            .arg(palette.color(QPalette::Base).name(), accent.name(), palette.color(QPalette::Midlight).name()));
-    }
-
     bool pin(const DesktopWindow &window)
     {
         const HWND target = handleOf(window);
@@ -558,10 +711,10 @@ struct Toolbox::State
         if (GetWindowThreadProcessId(target, &process) != window.thread || process != window.process ||
             !applicationWindow(&window) || !IsWindowVisible(target) || IsIconic(target) || topmost(target))
         {
-            status->setText("窗口状态已变化，请重新选择。");
+            showError("窗口状态已变化，请重新选择。");
             return false;
         }
-        PinnedWindow entry{target, titleOf(target), std::make_unique<QPushButton>()};
+        PinnedWindow entry{target, titleOf(target), std::make_unique<PinMarker>(), appIcon(target)};
         auto *marker = entry.marker.get();
         marker->setWindowFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
                                Qt::WindowDoesNotAcceptFocus);
@@ -569,83 +722,119 @@ struct Toolbox::State
         marker->setAttribute(Qt::WA_TranslucentBackground);
         marker->setFocusPolicy(Qt::NoFocus);
         marker->resize(markerSize, markerSize);
-        marker->setIconSize({17, 17});
         marker->setCursor(Qt::PointingHandCursor);
         marker->setWindowTitle("简助手置顶标记");
         marker->setAccessibleName("取消置顶 " + entry.title);
-        marker->setToolTip("已置顶 · 点击取消");
+        marker->setToolTip("取消置顶");
         marker->setProperty("deskAllowTooltip", true);
-        styleMarker(entry);
         const HWND handle = entry.markerHandle();
         entry.propertyToken = handle;
         if (GetPropW(target, pinProperty) || !SetPropW(target, pinProperty, handle))
         {
-            status->setText("无法管理此窗口的置顶状态。");
+            showError("无法管理此窗口的置顶状态。");
             return false;
         }
         if (!setTopmost(target, true) || !entry.exists() || !topmost(target))
         {
             if (entry.exists())
                 RemovePropW(target, pinProperty);
-            status->setText("无法置顶此窗口，请确认窗口可用。");
+            showError("无法置顶此窗口，请确认窗口可用。");
             return false;
         }
         QObject::connect(marker, &QPushButton::clicked, &owner, [this, target] { unpin(target); },
                          Qt::QueuedConnection);
-        status->setText(QStringLiteral("已置顶「%1」").arg(entry.title));
         pins.push_back(std::move(entry));
         rebuildList();
         positionMarker(pins.back());
         return true;
     }
 
-    void unpin(HWND target)
+    bool unpin(HWND target)
     {
         const auto pin = std::find_if(pins.begin(), pins.end(), [target](const PinnedWindow &entry) {
             return entry.target == target;
         });
         if (pin == pins.end())
-            return;
+            return false;
         if (pin->exists())
         {
             if (topmost(target) && (!setTopmost(target, false) || topmost(target)))
             {
-                status->setText("暂时无法取消置顶，请在窗口响应后重试。");
-                QToolTip::showText(QCursor::pos(), status->text(), pin->marker.get());
-                return;
+                showError("暂时无法取消置顶，请在窗口响应后重试。");
+                return false;
             }
             RemovePropW(target, pinProperty);
         }
-        status->setText(QStringLiteral("已取消置顶「%1」").arg(pin->title));
         pins.erase(pin);
         rebuildList();
+        return true;
     }
 
-    void copyColor(bool hex)
+    void copyColor(const QString &value)
     {
-        const auto value = (hex ? hexLabel : rgbLabel)->text();
         auto *clipboard = QApplication::clipboard();
         clipboard->setText(value);
-        const QString format = hex ? "HEX" : "RGB";
-        status->setText(clipboard->ownsClipboard() || clipboard->text() == value
-                            ? QStringLiteral("已复制 %1  %2").arg(format, value)
-                            : QStringLiteral("剪贴板暂不可用，请重试复制 %1。").arg(format));
+        const bool copied = clipboard->text() == value;
+        if (copied)
+            notifications.showMessage("复制成功", Notification::Tone::Success);
+        else
+            showError("剪贴板暂不可用，请重新复制色值。");
     }
 
-    void showColor(QColor color)
+    void openColorFormats(ColorSwatch &swatch)
     {
-        const auto hex = hexValue(color);
-        hexLabel->setText(hex);
-        rgbLabel->setText(QStringLiteral("rgb(%1, %2, %3)").arg(color.red()).arg(color.green()).arg(color.blue()));
-        swatch->setStyleSheet(QStringLiteral("background:%1; border:1px solid palette(mid); border-radius:6px;").arg(hex));
-        emptyColor->hide();
-        colorDetails->show();
-        copyColor(true);
+        const auto color = swatch.sample();
+        const QString rgb = QStringLiteral("rgb(%1, %2, %3)").arg(color.red()).arg(color.green()).arg(color.blue());
+        const QString hsl = QStringLiteral("hsl(%1, %2%, %3%)")
+                                .arg(qMax(0.0, color.hslHueF() * 360.0), 0, 'f', 2)
+                                .arg(color.hslSaturationF() * 100.0, 0, 'f', 2)
+                                .arg(color.lightnessF() * 100.0, 0, 'f', 2);
+        QMenu menu(&swatch);
+        menu.setAccessibleName("色值，选择一个格式复制");
+        PanelStyle::styleMenu(menu);
+        for (const auto &[format, value] : {std::pair{QStringLiteral("HEX"), hexValue(color)},
+                                            std::pair{QStringLiteral("RGB"), rgb},
+                                            std::pair{QStringLiteral("HSL"), hsl}})
+        {
+            auto *action = menu.addAction(format + "    " + value);
+            action->setData(value);
+        }
+        const auto *screen = PanelStyle::controlScreen(swatch);
+        const auto bounds = PanelStyle::controlPopupBounds(swatch, menu.sizeHint(), *screen);
+        if (const auto *selected = menu.exec(bounds.topLeft()))
+            copyColor(selected->data().toString());
+    }
+
+    void refreshColors()
+    {
+        emptyColor->setVisible(recentColors.isEmpty());
+        for (int i = 0; i < recentColorLimit; ++i)
+        {
+            if (i < recentColors.size())
+                swatches[i]->showColor(QColor::fromRgb(recentColors[i]));
+            else
+                swatches[i]->hide();
+        }
+    }
+
+    void rememberColor(QColor color)
+    {
+        recentColors.removeAll(color.rgb());
+        recentColors.prepend(color.rgb());
+        if (recentColors.size() > recentColorLimit)
+            recentColors.removeLast();
+        QStringList stored;
+        for (const auto sample : recentColors)
+            stored.append(hexValue(QColor::fromRgb(sample)));
+        settings.setValue(historyKey, stored);
+        refreshColors();
+        copyColor(hexValue(color));
     }
 };
 
-Toolbox::Toolbox(QVBoxLayout *page, QObject *parent, std::function<void(Tool)> launch)
-    : QObject(parent), state(std::make_unique<State>(*this, page, launch))
+Toolbox::Toolbox(QVBoxLayout *page, QSettings &settings, Notification &notifications,
+                 QObject *parent, std::function<void(Tool)> launch)
+    : QObject(parent), state(std::make_unique<State>(*this, page, settings, notifications, launch))
 {
 }
 
@@ -653,6 +842,7 @@ Toolbox::~Toolbox() = default;
 
 bool Toolbox::run(Tool tool)
 {
+    state->notifications.dismiss();
     for (auto &pin : state->pins)
         pin.marker->hide();
     state->track.stop();
@@ -673,14 +863,14 @@ bool Toolbox::run(Tool tool)
         if (point)
         {
             if (tool == Tool::PickColor)
-                state->showColor(desktop.image.pixelColor(*point - desktop.bounds.topLeft()));
+                state->rememberColor(desktop.image.pixelColor(*point - desktop.bounds.topLeft()));
             else if (const auto *entry = windowAt(desktop, *point))
                 return state->pin(*entry);
         }
     }
     catch (const std::exception &error)
     {
-        state->status->setText(QString::fromUtf8(error.what()));
+        state->showError(QString::fromUtf8(error.what()));
     }
     return false;
 }
@@ -698,6 +888,5 @@ void Toolbox::releasePins()
 
 void Toolbox::refreshTheme()
 {
-    for (auto &pin : state->pins)
-        state->styleMarker(pin);
+    state->rebuildList();
 }
