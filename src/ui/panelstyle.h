@@ -4,7 +4,57 @@
 
 namespace PanelStyle
 {
-enum class Theme { Classic, Qinglan, Jigui };
+enum class Theme { Classic, Qinglan, Jigui, Moyu, Chenxi };
+
+// Every theme shares one component anatomy: the same radii, the same state rules and the same
+// interaction model. A theme only supplies colours, so switching themes never changes layout.
+struct ThemeTokens
+{
+    // Palette roles
+    QColor window, base, alternateBase, midlight, text, placeholder, link, highlight, highlightedText;
+    // Surfaces and separators
+    QColor surface, surfaceBorder, divider, scrollbar, sidebar, sidebarBorder, tintA, tintB;
+    // Controls
+    QColor control, controlHover, controlPressed, controlDisabledInk;
+    QColor keycapInk, keycapSurface, keycapBorder;
+    QColor switchOff, switchOn, switchKnob;
+    QColor iconInk;
+    // Accent
+    QColor accentFrom, accentTo, accentPressed, accentInk;
+    // Semantics
+    QColor ok, warn, danger, dangerSurface, dangerInk, recording;
+    // Motion
+    QColor hoverTint, closeTint;
+    double hoverAlphaButton = 0.13, hoverAlphaRow = 0.17, hoverAlphaMenu = 0.17;
+    // Elevation
+    int shadowAlpha = 8, shadowAlphaHover = 16;
+    // Theme banner
+    QColor bannerFrom, bannerMid, bannerTo, bannerBorder, bannerMarkA, bannerMarkB;
+    // Panel frame
+    QColor frameTop, frameBottom, frameRim;
+    double frameAlpha = 0.86;
+    bool frameAccentLine = false;
+    // Charts
+    QColor chart[5], chartInactive;
+    // Floating overlays: capture editor, selection outline and recording HUD
+    QColor hudSurface, hudBorder, hudInk, hudMuted, hudHover, hudPressed, hudAccent;
+    QColor hudDangerSurface, hudDangerInk, hudRing, hudBadge, hudBadgeInk;
+    QColor selectionInk, selectionRecordingInk, selectionShadow, overlayEdge, overlayBorder;
+    QColor overlayBadge, overlayBadgeInk, cursorShadow;
+    QColor meterInactive, meterActive;
+    // Geometry shared by every theme
+    int radiusCard = 16, radiusControl = 10, radiusChip = 6, radiusNav = 10, radiusMenu = 10;
+    int radiusPanel = 22, radiusPopup = 12;
+    // Component behaviour shared by every theme
+    bool pluginTileTint = true;
+    bool bannerArtwork = false;
+};
+
+const ThemeTokens &tokens();
+const ThemeTokens &tokensFor(Theme theme, bool dark, bool softGlow);
+QString cssColor(const QColor &color);
+QString cssGradient(const QColor &from, const QColor &to);
+
 enum class Glyph
 {
     Toolbox,
@@ -61,6 +111,12 @@ void setThemeOpacity(int percent);
 QString fieldStylesheet();
 QString stylesheet();
 void styleMenu(QMenu &menu);
+inline constexpr int textGap = 4;
+inline constexpr int controlGap = 8;
+inline constexpr int cardGap = 12;
+inline constexpr int cardInset = 16;
+inline constexpr int pageInset = 20;
+QBoxLayout *adaptiveRow(QVBoxLayout &parent, int horizontalWidth, int spacing = cardGap);
 QFrame *surfaceCard();
 QFrame *toolBar();
 void paintFloatingSurface(QPainter &painter, const QRectF &bounds, qreal radius);

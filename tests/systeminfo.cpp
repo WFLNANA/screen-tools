@@ -193,15 +193,32 @@ int main(int argc, char **argv)
         check(movingShadow != idleShadow && movingShadow != hoverShadow, "hover has an intermediate frame");
     QApplication::sendEvent(card, &leave);
     auto surface = window.grab().toImage();
-    const int mid = surface.width() / 2;
-    const int shadow = surface.pixelColor(mid, qRound(9 * surface.devicePixelRatio())).alpha();
-    const int tint = surface.pixelColor(mid, qRound(15 * surface.devicePixelRatio())).alpha();
-    check(shadow > 0 && shadow < tint && tint < 255, "window has exterior shadow and translucent body");
     const QPoint sample = card->mapTo(&window, QPoint(card->width() - 28, card->height() - 8));
-    const int cardAlpha = surface.pixelColor(sample * surface.devicePixelRatio()).alpha();
-    check(cardAlpha > tint && cardAlpha <= 252, "card lets the desktop show through its fill");
+    const auto alpha = [](const QImage &image, QPoint point) {
+        return image.pixelColor(point * image.devicePixelRatio()).alpha();
+    };
+    const int mid = window.width() / 2;
+    const int shadow = alpha(surface, QPoint(mid, margin - 5));
+    check(shadow > 0 && shadow < 255, "window retains its exterior shadow");
+    check(alpha(surface, QPoint(mid, margin + 8)) == 255 && alpha(surface, sample) == 255,
+          "window interior and cards block the desktop");
     if (argc > 1)
         surface.save(QString::fromLocal8Bit(argv[1]) + "-light.png");
+    for (auto theme : {PanelStyle::Theme::Qinglan, PanelStyle::Theme::Jigui})
+    {
+        PanelStyle::setTheme(true, theme);
+        PanelStyle::setThemeOpacity(theme == PanelStyle::Theme::Qinglan ? 65 : 75);
+        window.setStyleSheet(PanelStyle::stylesheet());
+        const auto translucentRim = window.grab().toImage();
+        check(alpha(translucentRim, QPoint(mid, margin + 1)) < 255 &&
+                  alpha(translucentRim, QPoint(mid, margin + 8)) == 255 && alpha(translucentRim, sample) == 255,
+              "custom transparency stays on the rim");
+        PanelStyle::setThemeOpacity(100);
+        check(alpha(window.grab().toImage(), QPoint(mid, margin + 1)) == 255,
+              "opacity control changes the rim");
+    }
+    PanelStyle::setTheme(false);
+    window.setStyleSheet(PanelStyle::stylesheet());
     check(!page->findChild<QPushButton *>(), "no pause button");
     auto *session = page->findChild<QThread *>();
     const QString cached = values[0]->text();

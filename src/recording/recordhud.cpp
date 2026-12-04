@@ -17,25 +17,17 @@ enum class HudIcon
     Continue,
     Stop
 };
-const char *hudAccent(bool dark)
-{
-    if (PanelStyle::theme() == PanelStyle::Theme::Jigui)
-        return PanelStyle::softGlow() ? "#9cd9e4" : "#73f4f1";
-    if (PanelStyle::theme() == PanelStyle::Theme::Qinglan)
-        return dark ? "#c4b7ff" : "#5944c3";
-    return dark ? "#a8caff" : "#285bb0";
-}
 class CountdownNumber final : public QLabel
 {
     void paintEvent(QPaintEvent *) override
     {
-        const bool dark = PanelStyle::darkTheme();
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
         const QRectF ring = QRectF(rect()).adjusted(3, 3, -3, -3);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(QPen(QColor(dark ? "#46566e" : "#d8e3f3"), 3));
+        painter.setPen(QPen(t.hudRing, 3));
         painter.drawEllipse(ring);
-        painter.setPen(QPen(QColor(hudAccent(dark)), 3, Qt::SolidLine, Qt::RoundCap));
+        painter.setPen(QPen(t.hudAccent, 3, Qt::SolidLine, Qt::RoundCap));
         painter.drawArc(ring, 90 * 16, -360 * 16 * text().toInt() / countdownSeconds);
         painter.setFont(font());
         painter.drawText(rect(), Qt::AlignCenter, text());
@@ -43,17 +35,17 @@ class CountdownNumber final : public QLabel
 };
 QIcon hudIcon(HudIcon icon, bool active = true)
 {
+    const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
     QPixmap pm(48, 48);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing);
     p.scale(2, 2);
-    const bool dark = PanelStyle::darkTheme();
-    QColor ink(dark ? "#edf2fa" : "#2d4161");
+    QColor ink(t.hudInk);
     if (icon == HudIcon::Stop)
-        ink = dark ? "#ff9ca8" : "#a03244";
+        ink = t.dangerInk;
     else if (icon == HudIcon::Sound || icon == HudIcon::Mic)
-        ink = active ? hudAccent(dark) : (dark ? "#aab6c7" : "#5f7088");
+        ink = active ? t.hudAccent : t.hudMuted;
     p.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     if (icon == HudIcon::Sound)
     {
@@ -365,11 +357,9 @@ void RecordHud::showControls(bool preparation)
 }
 void RecordHud::styleControls()
 {
-    const bool dark = PanelStyle::darkTheme();
-    const bool qinglan = PanelStyle::theme() == PanelStyle::Theme::Qinglan;
-    const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
+    const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
     setStyleSheet(PanelStyle::fieldStylesheet() + QString(
-        "QFrame#recordingSurface{background:%1;border:1px solid %2;border-radius:12px;}"
+        "QFrame#recordingSurface{background:%1;border:1px solid %2;border-radius:%10px;}"
         "QFrame#recordingDivider{background:%2;}"
         "QLabel{color:%3;background:transparent;font-size:13px;}"
         "QLabel#recordingGrip{color:%4;font-size:16px;}"
@@ -378,42 +368,32 @@ void RecordHud::styleControls()
         "QLabel#recordingTime{color:%3;font-family:Consolas;font-size:15px;font-weight:600;}"
         "QLabel#recordingCountdownNumber{font-family:Consolas;font-size:26px;font-weight:600;}"
         "QLabel#recordingCountdownTitle{font-size:15px;font-weight:600;}"
-        "QPushButton{background:transparent;color:%3;border:0;outline:0;border-radius:8px;padding:3px 9px;}"
+        "QPushButton{background:transparent;color:%3;border:0;outline:0;border-radius:%11px;padding:3px 9px;}"
         "QPushButton:enabled:hover{background:%5;}"
         "QPushButton:checked,QPushButton:enabled:pressed{background:%6;}"
-        "QPushButton#startRecording{background:#2359ba;color:white;font-weight:600;}"
-        "QPushButton#startRecording:hover{background:#1c4b9e;}"
-        "QPushButton#startRecording:pressed{background:#163b80;}"
+        "QPushButton#startRecording{background:%12;color:%13;font-weight:600;}"
+        "QPushButton#startRecording:hover{background:%14;}"
+        "QPushButton#startRecording:pressed{background:%15;}"
         "QPushButton#stopRecording{background:%8;color:%9;}"
         "QPushButton:disabled{color:%4;}"
         "QPushButton#recordingAudioSource{background:transparent;color:%4;}"
         "QPushButton#recordingAudioSource:enabled:!checked:hover{color:%3;}"
         "QPushButton#recordingAudioSource:checked{color:%7;}"
-        "QFrame[recordingTimingMode=true]{background:palette(alternate-base);border-radius:9px;}"
+        "QFrame[recordingTimingMode=true]{background:palette(alternate-base);border-radius:%11px;}"
         "QFrame[recordingTimingMode=true] QRadioButton{background:transparent;color:%3;border:0;outline:0;"
-        "border-radius:7px;padding:0 8px;spacing:6px;font-size:13px;}"
+        "border-radius:%11px;padding:0 8px;spacing:6px;font-size:13px;}"
         "QFrame[recordingTimingMode=true] QRadioButton:hover{background:%5;}"
         "QFrame[recordingTimingMode=true] QRadioButton:checked{background:%1;}"
         "QFrame[recordingTimingMode=true] QRadioButton:pressed{background:%6;}"
         "QFrame[recordingTimingMode=true] QRadioButton::indicator{width:8px;height:8px;background:%4;border:0;border-radius:4px;}"
         "QFrame[recordingTimingMode=true] QRadioButton::indicator:checked{background:%7;}"
         "QSpinBox{padding:0 10px;}")
-        .arg(jigui ? "rgba(14,23,39,246)" : qinglan ? (dark ? "rgba(36,44,73,244)" : "rgba(245,247,255,244)") : dark ? "#222c3b" : "#f9fbfe",
-             jigui ? "#4a697f" : qinglan ? (dark ? "#66749d" : "#ffffff") : dark ? "#46566e" : "#c4d2e4",
-             qinglan || jigui ? "palette(text)" : dark ? "#e8edf6" : "#25364a",
-             dark ? "#aab6c7" : "#5f7088", dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff",
-             hudAccent(dark), dark ? "#4d3040" : "#fbe7eb", dark ? "#ffbdc6" : "#a03244")
-        + (qinglan ? QStringLiteral(
-            "QPushButton#startRecording{background:#5944c3;}"
-            "QPushButton#startRecording:hover{background:#503ab5;}"
-            "QPushButton#startRecording:pressed{background:#473399;}"
-            "QPushButton:enabled:hover,QPushButton:checked{background:palette(midlight);}") : QString{})
-        + (jigui ? QStringLiteral(
-            "QFrame#recordingSurface{border-radius:10px;}"
-            "QPushButton:enabled:hover,QPushButton:checked{background:palette(midlight);}"
-            "QPushButton#startRecording{background:palette(highlight);color:palette(highlighted-text);}"
-            "QPushButton#startRecording:hover{background:#a7f6f7;}"
-            "QPushButton#startRecording:pressed{background:#75b6c8;}") : QString{}));
+        .arg(PanelStyle::cssColor(t.hudSurface), PanelStyle::cssColor(t.hudBorder), PanelStyle::cssColor(t.hudInk),
+             PanelStyle::cssColor(t.hudMuted), PanelStyle::cssColor(t.hudHover), PanelStyle::cssColor(t.hudPressed),
+             PanelStyle::cssColor(t.hudAccent), PanelStyle::cssColor(t.dangerSurface), PanelStyle::cssColor(t.dangerInk))
+        .arg(QString::number(t.radiusPopup), QString::number(t.radiusControl),
+             PanelStyle::cssGradient(t.accentFrom, t.accentTo), PanelStyle::cssColor(t.accentInk),
+             PanelStyle::cssColor(t.accentTo), PanelStyle::cssColor(t.accentPressed)));
 }
 void RecordHud::refreshTheme()
 {
@@ -434,7 +414,9 @@ void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::fun
         return;
     styleControls();
     pointerBadge.setText({});
-    pointerBadge.setStyleSheet("background:#ce8c17;border:2px solid white;border-radius:7px");
+    pointerBadge.setStyleSheet(QStringLiteral("background:%1;border:2px solid %2;border-radius:7px")
+                                   .arg(PanelStyle::cssColor(PanelStyle::tokens().hudBadge),
+                                        PanelStyle::cssColor(PanelStyle::tokens().overlayBadgeInk)));
     // The preparation and countdown UI must be visible in a mirrored desktop.
     badgeExcluded = false;
     SetWindowDisplayAffinity(reinterpret_cast<HWND>(pointerBadge.winId()), WDA_NONE);
@@ -454,7 +436,8 @@ void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::fun
     speaker->setChecked(sys);
     mic->setChecked(microphone);
     setPreparationSize(outputSize);
-    dot->setStyleSheet("background:#ff646e;border-radius:4px");
+    dot->setStyleSheet(QStringLiteral("background:%1;border-radius:4px")
+                           .arg(PanelStyle::cssColor(PanelStyle::tokens().recording)));
     updateTimingFields();
     showControls(true);
     speaker->setIcon(hudIcon(HudIcon::Sound, sys));
@@ -745,9 +728,13 @@ void RecordHud::updateRecording(bool ready, bool paused, bool canStop, const QSt
     if (stage != Stage::Recording)
         return;
     const bool ticking = ready && !paused;
+    const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
     pointerBadge.setText(paused ? QStringLiteral("Ⅱ") : QString());
-    pointerBadge.setStyleSheet(ticking ? "background:#db3043;border:2px solid white;border-radius:7px" :
-                               "background:#ce8c17;color:white;border:1px solid white;border-radius:7px;font:bold 10px Arial");
+    pointerBadge.setStyleSheet(ticking
+                                   ? QStringLiteral("background:%1;border:2px solid %2;border-radius:7px")
+                                         .arg(PanelStyle::cssColor(t.recording), PanelStyle::cssColor(t.overlayBadgeInk))
+                                   : QStringLiteral("background:%1;color:%2;border:1px solid %2;border-radius:7px;font:bold 10px Arial")
+                                         .arg(PanelStyle::cssColor(t.hudBadge), PanelStyle::cssColor(t.overlayBadgeInk)));
     if (!canStop)
     {
         followPointer.stop();

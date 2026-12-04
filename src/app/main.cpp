@@ -101,7 +101,9 @@ int main(int argc, char **argv)
     app.setApplicationVersion(QStringLiteral(DESKTOOLS_VERSION));
     app.setWindowIcon(appIcon());
     app.setStyle("Fusion");
-    app.setFont(QFont("Microsoft YaHei UI", 10));
+    QFont interfaceFont("Microsoft YaHei UI");
+    interfaceFont.setPixelSize(13);
+    app.setFont(interfaceFont);
 
     const auto arguments = app.arguments();
     if (arguments.value(1) == "--builtin-plugin")

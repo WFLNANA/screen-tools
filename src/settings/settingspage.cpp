@@ -16,8 +16,9 @@ QVBoxLayout *section(QBoxLayout *parent, QString name)
 {
     auto *frame = PanelStyle::surfaceCard();
     auto *box = new QVBoxLayout(frame);
-    box->setContentsMargins(18, 12, 18, 12);
-    box->setSpacing(6);
+    box->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
+                             PanelStyle::cardInset, PanelStyle::cardGap);
+    box->setSpacing(PanelStyle::controlGap);
     auto *heading = new QLabel(name);
     heading->setObjectName("section");
     heading->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -28,7 +29,7 @@ QVBoxLayout *section(QBoxLayout *parent, QString name)
 QHBoxLayout *line(QVBoxLayout *box)
 {
     auto *r = new QHBoxLayout;
-    r->setSpacing(8);
+    r->setSpacing(PanelStyle::controlGap);
     box->addLayout(r);
     return r;
 }
@@ -63,28 +64,26 @@ class AppearanceOption final : public QRadioButton
 
     void paintPreview(QPainter &p, const QRectF &box) const
     {
-        const bool qinglan = *previewTheme == PanelStyle::Theme::Qinglan;
         const bool jigui = *previewTheme == PanelStyle::Theme::Jigui;
-        const bool dark = PanelStyle::darkTheme();
-        const QColor surface(jigui ? "#0d1322" : dark ? (qinglan ? "#222a46" : "#292f38") : (qinglan ? "#e7ecff" : "#e7f0fa"));
-        const QColor sidebar(jigui ? "#16233a" : dark ? (qinglan ? "#1b213b" : "#222831") : (qinglan ? "#f3f5ff" : "#f4f9fd"));
-        const QColor card(jigui ? "#243852" : dark ? (qinglan ? "#38416a" : "#404d60") : "#ffffff");
-        const QColor accent(jigui ? "#73f4f1" : dark ? (qinglan ? "#a58af7" : "#8ab2f3") : (qinglan ? "#7356d6" : "#4276cf"));
+        const bool dark = PanelStyle::darkTheme() || jigui;
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokensFor(*previewTheme, dark, PanelStyle::softGlow());
+        const QColor rail = t.sidebar.alpha() > 0 ? t.sidebar : t.alternateBase;
         p.setPen(Qt::NoPen);
-        p.setBrush(surface);
+        p.setBrush(t.window);
         p.drawRoundedRect(box, 7, 7);
-        const QRectF rail(box.left() + 4, box.top() + 4, box.width() * .20, box.height() - 8);
-        p.setBrush(sidebar);
-        p.drawRoundedRect(rail, 4, 4);
-        p.setBrush(accent);
-        p.drawRoundedRect(QRectF(rail.left() + 4, rail.top() + 5, rail.width() - 8, 5), 2, 2);
-        p.setBrush(card);
-        p.drawRoundedRect(QRectF(rail.left() + 4, rail.top() + 15, rail.width() - 8, 4), 2, 2);
-        p.drawRoundedRect(QRectF(rail.left() + 4, rail.top() + 24, rail.width() - 8, 4), 2, 2);
+        const QRectF sidebar(box.left() + 4, box.top() + 4, box.width() * .20, box.height() - 8);
+        p.setBrush(rail);
+        p.drawRoundedRect(sidebar, 4, 4);
+        p.setBrush(t.link);
+        p.drawRoundedRect(QRectF(sidebar.left() + 4, sidebar.top() + 5, sidebar.width() - 8, 5), 2, 2);
+        p.setBrush(t.base);
+        p.drawRoundedRect(QRectF(sidebar.left() + 4, sidebar.top() + 15, sidebar.width() - 8, 4), 2, 2);
+        p.drawRoundedRect(QRectF(sidebar.left() + 4, sidebar.top() + 24, sidebar.width() - 8, 4), 2, 2);
 
-        const QRectF header(rail.right() + 5, box.top() + 4, box.right() - rail.right() - 9, 23);
+        const QRectF header(sidebar.right() + 5, box.top() + 4, box.right() - sidebar.right() - 9, 23);
+        p.setBrush(t.tintA);
         p.drawRoundedRect(header, 4, 4);
-        if (qinglan || jigui)
+        if (t.bannerArtwork)
         {
             static const QPixmap landscape(":/themes/qinglan-banner.png");
             static const QPixmap station(":/themes/jigui-banner.png");
@@ -96,19 +95,19 @@ class AppearanceOption final : public QRadioButton
                 p.save();
                 p.setClipPath(clip);
                 p.drawPixmap(header, art, QRectF(art.rect()));
-                if (qinglan && dark)
-                    p.fillRect(header, QColor(33, 43, 89, 130));
+                if (dark)
+                    p.fillRect(header, t.bannerMid);
                 p.restore();
             }
         }
         const qreal tileWidth = (header.width() - 4) / 2;
-        p.setBrush(card);
+        p.setBrush(t.base);
         for (int tile = 0; tile < 2; ++tile)
         {
             const QRectF sample(header.left() + tile * (tileWidth + 4), header.bottom() + 4, tileWidth, 14);
             p.drawRoundedRect(sample, 3, 3);
         }
-        p.setBrush(accent);
+        p.setBrush(t.link);
         p.drawRoundedRect(QRectF(header.left() + 5, header.bottom() + 8, 7, 6), 2, 2);
         p.drawRoundedRect(QRectF(header.left() + tileWidth + 9, header.bottom() + 8, 7, 6), 2, 2);
     }
@@ -184,21 +183,28 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     : QObject(parent), cfg(settings), window(handle), refreshTheme(themeChanged), refreshBadges(keysChanged),
       busy(recording), notify(notification)
 {
-    auto *top = new QHBoxLayout;
-    top->setSpacing(12);
-    layout->addLayout(top, 3);
+    auto *top = PanelStyle::adaptiveRow(*layout, 760);
     auto *appearance = section(top, "外观与启动");
     appearance->addWidget(new QLabel("主题样式"));
-    auto *styles = line(appearance);
+    auto *styles = new QGridLayout;
+    styles->setContentsMargins(0, 0, 0, 0);
+    styles->setSpacing(PanelStyle::controlGap);
+    appearance->addLayout(styles);
     themeStyle = new QButtonGroup(this);
+    int themeIndex = 0;
     for (const auto &[theme, name] : {std::pair{PanelStyle::Theme::Classic, "经典"},
                                      std::pair{PanelStyle::Theme::Qinglan, "晴岚"},
-                                     std::pair{PanelStyle::Theme::Jigui, "极轨"}})
+                                     std::pair{PanelStyle::Theme::Jigui, "极轨"},
+                                     std::pair{PanelStyle::Theme::Moyu, "墨玉"},
+                                     std::pair{PanelStyle::Theme::Chenxi, "晨曦"}})
     {
         auto *option = new AppearanceOption(QString::fromUtf8(name), theme);
         themeStyle->addButton(option, int(theme));
-        styles->addWidget(option, 1);
+        styles->addWidget(option, themeIndex / 3, themeIndex % 3);
+        ++themeIndex;
     }
+    for (int column = 0; column < 3; ++column)
+        styles->setColumnStretch(column, 1);
     const auto savedTheme = PanelStyle::themeFromKey(cfg.value("ui/themeStyle").toString());
     themeStyle->button(int(savedTheme))->setChecked(true);
 
@@ -207,7 +213,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         auto *container = new QWidget;
         auto *box = new QVBoxLayout(container);
         box->setContentsMargins(0, 0, 0, 0);
-        box->setSpacing(6);
+        box->setSpacing(PanelStyle::textGap);
         box->addWidget(new QLabel(label));
         auto *buttons = line(box);
         group = new QButtonGroup(this);
@@ -230,8 +236,8 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     opacityRow = new QWidget;
     auto *opacityLayout = new QHBoxLayout(opacityRow);
     opacityLayout->setContentsMargins(0, 0, 0, 0);
-    opacityLayout->setSpacing(8);
-    auto *opacityLabel = new QLabel("窗口不透明度");
+    opacityLayout->setSpacing(PanelStyle::controlGap);
+    auto *opacityLabel = new QLabel("窗口边框不透明度");
     opacity = new QSlider(Qt::Horizontal);
     opacityLabel->setBuddy(opacity);
     opacity->setAccessibleName(opacityLabel->text());
@@ -249,7 +255,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         PanelStyle::setThemeOpacity(value);
         opacity->window()->update();
     });
-    appearance->addSpacing(6);
+    appearance->addSpacing(PanelStyle::textGap);
     auto *login = line(appearance);
     login->addWidget(new QLabel("登录 Windows 时启动"));
     login->addStretch();
@@ -300,25 +306,35 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
             updateTheme();
     });
     auto *keys = section(top, "全局快捷键");
-    top->setStretch(0, 3);
-    top->setStretch(1, 2);
-    keys->addStretch();
+    top->setStretch(0, 1);
+    top->setStretch(1, 1);
+    auto *shortcutGrid = new QGridLayout;
+    shortcutGrid->setSpacing(PanelStyle::cardGap);
+    shortcutGrid->setColumnStretch(0, 1);
+    shortcutGrid->setColumnStretch(1, 1);
+    keys->addLayout(shortcutGrid);
     for (int i = 0; i < ShortcutCount; ++i)
     {
         const auto &option = shortcutOptions[i];
         const QString label = QString::fromUtf8(option.label);
-        keys->addWidget(new QLabel(label));
-        auto *row = line(keys);
+        auto *field = new QVBoxLayout;
+        field->setSpacing(PanelStyle::textGap);
+        shortcutGrid->addLayout(field, i / 2, i % 2);
+        field->addWidget(new QLabel(label));
+        auto *row = line(field);
         auto *edit = new QPushButton;
         editors[i] = edit;
         edit->setCheckable(true);
         edit->setCursor(Qt::PointingHandCursor);
         edit->setAccessibleName(label + "快捷键");
-        edit->setToolTip("点击后按下新的组合键");
+        edit->setProperty("deskAllowTooltip", true);
         edit->installEventFilter(this);
         row->addWidget(edit, 1);
-        auto *clear = new QPushButton("清除");
+        auto *clear = new QPushButton("×");
+        clear->setFixedWidth(32);
         clear->setAccessibleName("清除" + label + "快捷键");
+        clear->setToolTip(clear->accessibleName());
+        clear->setProperty("deskAllowTooltip", true);
         clear->setCursor(Qt::PointingHandCursor);
         row->addWidget(clear);
         sequences[i] = QKeySequence::fromString(
@@ -411,13 +427,19 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     };
     updateScheduleView();
     auto *monitorBox = section(layout, "系统信息");
-    auto *monitorRow = line(monitorBox);
-    monitorRow->addWidget(new QLabel("启用系统信息"));
+    auto *monitorFields = PanelStyle::adaptiveRow(*monitorBox, 630);
+    auto field = [monitorFields] {
+        auto *group = new QHBoxLayout;
+        group->setSpacing(PanelStyle::controlGap);
+        monitorFields->addLayout(group, 1);
+        return group;
+    };
+    auto *monitorRow = field();
+    monitorRow->addWidget(new QLabel("启用系统信息"), 1);
     monitor = PanelStyle::toggle("启用系统信息");
     monitorRow->addWidget(monitor);
     monitor->setChecked(cfg.value("monitor/enabled", true).toBool());
-    monitorRow->addStretch();
-    auto addChoice = [this, monitorRow](const QString &title, const QString &key,
+    auto addChoice = [this, field](const QString &title, const QString &key,
                                         std::initializer_list<std::pair<QString, int>> options) {
         auto *label = new QLabel(title);
         auto *choice = PanelStyle::choiceBox();
@@ -427,8 +449,9 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
             choice->addItem(text, value);
         choice->setMinimumWidth(96);
         choice->setCurrentIndex(qMax(0, choice->findData(cfg.value(key, 0).toInt())));
-        monitorRow->addWidget(label);
-        monitorRow->addWidget(choice);
+        auto *row = field();
+        row->addWidget(label, 1);
+        row->addWidget(choice);
         connect(choice, &QComboBox::currentIndexChanged, this, [this, choice, key] {
             cfg.setValue(key, choice->currentData());
             applyMonitorSettings();
@@ -441,8 +464,11 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     taskbarPosition = addChoice("任务栏位置", "monitor/taskbar/position",
                                 {{"默认", int(TaskbarPosition::Default)}, {"最左侧", int(TaskbarPosition::Left)},
                                  {"最右侧", int(TaskbarPosition::Right)}});
-    auto *items = line(monitorBox);
+    auto *items = PanelStyle::adaptiveRow(*monitorBox, 430, PanelStyle::controlGap);
     items->addWidget(new QLabel("任务栏显示"));
+    auto *metricChoices = new QHBoxLayout;
+    metricChoices->setSpacing(PanelStyle::controlGap);
+    items->addLayout(metricChoices, 1);
     for (const auto &option : taskMetricOptions)
     {
         auto *chip = new QPushButton(QString::fromUtf8(option.label));
@@ -451,14 +477,14 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         chip->setCursor(Qt::PointingHandCursor);
         const QString key = QStringLiteral("monitor/taskbar/") + option.key;
         chip->setChecked(cfg.value(key, option.enabledByDefault).toBool());
-        items->addWidget(chip);
+        metricChoices->addWidget(chip);
         metricButtons.append(chip);
         connect(chip, &QPushButton::toggled, this, [this, key](bool on) {
             cfg.setValue(key, on);
             applyMonitorSettings();
         });
     }
-    items->addStretch();
+    metricChoices->addStretch();
     connect(monitor, &QCheckBox::toggled, this, [this](bool on) {
         cfg.setValue("monitor/enabled", on);
         applyMonitorSettings();
@@ -582,8 +608,10 @@ int SettingsPage::actionForRegistration(int id) const
 }
 void SettingsPage::showShortcut(int i)
 {
-    editors[i]->setText(sequences[i].isEmpty() ? QStringLiteral("设置快捷键") :
-                        sequences[i].toString(QKeySequence::NativeText));
+    const QString sequence = sequences[i].toString(QKeySequence::NativeText);
+    editors[i]->setText(sequence.isEmpty() ? QStringLiteral("设置快捷键") : sequence);
+    editors[i]->setToolTip(sequence.isEmpty() ? QStringLiteral("点击后按下新的组合键") : sequence);
+    editors[i]->setAccessibleDescription(sequence);
 }
 void SettingsPage::finishShortcutEdit()
 {

@@ -10,9 +10,7 @@ constexpr int maxContinuousGapMs = sampleIntervalMs * 5 / 2;
 
 QColor signalColor(Signal signal)
 {
-    static const QColor light[] = {"#149a76", "#397de5", "#8966cb", "#347ee4", "#149a76"};
-    static const QColor dark[] = {"#61d5ac", "#80b4ff", "#c6a1ff", "#80b4ff", "#61d5ac"};
-    return PanelStyle::darkTheme() ? dark[signal] : light[signal];
+    return PanelStyle::tokens().chart[signal];
 }
 } // namespace
 
@@ -32,7 +30,7 @@ void LevelMeter::paintEvent(QPaintEvent *)
     QPainter p(this);
     constexpr int ticks = 15;
     const int lit = reading > 0 ? qMax(1, qRound(reading * ticks / 100)) : 0;
-    const QColor inactive = PanelStyle::darkTheme() ? QColor("#4b5768") : QColor("#dce6ec");
+    const QColor inactive = PanelStyle::tokens().chartInactive;
     for (int i = 0; i < ticks; ++i)
         p.fillRect(0, height() - 1 - i * 4, width(), 2, i < lit ? signalColor(signal) : inactive);
 }
