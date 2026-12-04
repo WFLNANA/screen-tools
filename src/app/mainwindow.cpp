@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "toolbox.h"
 #include "capture/capture.h"
 #include "capture/recordingregion.h"
 #include "display/eyes.h"
@@ -28,9 +29,9 @@ class HoverTipFilter final : public QObject
 {
   public:
     using QObject::QObject;
-    bool eventFilter(QObject *, QEvent *event) override
+    bool eventFilter(QObject *widget, QEvent *event) override
     {
-        return event->type() == QEvent::ToolTip;
+        return event->type() == QEvent::ToolTip && !widget->property("deskAllowTooltip").toBool();
     }
 };
 
@@ -154,7 +155,8 @@ class Panel final : public QWidget
         Settings,
         SystemInfo,
         Network,
-        Plugins
+        Plugins,
+        ToolboxTools
     };
 
     struct RecordingPlan
@@ -201,6 +203,7 @@ class Panel final : public QWidget
     HPOWERNOTIFY displayPowerNotification = nullptr;
     SettingsPage *preferences = nullptr;
     ReleasePage *releases = nullptr;
+    Toolbox *toolbox = nullptr;
     QHash<int, QPushButton *> shortcutTiles;
     void guard(std::function<void()> fn)
     {
@@ -440,6 +443,29 @@ class Panel final : public QWidget
         else
             guard([this, &plan] { startRecording(plan, plan.area); });
     }
+    void runToolbox(Toolbox::Tool tool)
+    {
+        if (selecting || sessionLocked || suspended || quitting)
+            return;
+        if (rec.busy() || hud.preparing())
+        {
+            say("请先结束当前录制或录制准备。");
+            return;
+        }
+        selecting = true;
+        bool leaveHidden = false;
+        const auto restore = qScopeGuard([this, &leaveHidden] {
+            selecting = false;
+            if (!leaveHidden && !quitting && !sessionLocked && !suspended)
+                showPanel();
+        });
+        say({});
+        hide();
+        QApplication::processEvents();
+        if (!quitting && !sessionLocked && !suspended)
+            leaveHidden = toolbox->run(tool);
+    }
+
     void capture(bool record, bool full, bool scrolling = false)
     {
         if (selecting || rec.busy())
@@ -671,6 +697,7 @@ class Panel final : public QWidget
             clearRecordingPlan("已取消录屏计划");
         }
         quitting = true;
+        toolbox->releasePins();
         qApp->quit();
     }
 
@@ -709,6 +736,10 @@ class Panel final : public QWidget
             showPanel();
         });
         trayMenu.addSeparator();
+        trayAction(Glyph::Toolbox, "工具箱", this, [this] {
+            go(ToolboxTools);
+            showPanel();
+        });
         trayAction(Glyph::Device, "插件中心", this, [this] {
             go(Plugins);
             showPanel();
@@ -878,7 +909,8 @@ class Panel final : public QWidget
             navigation->addButton(b, index);
             nav->addWidget(b);
         };
-        navItem(CaptureTools, Glyph::Toolbox, "截图录屏");
+        navItem(CaptureTools, Glyph::Screenshot, "截图录屏");
+        navItem(ToolboxTools, Glyph::Toolbox, "工具箱");
         navItem(Health, Glyph::Eye, "健康助手");
         navItem(SystemInfo, Glyph::Activity, "系统信息");
         navItem(Network, Glyph::Network, "网络");
@@ -1145,6 +1177,8 @@ class Panel final : public QWidget
                         a->setIcon(PanelStyle::icon(Glyph(a->property("deskGlyph").toInt()), false, normal));
                 titleBar->refreshIcons();
                 hud.refreshTheme();
+                if (toolbox)
+                    toolbox->refreshTheme();
                 update();
             },
             [this] {
@@ -1176,6 +1210,7 @@ class Panel final : public QWidget
         }, [this](const QString &text) { tray.showMessage("简助手", text); },
         [this] { guard([this] { capture(false, false); }); }, tabs);
         tabs->addWidget(releases);
+        toolbox = new Toolbox(page("工具箱"), this, [this](Toolbox::Tool tool) { runToolbox(tool); });
         releases->addUpdateSettings(settingsLayout,
             [this, updateNotice, updateBanner, updateMessage, updateLink](const QString &version, bool ready) {
                 updateNotice->setVisible(!version.isEmpty());
@@ -1224,6 +1259,7 @@ class Panel final : public QWidget
                 say(e);
         });
         connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+            toolbox->releasePins();
             try
             {
                 eyes.reset();
@@ -1317,6 +1353,8 @@ class Panel final : public QWidget
             if (m->wParam == WTS_SESSION_LOCK)
             {
                 sessionLocked = true;
+                if (toolbox)
+                    toolbox->cancelSelection();
                 eyeRecovery.stop();
             }
             else if (m->wParam == WTS_SESSION_UNLOCK)
@@ -1337,7 +1375,11 @@ class Panel final : public QWidget
                     clearRecordingPlan("计划未执行，开始时间已在睡眠期间错过。", true);
                 suspended = m->wParam == PBT_APMSUSPEND;
                 if (suspended)
+                {
+                    if (toolbox)
+                        toolbox->cancelSelection();
                     eyeRecovery.stop();
+                }
                 else
                     queueEyeRecovery();
                 *result = TRUE;

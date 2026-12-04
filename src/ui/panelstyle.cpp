@@ -160,6 +160,36 @@ QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage
         for (int i = 0; i < 4; i++)
             p.drawRoundedRect(QRectF(8 + i % 2 * 18, 8 + i / 2 * 18, 13, 13), 3, 3);
     }
+    else if (g == Glyph::Pin)
+    {
+        p.drawRoundedRect(QRectF(16, 7, 16, 6), 2, 2);
+        QPainterPath pin;
+        pin.moveTo(19, 13);
+        pin.lineTo(19, 22);
+        pin.lineTo(13, 27);
+        pin.lineTo(13, 31);
+        pin.lineTo(35, 31);
+        pin.lineTo(35, 27);
+        pin.lineTo(29, 22);
+        pin.lineTo(29, 13);
+        p.drawPath(pin);
+        p.drawLine(24, 31, 24, 42);
+    }
+    else if (g == Glyph::Pipette)
+    {
+        p.drawLine(21, 12, 36, 27);
+        QPainterPath pipette;
+        pipette.moveTo(24, 15);
+        pipette.lineTo(10, 29);
+        pipette.lineTo(8, 40);
+        pipette.lineTo(19, 38);
+        pipette.lineTo(33, 24);
+        pipette.moveTo(26, 17);
+        pipette.lineTo(33, 10);
+        pipette.cubicTo(39, 4, 45, 11, 40, 17);
+        pipette.lineTo(33, 24);
+        p.drawPath(pipette);
+    }
     else if (g == Glyph::Folder)
     {
         QPainterPath path;
