@@ -36,7 +36,9 @@ enum class Glyph
     Lock,
     Unlock,
     Previous,
-    Next
+    Next,
+    Pin,
+    Pipette
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};

@@ -9,12 +9,19 @@ struct MonitorTile
     QScreen *screen;
     QRect physical;
 };
+struct DesktopWindow
+{
+    QRect bounds;
+    quintptr handle;
+    quint32 process;
+    quint32 thread;
+};
 struct DesktopFrame
 {
     QImage image;
     QRect bounds;
     QList<MonitorTile> monitors;
-    QList<QRect> windows;
+    QList<DesktopWindow> windows;
     QRect foregroundWindow;
 };
 DesktopFrame freezeDesktop();

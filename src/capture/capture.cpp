@@ -51,7 +51,9 @@ void snapshotWindows(DesktopFrame &frame)
         const QRect visible = visibleWindow(window, frame);
         if (visible.isEmpty())
             continue;
-        frame.windows.append(visible);
+        DWORD process = 0;
+        const DWORD thread = GetWindowThreadProcessId(window, &process);
+        frame.windows.append({visible, reinterpret_cast<quintptr>(window), process, thread});
         if (window == foreground)
             frame.foregroundWindow = visible;
     }
@@ -1258,10 +1260,10 @@ void Session::updateTarget(QPoint point)
     pointer = point;
     QRect next;
     const auto window = std::find_if(frame.windows.cbegin(), frame.windows.cend(),
-                                     [point](const QRect &bounds) { return bounds.contains(point); });
+                                     [point](const DesktopWindow &entry) { return entry.bounds.contains(point); });
     const bool isWindow = window != frame.windows.cend();
     if (isWindow)
-        next = *window;
+        next = window->bounds;
     else
         for (const auto &tile : frame.monitors)
             if (tile.physical.contains(point))

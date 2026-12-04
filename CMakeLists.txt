@@ -15,6 +15,7 @@ configure_file(package/app.rc.in app.rc @ONLY)
 qt_add_executable(ScreenDesk WIN32
     src/app/main.cpp
     src/app/mainwindow.cpp
+    src/app/toolbox.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
 )
 target_compile_definitions(ScreenDesk PRIVATE DESKTOOLS_VERSION="${DESKTOOLS_VERSION}")
