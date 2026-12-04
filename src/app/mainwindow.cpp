@@ -42,6 +42,81 @@ class HoverTipFilter final : public QObject
     }
 };
 
+class WorkspaceBanner final : public QWidget
+{
+    const Glyph glyph;
+
+  public:
+    WorkspaceBanner(const QString &title, const QString &caption, Glyph glyph) : glyph(glyph)
+    {
+        setObjectName("workspaceBanner");
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(20, 9, 20, 9);
+        layout->setSpacing(PanelStyle::textGap);
+        auto *heading = new QLabel(title);
+        heading->setObjectName("workspaceHeading");
+        auto *details = new QLabel(caption);
+        details->setObjectName("workspaceCaption");
+        layout->addStretch();
+        layout->addWidget(heading);
+        layout->addWidget(details);
+        layout->addStretch();
+        setMinimumHeight(76);
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const auto &t = PanelStyle::tokens();
+        const QRectF bounds(rect());
+        QPainterPath shape;
+        shape.addRoundedRect(bounds, t.radiusCard, t.radiusCard);
+        QPainter p(this);
+        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+        p.setClipPath(shape);
+        p.fillRect(bounds, t.bannerFrom);
+        if (t.bannerArtwork)
+        {
+            static const QPixmap landscape(":/themes/qinglan-banner.png");
+            static const QPixmap station(":/themes/jigui-banner.png");
+            const auto &art = PanelStyle::theme() == PanelStyle::Theme::Jigui ? station : landscape;
+            if (!art.isNull())
+            {
+                const qreal scale = qMax(bounds.width() / art.width(), bounds.height() / art.height());
+                const QSizeF size = art.size() * scale;
+                const QPointF origin(bounds.right() - size.width(), bounds.center().y() - size.height() / 2);
+                p.drawPixmap(QRectF(origin, size), art, QRectF(art.rect()));
+            }
+        }
+        QLinearGradient wash(bounds.topLeft(), bounds.topRight());
+        wash.setColorAt(0, t.bannerFrom);
+        wash.setColorAt(.42, t.bannerMid);
+        wash.setColorAt(1, t.bannerTo);
+        p.fillRect(bounds, wash);
+        if (!t.bannerArtwork)
+        {
+            const QColor ink = PanelStyle::theme() == PanelStyle::Theme::Classic ? t.bannerMarkB : t.link;
+            QColor tint = ink;
+            tint.setAlpha(PanelStyle::darkTheme() ? 90 : 72);
+            QLinearGradient accent(bounds.center(), bounds.topRight());
+            accent.setColorAt(0, Qt::transparent);
+            accent.setColorAt(1, tint);
+            p.fillRect(bounds, accent);
+
+            QColor outline = ink;
+            outline.setAlpha(112);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(outline, 1));
+            const QRectF viewfinder(bounds.right() - 128, bounds.center().y() - 26, 96, 52);
+            p.drawRoundedRect(viewfinder.translated(12, -7), 7, 7);
+            p.drawRoundedRect(viewfinder, 7, 7);
+            const auto icon = PanelStyle::icon(glyph, false, ink);
+            icon.paint(&p, QRect(viewfinder.center().toPoint() - QPoint(22, 22), QSize(44, 44)));
+        }
+    }
+};
+
 class DocumentPreview final : public QWidget
 {
     bool green = false;
@@ -273,7 +348,7 @@ class Panel final : public QWidget
         connect(b, &QPushButton::clicked, this, [this, fn] { guard(fn); });
         return b;
     }
-    QVBoxLayout *page(QString name, bool workspace = false)
+    QVBoxLayout *page(QString name, bool workspace = false, bool showHeading = true)
     {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
@@ -284,10 +359,11 @@ class Panel final : public QWidget
         body->setAutoFillBackground(false);
         scroll->viewport()->setAutoFillBackground(false);
         auto *l = new QVBoxLayout(body);
-        l->setContentsMargins(PanelStyle::pageInset, workspace ? PanelStyle::cardInset : PanelStyle::controlGap,
-                             PanelStyle::pageInset, PanelStyle::cardInset);
+        constexpr int inset = PanelStyle::workspaceInset;
+        l->setContentsMargins(inset, PanelStyle::controlGap, inset, PanelStyle::cardInset);
         l->setSpacing(workspace ? PanelStyle::cardInset : PanelStyle::cardGap);
-        l->addWidget(text(name, workspace ? "workspaceHeading" : "pageTitle"));
+        if (showHeading)
+            l->addWidget(text(name, "pageTitle"));
         scroll->setAccessibleName(name);
         tabs->addWidget(scroll);
         return l;
@@ -308,6 +384,18 @@ class Panel final : public QWidget
                              PanelStyle::cardInset, PanelStyle::cardGap);
         l->setSpacing(PanelStyle::controlGap);
         return l;
+    }
+    static QFormLayout *workspaceForm(QVBoxLayout &parent)
+    {
+        auto *form = new QFormLayout;
+        form->setContentsMargins(0, 0, 0, 0);
+        form->setHorizontalSpacing(PanelStyle::cardGap);
+        form->setVerticalSpacing(PanelStyle::controlGap);
+        form->setLabelAlignment(Qt::AlignLeft);
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+        parent.addLayout(form);
+        return form;
     }
     void go(Page index)
     {
@@ -566,6 +654,7 @@ class Panel final : public QWidget
         timedState->setVisible(busy || !timedResult.isEmpty());
         cancelTimed->setVisible(busy);
         openTimedFolder->setVisible(!busy && !timedDirectory.isEmpty());
+        timedState->parentWidget()->setVisible(busy || !timedResult.isEmpty() || !timedDirectory.isEmpty());
         tray.setToolTip(busy ? QStringLiteral("简助手\n") + status : QStringLiteral("简助手"));
         recordingUI();
     }
@@ -1103,7 +1192,7 @@ class Panel final : public QWidget
         root->setSpacing(0);
         auto *updateNotice = new QWidget;
         auto *noticeInset = new QHBoxLayout(updateNotice);
-        noticeInset->setContentsMargins(PanelStyle::pageInset, 0, PanelStyle::pageInset, 6);
+        noticeInset->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, 6);
         auto *updateBanner = new QPushButton;
         updateBanner->setObjectName("updateBanner");
         updateBanner->setCursor(Qt::PointingHandCursor);
@@ -1122,144 +1211,87 @@ class Panel final : public QWidget
         updateNotice->hide();
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
-        auto *screenshotArea = page("截图", true);
-        auto *recordingArea = page("录屏", true);
+        auto *screenshotPage = page("截图", true, false);
+        auto *recordingPage = page("录屏", true, false);
+        screenshotPage->addWidget(new WorkspaceBanner("截图", "区域、全屏和滚动截图", Glyph::Screenshot));
+        recordingPage->addWidget(new WorkspaceBanner("录屏", "录制选区或整个屏幕", Glyph::Video));
 
         auto tile = [&](Glyph glyph, const QString &name, const QString &detail, std::function<void()> action,
                         int shortcut = 0) {
             const QString key = shortcut == 1 ? "Ctrl + Alt + A" : shortcut == 2 ? "Ctrl + Alt + R" : "";
-            auto *b = PanelStyle::toolCard(glyph, name, detail, shortcut != 0, key);
+            auto *b = PanelStyle::workspaceAction(glyph, name, detail, key);
             if (shortcut)
                 shortcutTiles.insert(shortcut, b);
             connect(b, &QPushButton::clicked, this, [this, action] { guard(action); });
             return b;
         };
-        constexpr int workspaceColumns = 620;
-        auto *screenshotTools = PanelStyle::adaptiveRow(*screenshotArea, workspaceColumns);
+        constexpr int workspaceColumns = 580;
+        auto *screenshotTools = PanelStyle::adaptiveRow(*screenshotPage, 670);
         screenshotTools->addWidget(
-            tile(Glyph::Screenshot, "区域截图", "拖动框选，可标注或定时截图", [this] { capture(false, false); }, 1), 5);
-        auto *moreScreenshots = new QVBoxLayout;
-        moreScreenshots->setSpacing(PanelStyle::controlGap);
-        screenshotTools->addLayout(moreScreenshots, 4);
-        moreScreenshots->addWidget(tile(Glyph::Fullscreen, "全屏截图", "截取一个或多个显示器", [this] { capture(false, true); }));
-        moreScreenshots->addWidget(tile(Glyph::LongShot, "长截图", "滚动拼接成一张图片", [this] { capture(false, false, true); }));
+            tile(Glyph::Screenshot, "区域截图", "框选、标注或定时", [this] { capture(false, false); }, 1), 1);
+        screenshotTools->addWidget(
+            tile(Glyph::Fullscreen, "全屏截图", "截取显示器画面", [this] { capture(false, true); }), 1);
+        screenshotTools->addWidget(
+            tile(Glyph::LongShot, "长截图", "滚动拼接", [this] { capture(false, false, true); }), 1);
 
-        auto *recordingTools = PanelStyle::adaptiveRow(*recordingArea, workspaceColumns);
-        startArea = tile(Glyph::Video, "区域录制", "框选要录制的画面", [this] { capture(true, false); }, 2);
-        recordingTools->addWidget(startArea, 5);
-        startFull = tile(Glyph::EntireRecord, "全屏录制", "录制一个或多个显示器", [this] { capture(true, true); });
-        recordingTools->addWidget(startFull, 4);
+        auto *recordingTools = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns);
+        startArea = tile(Glyph::Video, "区域录制", "录制框选范围", [this] { capture(true, false); }, 2);
+        startFull = tile(Glyph::EntireRecord, "全屏录制", "录制显示器画面", [this] { capture(true, true); });
+        recordingTools->addWidget(startArea, 1);
+        recordingTools->addWidget(startFull, 1);
 
-        auto addFullScreenScope = [this](QVBoxLayout *settings, const QString &labelText, const char *key,
+        auto addFullScreenScope = [this](QFormLayout &form, const QString &labelText, const char *key,
                                         const QString &accessibleName) {
-            auto *scopeRow = row(settings);
-            auto *label = text(labelText, "workspaceField");
             auto *scope = PanelStyle::choiceBox();
             scope->setAccessibleName(accessibleName);
             scope->setAccessibleDescription("单屏使用鼠标所在的显示器。多屏时，两块屏幕默认全选，三块及以上可选择。");
-            scope->setMinimumWidth(150);
             scope->addItem("鼠标所在屏幕", QString::fromLatin1(singleScreenMode));
             scope->addItem("多个屏幕", QString::fromLatin1(multiScreenMode));
             scope->setCurrentIndex(qMax(0, scope->findData(cfg.value(key))));
             connect(scope, &QComboBox::currentIndexChanged, this, [this, scope, key] {
                 cfg.setValue(key, scope->currentData());
             });
-            label->setBuddy(scope);
-            scopeRow->addWidget(label, 1);
-            scopeRow->addWidget(scope);
+            PanelStyle::addWorkspaceField(form, labelText, *scope);
         };
-        auto *screenshotSettings = PanelStyle::adaptiveRow(*screenshotArea, workspaceColumns);
-        auto *timing = card(screenshotSettings);
-        timing->addWidget(text("定时截图", "cardName"));
-        auto *timingMode = new QVBoxLayout;
-        timing->addLayout(timingMode);
-        timing->addWidget(PanelStyle::sectionDivider());
-        auto *timingDefaults = new QHBoxLayout;
-        timingDefaults->setSpacing(PanelStyle::cardInset);
-        timing->addLayout(timingDefaults);
-        auto *delayDefaults = new QVBoxLayout;
-        auto *burstDefaults = new QVBoxLayout;
-        for (auto *defaults : {delayDefaults, burstDefaults})
-        {
-            defaults->setSpacing(PanelStyle::textGap);
-            timingDefaults->addLayout(defaults, 1);
-        }
-        delayDefaults->addWidget(text("延时截图", "workspaceField"));
-        burstDefaults->addWidget(text("连续截图", "workspaceField"));
-        addTimedScreenshotDefaults(*timingMode, *delayDefaults, *burstDefaults, cfg);
-        delayDefaults->addStretch();
-
-        auto *screenSettings = card(screenshotSettings);
-        screenSettings->addWidget(text("全屏范围", "cardName"));
-        addFullScreenScope(screenSettings, "显示器", fullScreenshotModeKey, "全屏截图范围");
-        screenSettings->addWidget(text("单屏截取鼠标所在的显示器。多屏时，双屏默认全选，三屏及以上可单独选择。"));
+        auto *screenshotSettings = PanelStyle::adaptiveRow(*screenshotPage, workspaceColumns);
+        auto *screenSettings = PanelStyle::workspaceSurface(*screenshotSettings, 1);
+        screenSettings->addWidget(text("截图设置", "cardName"));
+        auto *captureForm = workspaceForm(*screenSettings);
+        addFullScreenScope(*captureForm, "全屏范围", fullScreenshotModeKey, "全屏截图范围");
+        auto *timing = PanelStyle::workspaceSurface(*screenshotSettings, 1);
+        timing->addWidget(text("定时参数", "cardName"));
+        addTimedScreenshotDefaults(*captureForm, *workspaceForm(*timing), cfg);
+        screenSettings->addWidget(text("使用多屏截图时，双屏默认全选，三屏及以上可单独选择。"));
         screenSettings->addStretch();
-        screenshotSettings->setStretch(0, 5);
-        screenshotSettings->setStretch(1, 4);
 
-        auto *timedRow = row(screenshotArea);
+        auto *timedResultPanel = new QWidget;
+        screenshotPage->addWidget(timedResultPanel);
+        auto *timedRow = new QHBoxLayout(timedResultPanel);
+        timedRow->setContentsMargins(0, 0, 0, 0);
+        timedRow->setSpacing(PanelStyle::controlGap);
+        timedResultPanel->hide();
         timedState = text({});
         timedRow->addWidget(timedState, 1);
         cancelTimed = button(timedRow, "取消定时截图", [this] { timedScreenshot.cancel(); });
         openTimedFolder = button(timedRow, "打开本次目录", [this] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(timedDirectory));
         });
-        auto *recordingDetails = PanelStyle::adaptiveRow(*recordingArea, workspaceColumns);
-        auto *files = card(recordingDetails);
-        files->addWidget(text("录制状态", "cardName"));
-        auto *status = new QFrame;
-        status->setObjectName("recordStatusInset");
-        auto *current = new QHBoxLayout(status);
-        current->setContentsMargins(12, 10, 12, 10);
-        current->setSpacing(PanelStyle::controlGap);
-        status->setMinimumHeight(54);
-        recordState->setWordWrap(true);
-        recordState->setTextFormat(Qt::PlainText);
-        recordState->setObjectName("featureName");
-        current->addWidget(recordState, 1);
-        recordClock->setObjectName("recordClock");
-        recordClock->hide();
-        current->addWidget(recordClock);
-        files->addWidget(status);
-
-        auto *recordControls = row(files);
-        pauseRecording = button(recordControls, "暂停录制", [this] { rec.setPaused(!rec.paused()); });
-        stop = button(recordControls, "停止并保存", [this] { rec.stop(); });
-        stop->setProperty("destructive", true);
-        cancelPlanButton = button(recordControls, "取消计划", [this] { clearRecordingPlan("已取消录屏计划"); });
-        recordControls->addStretch();
-        files->addStretch();
-
-        auto *actions = row(files);
-        openLast = button(actions, "播放上次录像", [this] { playRecording(last); });
-        openLast->setIcon(PanelStyle::icon(Glyph::Play));
-        last = cfg.value("last").toString();
-        openLast->setEnabled(QFileInfo(last).isFile());
-        button(actions, "恢复中断录像", [this] { recover(); });
-        actions->addStretch();
-
-        auto *video = card(recordingDetails);
+        auto *recordingDetails = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns);
+        auto *video = PanelStyle::workspaceSurface(*recordingDetails, 1);
         video->addWidget(text("录制设置", "cardName"));
-        auto *format = row(video);
-        auto *labels = new QVBoxLayout;
-        labels->setSpacing(PanelStyle::textGap);
-        auto *resolutionLabel = text("分辨率", "workspaceField");
-        resolutionLabel->setBuddy(resolution);
-        labels->addWidget(resolutionLabel);
-        auto *resolutionHint = text({});
-        labels->addWidget(resolutionHint);
-        format->addLayout(labels, 1);
+        auto *videoForm = workspaceForm(*video);
         resolution->setAccessibleName("录制分辨率");
-        resolution->setMinimumWidth(150);
+        resolution->setProperty("deskAllowTooltip", true);
         for (const auto &option : recordResolutions)
             resolution->addItem(QString::fromUtf8(option.label), QString::fromLatin1(option.key));
+        PanelStyle::addWorkspaceField(*videoForm, "分辨率", *resolution);
         const auto &saved = recordResolution(cfg.value("record/resolution").toString());
         resolution->setCurrentIndex(resolution->findData(QString::fromLatin1(saved.key)));
-        auto describe = [this, resolutionHint] {
+        auto describe = [this] {
             const auto bounds = recordResolution(resolution->currentData().toString()).limit;
             const auto hint = bounds.isEmpty() ? QStringLiteral("按录制区域的实际像素输出")
                 : QStringLiteral("最高 %1 × %2，较小选区保留原尺寸").arg(bounds.width()).arg(bounds.height());
-            resolutionHint->setText(bounds.isEmpty() ? QStringLiteral("按原尺寸录制") : QStringLiteral("超限时等比缩小"));
+            resolution->setToolTip(hint);
             resolution->setAccessibleDescription(hint);
         };
         describe();
@@ -1267,8 +1299,7 @@ class Panel final : public QWidget
             cfg.setValue("record/resolution", resolution->currentData());
             describe();
         });
-        format->addWidget(resolution);
-        addFullScreenScope(video, "全屏录制范围", fullRecordingModeKey, "全屏录制范围");
+        addFullScreenScope(*videoForm, "全屏范围", fullRecordingModeKey, "全屏录制范围");
         video->addWidget(PanelStyle::sectionDivider());
         auto *audio = row(video);
         auto *speakerLabel = text(speaker->accessibleName(), "workspaceField");
@@ -1288,15 +1319,45 @@ class Panel final : public QWidget
         connect(speaker, &QCheckBox::toggled, this, [this](bool x) { cfg.setValue("speaker", x); });
         connect(mic, &QCheckBox::toggled, this, [this](bool x) { cfg.setValue("mic", x); });
         video->addStretch();
-        recordingDetails->setStretch(0, 5);
-        recordingDetails->setStretch(1, 4);
+
+        auto *files = PanelStyle::workspaceSurface(*recordingDetails, 1);
+        files->addWidget(text("录制状态", "cardName"));
+        auto *status = new QFrame;
+        status->setObjectName("recordStatusInset");
+        auto *current = new QHBoxLayout(status);
+        current->setContentsMargins(12, 10, 12, 10);
+        current->setSpacing(PanelStyle::controlGap);
+        status->setMinimumHeight(44);
+        recordState->setWordWrap(true);
+        recordState->setTextFormat(Qt::PlainText);
+        recordState->setObjectName("workspaceField");
+        current->addWidget(recordState, 1);
+        recordClock->setObjectName("recordClock");
+        recordClock->hide();
+        current->addWidget(recordClock);
+        files->addWidget(status);
+
+        auto *recordControls = row(files);
+        pauseRecording = button(recordControls, "暂停录制", [this] { rec.setPaused(!rec.paused()); });
+        stop = button(recordControls, "停止并保存", [this] { rec.stop(); });
+        stop->setProperty("destructive", true);
+        cancelPlanButton = button(recordControls, "取消计划", [this] { clearRecordingPlan("已取消录屏计划"); });
+        recordControls->addStretch();
+
+        auto *actions = row(files);
+        openLast = button(actions, "播放上次录像", [this] { playRecording(last); });
+        openLast->setIcon(PanelStyle::icon(Glyph::Play));
+        last = cfg.value("last").toString();
+        openLast->setEnabled(QFileInfo(last).isFile());
+        button(actions, "恢复中断录像", [this] { recover(); });
+        actions->addStretch();
+        files->addStretch();
 
         QList<QLabel *> folderMarks;
-        for (auto *area : {screenshotArea, recordingArea})
+        for (auto *capturePage : {screenshotPage, recordingPage})
         {
-            area->addStretch();
-            area->addWidget(PanelStyle::sectionDivider());
-            auto *path = row(area);
+            auto *location = PanelStyle::workspaceSurface(*capturePage);
+            auto *path = row(location);
             auto *folderMark = new QLabel;
             folderMark->setFixedSize(20, 20);
             folderMarks.append(folderMark);
@@ -1325,6 +1386,9 @@ class Panel final : public QWidget
                 }
             });
         }
+
+        screenshotPage->addStretch();
+        recordingPage->addStretch();
 
         auto *healthLayout = page("健康助手");
         auto *outer = PanelStyle::adaptiveRow(*healthLayout, 650);
@@ -1428,6 +1492,7 @@ class Panel final : public QWidget
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
                 const QColor normal = PanelStyle::tokens().iconInk;
+                openLast->setIcon(PanelStyle::icon(Glyph::Play, false, normal));
                 for (auto *folderMark : folderMarks)
                     folderMark->setPixmap(PanelStyle::icon(Glyph::Folder, false, normal)
                                               .pixmap(QSize(20, 20), folderMark->devicePixelRatioF()));
@@ -1468,7 +1533,9 @@ class Panel final : public QWidget
             return true;
         }, [this](const QString &text) { tray.showMessage("简助手", text); }, tabs);
         tabs->addWidget(releases);
-        toolbox = new Toolbox(page("工具箱", true), cfg, notifications, this,
+        auto *toolboxPage = page("工具箱", true, false);
+        toolboxPage->addWidget(new WorkspaceBanner("工具箱", "窗口置顶、颜色拾取和闹钟", Glyph::Toolbox));
+        toolbox = new Toolbox(toolboxPage, cfg, notifications, this,
                               [this](Toolbox::Tool tool) { runToolbox(tool); });
         releases->addUpdateSettings(settingsLayout,
             [this, updateNotice, updateBanner, updateMessage, updateLink](const QString &version, bool ready) {

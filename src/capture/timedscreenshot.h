@@ -7,7 +7,7 @@
 
 class QSettings;
 class QThread;
-class QVBoxLayout;
+class QFormLayout;
 struct MonitorTile;
 
 struct TimedScreenshotOptions
@@ -21,8 +21,7 @@ struct TimedScreenshotOptions
 };
 
 TimedScreenshotOptions timedScreenshotDefaults(const QSettings &settings);
-void addTimedScreenshotDefaults(QVBoxLayout &modeLayout, QVBoxLayout &delayLayout,
-                                QVBoxLayout &burstLayout, QSettings &settings);
+void addTimedScreenshotDefaults(QFormLayout &modeForm, QFormLayout &parameters, QSettings &settings);
 
 class TimedScreenshot final : public QObject
 {

@@ -42,24 +42,14 @@ TimedScreenshotOptions timedScreenshotDefaults(const QSettings &settings)
     return options;
 }
 
-void addTimedScreenshotDefaults(QVBoxLayout &modeLayout, QVBoxLayout &delayLayout,
-                                QVBoxLayout &burstLayout, QSettings &settings)
+void addTimedScreenshotDefaults(QFormLayout &modeForm, QFormLayout &parameters, QSettings &settings)
 {
     const auto saved = timedScreenshotDefaults(settings);
-    auto addForm = [](QVBoxLayout &layout) {
-        auto *form = new QFormLayout;
-        form->setContentsMargins(0, 0, 0, 0);
-        form->setSpacing(PanelStyle::controlGap);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        layout.addLayout(form);
-        return form;
-    };
     auto *mode = PanelStyle::choiceBox();
     mode->setAccessibleName("定时截图默认方式");
     mode->addItems({"连续截图", "延时截图"});
     mode->setCurrentIndex(saved.mode);
-    addForm(modeLayout)->addRow("定时截图默认方式", mode);
+    PanelStyle::addWorkspaceField(modeForm, "定时方式", *mode);
     QObject::connect(mode, &QComboBox::currentIndexChanged, mode, [&settings](int index) {
         settings.setValue(modeKey, index);
     });
@@ -72,15 +62,14 @@ void addTimedScreenshotDefaults(QVBoxLayout &modeLayout, QVBoxLayout &delayLayou
         field->setKeyboardTracking(false);
         field->setButtonSymbols(QAbstractSpinBox::NoButtons);
         field->setValue(value);
-        form.addRow(label, field);
+        PanelStyle::addWorkspaceField(form, label, *field);
         QObject::connect(field, &QSpinBox::valueChanged, field, [&settings, setting](int value) {
             settings.setValue(setting.key, value);
         });
     };
-    auto *burst = addForm(burstLayout);
-    addNumber(*burst, "截图间隔", " 秒", intervalSetting, saved.intervalSeconds);
-    addNumber(*burst, "截图次数", " 张", countSetting, saved.count);
-    addNumber(*addForm(delayLayout), "延时时间", " 秒", delaySetting, saved.delaySeconds);
+    addNumber(parameters, "延时时间", " 秒", delaySetting, saved.delaySeconds);
+    addNumber(parameters, "截图间隔", " 秒", intervalSetting, saved.intervalSeconds);
+    addNumber(parameters, "截图次数", " 张", countSetting, saved.count);
 }
 
 struct TimedScreenshot::Delay

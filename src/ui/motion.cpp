@@ -40,7 +40,7 @@ class HoverLayer final : public QWidget
 
     void highlight(QRectF area)
     {
-        if (suppressHoverUntilLeave || host->objectName() == "toolCard" || host->objectName() == "pluginCardTarget")
+        if (suppressHoverUntilLeave)
             return;
         const double target = area.isEmpty() || !host->isEnabled() ? 0. : 1.;
         if (area.isEmpty())
@@ -187,8 +187,7 @@ class HoverLayer final : public QWidget
         {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(host->palette().color(QPalette::Link), 1.5));
-            const int radius = host->objectName() == "toolCard" ? tokens().radiusCard - 2 : 6;
-            p.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), radius, radius);
+            p.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 6, 6);
         }
     }
 };

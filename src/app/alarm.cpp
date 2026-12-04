@@ -1,7 +1,6 @@
 #include "alarm.h"
 #include "ui/panelstyle.h"
 #include <QAccessible>
-#include <QtMath>
 #include <algorithm>
 #include <array>
 #include <windows.h>
@@ -62,58 +61,6 @@ QPushButton *action(const QString &text)
     button->setCursor(Qt::PointingHandCursor);
     return button;
 }
-
-class AlarmDial final : public QWidget
-{
-    QTime time;
-
-  public:
-    AlarmDial() { setFixedSize(64, 64); }
-
-    void setTime(const QTime &value)
-    {
-        if (time != value)
-        {
-            time = value;
-            update();
-        }
-    }
-
-  protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        const auto &theme = PanelStyle::tokens();
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.translate(width() / 2.0, height() / 2.0);
-        painter.scale(width() / 68.0, height() / 68.0);
-        painter.setPen(QPen(theme.divider, 1));
-        painter.setBrush(theme.surface);
-        painter.drawEllipse(QPointF(), 32, 32);
-        for (int mark = 0; mark < 12; ++mark)
-        {
-            const bool major = mark % 3 == 0;
-            const auto angle = qDegreesToRadians(mark * 30.0);
-            const QPointF direction(qSin(angle), -qCos(angle));
-            painter.setPen(QPen(major ? theme.link : theme.placeholder,
-                                major ? 1.6 : 1.2, Qt::SolidLine, Qt::RoundCap));
-            painter.drawLine(direction * (major ? 23 : 26), direction * 28);
-        }
-        if (time.isValid())
-        {
-            const auto hand = [&painter](qreal angle, qreal length, const QColor &color, qreal width) {
-                const auto radians = qDegreesToRadians(angle);
-                painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap));
-                painter.drawLine(QPointF(), QPointF(qSin(radians), -qCos(radians)) * length);
-            };
-            hand((time.hour() % 12 + time.minute() / 60.0) * 30, 13, theme.text, 2.7);
-            hand(time.minute() * 6.0 + time.second() / 10.0, 20, theme.link, 2.0);
-        }
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(time.isValid() ? theme.link : theme.placeholder);
-        painter.drawEllipse(QPointF(), 2.4, 2.4);
-    }
-};
 
 class DurationPart final : public QSpinBox
 {
@@ -389,7 +336,6 @@ struct AlarmPanel::State
     ReminderTitle *nextTitle = new ReminderTitle("cardName");
     QLabel *nextTime = label({}, "alarmDigits");
     QLabel *nextDetail = label({}, "muted");
-    AlarmDial *dial = new AlarmDial;
     QPushButton *addButton = action("添加提醒");
     QPushButton *cancelNext = cancelAction();
     ReminderList *queue = new ReminderList;
@@ -398,16 +344,22 @@ struct AlarmPanel::State
 
     State(AlarmPanel &panel, QVBoxLayout &page, QSettings &storage) : owner(panel), settings(storage)
     {
-        auto *surface = PanelStyle::surfaceCard();
-        auto *layout = new QVBoxLayout(surface);
-        layout->setContentsMargins(16, 16, 16, 16);
-        layout->setSpacing(PanelStyle::controlGap);
-        page.addWidget(surface);
-        auto *row = PanelStyle::adaptiveRow(*layout, 588, PanelStyle::pageInset);
-        auto *composer = new QVBoxLayout;
-        composer->setSpacing(PanelStyle::controlGap);
-        row->addLayout(composer, 6);
-        buildComposer(*composer);
+        auto *layout = PanelStyle::workspaceSurface(page);
+        auto *heading = new QHBoxLayout;
+        heading->setSpacing(PanelStyle::controlGap);
+        icon->setFixedSize(24, 24);
+        heading->addWidget(icon);
+        heading->addWidget(label("闹钟", "section"), 1);
+        layout->addLayout(heading);
+        layout->addWidget(PanelStyle::sectionDivider());
+
+        auto *row = PanelStyle::adaptiveRow(*layout, 580, PanelStyle::pageInset);
+        auto *composer = new QFrame;
+        auto *form = new QVBoxLayout(composer);
+        form->setContentsMargins(0, 0, 0, 0);
+        form->setSpacing(PanelStyle::controlGap);
+        row->addWidget(composer, 6);
+        buildComposer(*form);
 
         auto *queuePanel = new QFrame;
         queuePanel->setObjectName("alarmQueue");
@@ -434,28 +386,13 @@ struct AlarmPanel::State
 
     void buildComposer(QVBoxLayout &layout)
     {
-        auto *heading = new QHBoxLayout;
-        heading->setSpacing(PanelStyle::controlGap);
-        icon->setFixedSize(24, 24);
-        heading->addWidget(icon);
-        heading->addWidget(label("闹钟", "cardName"), 1);
-        layout.addLayout(heading);
-
         mode->setObjectName("alarmMode");
         mode->setAccessibleName("提醒方式");
-        mode->setProperty("accentSelected", true);
-        mode->setExpanding(true);
         mode->setUsesScrollButtons(false);
-        mode->setIconSize({16, 16});
         mode->setCursor(Qt::PointingHandCursor);
         mode->addTab("倒计时");
         mode->addTab("指定时间");
-        auto *modeTrack = new QFrame;
-        modeTrack->setObjectName("alarmModeTrack");
-        auto *modeLayout = new QHBoxLayout(modeTrack);
-        modeLayout->setContentsMargins(4, 4, 4, 4);
-        modeLayout->addWidget(mode);
-        layout.addWidget(modeTrack);
+        layout.addWidget(mode, 0, Qt::AlignLeft);
 
         auto *countdownFields = new QWidget;
         auto *fields = new QGridLayout(countdownFields);
@@ -471,10 +408,10 @@ struct AlarmPanel::State
             part->setKeyboardTracking(false);
             part->setProperty("alarmPart", true);
             part->setAccessibleName(units[i]);
-            part->setMinimumHeight(40);
+            part->setMinimumHeight(36);
             part->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            fields->addWidget(part, 0, i);
-            fields->addWidget(label(units[i], "muted"), 1, i, Qt::AlignHCenter);
+            fields->addWidget(label(units[i], "muted"), 0, i, Qt::AlignHCenter);
+            fields->addWidget(part, 1, i);
             fields->setColumnStretch(i, 1);
             parts[i] = part;
         }
@@ -483,6 +420,7 @@ struct AlarmPanel::State
         for (int minutes : {5, 15, 30})
         {
             auto *preset = action(QStringLiteral("%1 分钟").arg(minutes));
+            preset->setObjectName("alarmPreset");
             presets->addWidget(preset);
             QObject::connect(preset, &QPushButton::clicked, &owner, [this, minutes] { setDuration(minutes); });
         }
@@ -504,6 +442,7 @@ struct AlarmPanel::State
         dateLayout->addWidget(scheduled);
         dateLayout->addStretch();
         auto *editor = new QStackedWidget;
+        editor->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         editor->addWidget(countdownFields);
         editor->addWidget(dateFields);
         layout.addWidget(editor);
@@ -511,7 +450,7 @@ struct AlarmPanel::State
         title->setPlaceholderText("例如：休息一下");
         title->setAccessibleName("提醒名称，可选");
         title->setMaxLength(48);
-        title->setMinimumHeight(36);
+        title->setMinimumHeight(34);
         layout.addWidget(label("提醒名称（可选）", "muted"));
         layout.addWidget(title);
 
@@ -528,7 +467,6 @@ struct AlarmPanel::State
 
         QObject::connect(mode, &QTabBar::currentChanged, &owner, [this, editor](int index) {
             editor->setCurrentIndex(index);
-            refreshModeIcons();
             if (index == 1 && scheduled->dateTime() <= QDateTime::currentDateTime())
                 scheduled->setDateTime(defaultTime());
             feedback->hide();
@@ -543,12 +481,13 @@ struct AlarmPanel::State
         heading->addWidget(label("待提醒", "workspaceField"), 1);
         heading->addWidget(count);
         layout.addLayout(heading);
+        layout.addWidget(PanelStyle::sectionDivider());
 
         auto *empty = new QVBoxLayout(emptyQueue);
         empty->setContentsMargins(0, 8, 0, 8);
         empty->setSpacing(PanelStyle::controlGap);
         empty->addStretch();
-        emptyIcon->setFixedSize(28, 28);
+        emptyIcon->setFixedSize(24, 24);
         empty->addWidget(emptyIcon, 0, Qt::AlignHCenter);
         empty->addWidget(label("暂无待提醒", "muted"), 0, Qt::AlignHCenter);
         empty->addStretch();
@@ -562,17 +501,10 @@ struct AlarmPanel::State
         top->addWidget(label("下一项", "alarmKicker"), 1);
         top->addWidget(cancelNext);
         feature->addLayout(top);
-        auto *summary = new QHBoxLayout;
-        summary->setSpacing(12);
-        auto *information = new QVBoxLayout;
-        information->setSpacing(2);
         nextTime->setWordWrap(false);
-        information->addWidget(nextTime);
-        information->addWidget(nextTitle);
-        information->addWidget(nextDetail);
-        summary->addLayout(information, 1);
-        summary->addWidget(dial, 0, Qt::AlignVCenter);
-        feature->addLayout(summary);
+        feature->addWidget(nextTime);
+        feature->addWidget(nextTitle);
+        feature->addWidget(nextDetail);
         layout.addWidget(nextCard);
         layout.addWidget(queue);
         layout.addStretch();
@@ -705,7 +637,6 @@ struct AlarmPanel::State
             cancelNext->setAccessibleName("取消提醒 " + next.title);
             cancelNext->setProperty("reminderId", next.id);
             cancelButtons.append(cancelNext);
-            dial->setTime(next.due.toLocalTime().time());
             refreshNext(QDateTime::currentDateTimeUtc());
             if (!timer.isActive())
                 timer.start();
@@ -772,22 +703,12 @@ struct AlarmPanel::State
             QApplication::beep();
     }
 
-    void refreshModeIcons()
-    {
-        const auto &theme = PanelStyle::tokens();
-        const auto ink = [this, &theme](int tab) { return tab == mode->currentIndex() ? theme.accentInk : theme.iconInk; };
-        mode->setTabIcon(0, PanelStyle::icon(PanelStyle::Glyph::Timer, false, ink(0)));
-        mode->setTabIcon(1, PanelStyle::icon(PanelStyle::Glyph::Calendar, false, ink(1)));
-    }
-
     void refreshTheme()
     {
-        refreshModeIcons();
         icon->setPixmap(PanelStyle::icon(PanelStyle::Glyph::Alarm, false, PanelStyle::tokens().link)
                             .pixmap(icon->size(), icon->devicePixelRatioF()));
         emptyIcon->setPixmap(PanelStyle::icon(PanelStyle::Glyph::Alarm, false, PanelStyle::tokens().placeholder)
                                  .pixmap(emptyIcon->size(), emptyIcon->devicePixelRatioF()));
-        dial->update();
         if (alert)
             alert->refreshTheme();
     }

@@ -128,7 +128,6 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.bannerFrom = dark ? QColor("#202744") : QColor("#f2f4ff");
         t.bannerMid = dark ? rgba("#202744", 238) : rgba("#eef2ff", 239);
         t.bannerTo = dark ? rgba("#263157", 126) : rgba("#e4ebff", 27);
-        t.bannerBorder = dark ? QColor("#4b567d") : QColor("#e6ebfa");
         t.bannerMarkA = t.link;
         t.bannerMarkB = QColor("#b49df6");
         t.frameTop = dark ? QColor("#252d50") : QColor("#f8faff");
@@ -188,7 +187,6 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.bannerFrom = QColor("#0b1124");
         t.bannerMid = rgba("#0b1428", 235);
         t.bannerTo = rgba("#0b1428", soft ? 110 : 10);
-        t.bannerBorder = QColor("#496685");
         t.bannerMarkA = t.link;
         t.bannerMarkB = QColor("#b49df6");
         t.frameTop = QColor("#111c30");
@@ -248,7 +246,6 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.bannerFrom = dark ? QColor("#1c1d20") : QColor("#f8f5ee");
         t.bannerMid = dark ? rgba("#1c1d20", 238) : rgba("#f6f0e4", 239);
         t.bannerTo = dark ? rgba("#28262a", 120) : rgba("#f0e8d6", 40);
-        t.bannerBorder = dark ? QColor("#3a3c40") : QColor("#ece6da");
         t.bannerMarkA = t.link;
         t.bannerMarkB = QColor("#d8c08a");
         t.frameTop = dark ? QColor("#232528") : QColor("#fbfaf7");
@@ -306,7 +303,6 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.bannerFrom = dark ? QColor("#241a16") : QColor("#fff6f0");
         t.bannerMid = dark ? rgba("#241a16", 238) : rgba("#ffeee4", 239);
         t.bannerTo = dark ? rgba("#3a2820", 120) : rgba("#ffe4d6", 40);
-        t.bannerBorder = dark ? QColor("#4a3a33") : QColor("#f7e2d8");
         t.bannerMarkA = t.link;
         t.bannerMarkB = QColor("#ffc98a");
         t.frameTop = dark ? QColor("#2c221e") : QColor("#fffaf6");
@@ -365,7 +361,6 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.bannerFrom = dark ? QColor("#172947") : QColor("#162b50");
         t.bannerMid = dark ? rgba("#172947", 238) : rgba("#1c365f", 239);
         t.bannerTo = dark ? QColor("#284878") : QColor("#31538b");
-        t.bannerBorder = dark ? QColor("#394d70") : QColor("#253f6d");
         t.bannerMarkA = QColor("#f5f8ff");
         t.bannerMarkB = QColor("#84d8f5");
         t.frameTop = dark ? QColor("#1e2633") : QColor("#fbfcfe");
@@ -408,6 +403,11 @@ ThemeTokens &mutableTokens()
     return current;
 }
 } // namespace
+
+QColor cardFill(const ThemeTokens &theme, bool dark)
+{
+    return dark ? mixColor(theme.alternateBase, theme.text, .06) : theme.surface;
+}
 
 const ThemeTokens &tokens()
 {
@@ -921,6 +921,29 @@ QFrame *surfaceCard()
     return frame;
 }
 
+QVBoxLayout *workspaceSurface(QBoxLayout &parent, int stretch)
+{
+    auto *surface = surfaceCard();
+    surface->setObjectName("workspaceSurface");
+    parent.addWidget(surface, stretch);
+    auto *layout = new QVBoxLayout(surface);
+    layout->setContentsMargins(workspaceInset, workspaceInset, workspaceInset, workspaceInset);
+    layout->setSpacing(cardGap);
+    return layout;
+}
+
+void addWorkspaceField(QFormLayout &form, const QString &name, QWidget &field)
+{
+    auto *label = new QLabel(name);
+    label->setBuddy(&field);
+    auto *controls = new QHBoxLayout;
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->addStretch();
+    field.setMinimumWidth(168);
+    controls->addWidget(&field);
+    form.addRow(label, controls);
+}
+
 QFrame *sectionDivider()
 {
     auto *divider = new QFrame;
@@ -1048,144 +1071,74 @@ bool confirm(QWidget *parent, const QString &title, const QString &text, const Q
     box.exec();
     return box.clickedButton() == accept;
 }
-class CaptureAreaDiagram final : public QWidget
-{
-    const bool recording;
-
-  public:
-    explicit CaptureAreaDiagram(bool recording) : recording(recording)
-    {
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        setMinimumWidth(112);
-        setMaximumWidth(240);
-    }
-
-  protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        const auto &t = tokens();
-        const QColor ink = isEnabled() ? t.link : t.controlDisabledInk;
-        const QColor signal = isEnabled() ? t.recording : ink;
-        const qreal scale = qMin(width() / 184., height() / 102.);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.translate(width() / 2., height() / 2.);
-        painter.scale(scale, scale);
-
-        const QRectF screen(-84, -43, 168, 86);
-        painter.setPen(QPen(mixColor(t.base, ink, .35), 1));
-        painter.setBrush(mixColor(t.base, ink, darkTheme() ? .14 : .06));
-        painter.drawRoundedRect(screen, 8, 8);
-        painter.drawLine(QPointF(-83, -28), QPointF(83, -28));
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(mixColor(t.base, ink, .55));
-        for (int x : {-74, -67, -60})
-            painter.drawEllipse(QPointF(x, -35), 1.3, 1.3);
-
-        const QRectF selection(-52, -18, 104, 48);
-        painter.setPen(QPen(mixColor(t.base, ink, .55), 1, Qt::DashLine));
-        painter.setBrush(mixColor(t.base, ink, .12));
-        painter.drawRoundedRect(selection, 3, 3);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(ink);
-        for (const auto &corner : {selection.topLeft(), selection.topRight(),
-                                   selection.bottomLeft(), selection.bottomRight()})
-            painter.drawRoundedRect(QRectF(corner - QPointF(2.5, 2.5), QSizeF(5, 5)), 1, 1);
-
-        if (recording)
-        {
-            painter.setPen(QPen(signal, 1.6, Qt::SolidLine, Qt::RoundCap));
-            const QList<int> levels{3, 7, 4, 11, 7, 3, 8, 5, 3};
-            for (int i = 0; i < levels.size(); ++i)
-            {
-                const int x = -24 + i * 6;
-                painter.drawLine(QPointF(x, 6 - levels[i]), QPointF(x, 6 + levels[i]));
-            }
-        }
-        else
-        {
-            const QPen line(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-            painter.setPen(line);
-            painter.setBrush(Qt::NoBrush);
-            painter.drawPolyline(QPolygonF{{-37, 19}, {-17, 0}, {-4, 11}, {11, -5}, {36, 19}});
-            painter.drawEllipse(QPointF(-32, -5), 3.5, 3.5);
-        }
-    }
-};
-
-class ToolCardIcon final : public QLabel
+class WorkspaceActionIcon final : public QLabel
 {
     const Glyph glyph;
-    const bool tile;
 
     void refresh()
     {
-        const auto &t = tokens();
-        const bool recording = glyph == Glyph::Video || glyph == Glyph::EntireRecord || glyph == Glyph::RegionRecord;
-        const QColor ink = recording ? t.chart[2] : glyph == Glyph::Pipette ? t.chart[0] : t.link;
-        const auto artwork = !tile ? icon(glyph, false, t.iconInk) : theme() == Theme::Jigui ? icon(glyph, true) :
-            icon(glyph, true, darkTheme() ? ink.lighter(115) : ink.darker(114), mixColor(t.base, ink, darkTheme() ? .20 : .12));
-        setPixmap(artwork.pixmap(size(), devicePixelRatioF()));
+        setPixmap(icon(glyph, false, isEnabled() ? tokens().link : tokens().controlDisabledInk)
+                      .pixmap(size(), devicePixelRatioF()));
     }
 
   protected:
     void changeEvent(QEvent *event) override
     {
         QLabel::changeEvent(event);
-        if (event->type() == QEvent::PaletteChange)
+        if (event->type() == QEvent::PaletteChange || event->type() == QEvent::EnabledChange)
             refresh();
     }
 
   public:
-    ToolCardIcon(Glyph glyph, int extent, bool tile = true) : glyph(glyph), tile(tile)
+    explicit WorkspaceActionIcon(Glyph glyph) : glyph(glyph)
     {
-        setFixedSize(extent, extent);
+        setFixedSize(22, 22);
         refresh();
     }
 };
 
-QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut)
+QPushButton *workspaceAction(Glyph glyph, const QString &name, const QString &detail, const QString &shortcut)
 {
     auto *button = new QPushButton;
-    button->setObjectName("toolCard");
+    button->setObjectName("workspaceAction");
+    button->setProperty("deskHoverDelegated", true);
     button->setGraphicsEffect(new CardShadow(button));
     button->setAccessibleName(name);
     button->setAccessibleDescription(detail);
     button->setCursor(Qt::PointingHandCursor);
-    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    button->setProperty("primaryCapture", prominent);
-    auto *line = new QHBoxLayout(button);
-    line->setContentsMargins(cardInset, 8, cardInset, 8);
-    line->setSpacing(cardGap);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    button->setProperty("primaryAction", !shortcut.isEmpty());
 
-    auto *title = new QLabel(name);
-    title->setObjectName(prominent ? "featureName" : "cardName");
-    auto *caption = new QLabel(detail);
-    caption->setObjectName("muted");
-    caption->setWordWrap(true);
+    auto *line = new QHBoxLayout(button);
+    line->setContentsMargins(cardGap, controlGap, cardGap, controlGap);
+    line->setSpacing(cardGap);
+    line->addWidget(new WorkspaceActionIcon(glyph));
+
     auto *words = new QVBoxLayout;
     words->setSpacing(textGap);
     words->setAlignment(Qt::AlignVCenter);
-    words->addWidget(title);
-    words->addWidget(caption);
+    line->addLayout(words, 1);
 
-    if (prominent)
+    auto *titleRow = new QHBoxLayout;
+    titleRow->setSpacing(controlGap);
+    auto *title = new QLabel(name);
+    title->setObjectName("workspaceActionTitle");
+    titleRow->addWidget(title);
+    if (!shortcut.isEmpty())
     {
         auto *key = new QLabel(shortcut);
         key->setObjectName("keycap");
-        words->addSpacing(textGap);
-        words->addWidget(key, 0, Qt::AlignLeft);
-        line->addLayout(words, 1);
-        line->addWidget(new CaptureAreaDiagram(glyph == Glyph::Video), 1);
+        titleRow->addWidget(key);
     }
-    else
-    {
-        line->addWidget(new ToolCardIcon(glyph, 28));
-        line->addLayout(words, 1);
-        line->addWidget(new ToolCardIcon(Glyph::Next, 16, false));
-    }
-    for (auto *w : button->findChildren<QWidget *>())
-        w->setAttribute(Qt::WA_TransparentForMouseEvents);
+    titleRow->addStretch();
+    words->addLayout(titleRow);
+    auto *caption = new QLabel(detail);
+    caption->setObjectName("muted");
+    caption->setWordWrap(true);
+    words->addWidget(caption);
+
+    for (auto *child : button->findChildren<QWidget *>())
+        child->setAttribute(Qt::WA_TransparentForMouseEvents);
     return button;
 }
 class Switch final : public QCheckBox
@@ -1666,6 +1619,7 @@ QString themedStylesheet()
 {
     const ThemeTokens &t = tokens();
     const bool dark = darkTheme();
+    const QColor surface = cardFill(t, dark);
     QString style = QStringLiteral(R"(
 QWidget#panel{color:{{text}};background:transparent;border:0;}
 QFrame#sidebar{background:{{sidebar}};border-right:1px solid {{sidebarBorder}};border-bottom-left-radius:16px;}
@@ -1676,28 +1630,36 @@ QLabel#appTitle{font-size:15px;font-weight:600;}
 QLabel#section,QLabel#cardName,QLabel#ocrStatus{font-size:16px;font-weight:600;}
 QLabel#featureName{font-size:20px;font-weight:600;}
 QLabel#pageTitle{font-size:26px;font-weight:700;}
-QLabel#workspaceHeading{font-size:28px;font-weight:700;}
+QLabel#workspaceActionTitle{font-size:15px;font-weight:600;}
+QLabel#workspaceHeading{font-size:26px;font-weight:700;color:{{captureHeading}};}
+QLabel#workspaceCaption{font-size:13px;color:{{captureCaption}};}
+QFrame#workspaceSurface,QFrame#whiteCard,QFrame#pluginItem{
+    background:{{cardFill}};border:0;border-radius:{{rCard}};
+}
 QLabel#workspaceField{font-size:14px;font-weight:600;}
 QLabel#recordClock{font-family:"Consolas";font-size:19px;font-weight:600;}
-QFrame#recordStatusInset,QFrame#alarmQueue{background:{{emptySurface}};border:0;border-radius:{{rControl}};}
+QFrame#recordStatusInset,QFrame#alarmQueue{background:{{workspaceInset}};border:0;border-radius:{{rControl}};}
 QWidget[deskWorkspace="true"] QPushButton:focus{border:1px solid {{link}};}
 QLabel#muted,QLabel#pathLabel{font-size:13px;color:{{placeholder}};}
-QFrame#pinnedWindowRow{background:{{surface}};border:1px solid {{divider}};border-radius:{{rControl}};}
+QFrame#pinnedWindowRow{background:transparent;border:0;}
 QToolButton#unpinWindow{background:transparent;border:1px solid transparent;border-radius:6px;padding:0;}
 QToolButton#unpinWindow:hover,QToolButton#unpinWindow:pressed{background:{{controlHover}};}
 QToolButton#unpinWindow:focus{border-color:{{link}};}
 QFrame#alarmNext{background:transparent;border:0;}
-QFrame#alarmRow{background:{{emptySurface}};border-radius:{{rControl}};}
-QLabel#alarmCount{color:{{text}};background:{{control}};border-radius:{{rControl}};font-size:12px;padding:4px 8px;}
+QFrame#alarmRow{background:{{emptySurface}};border:0;border-radius:{{rControl}};}
+QWidget[deskWorkspace="true"] QFrame#alarmRow{background:transparent;}
+QLabel#alarmCount{color:{{placeholder}};font-size:13px;}
+QPushButton#alarmPreset{font-size:13px;background:{{workspaceInset}};padding:4px 10px;}
+QPushButton#alarmPreset:hover{background:{{controlHover}};}
 QLabel#alarmKicker{color:{{link}};font-size:13px;font-weight:600;}
-QLabel#alarmDigits{font-family:"Consolas";font-size:34px;font-weight:600;}
+QLabel#alarmDigits{font-family:"Consolas";font-size:26px;font-weight:600;}
 QLabel#alarmRowName{font-size:14px;font-weight:600;}
 QLabel#alarmArrivalName{font-size:16px;font-weight:600;}
 QLabel#alarmError{color:{{dangerInk}};}
 QPushButton#alarmCancel{background:transparent;padding:4px 9px;min-height:24px;font-size:13px;}
 QPushButton#alarmCancel:hover{background:{{controlHover}};}
 QPushButton#alarmCancel:pressed{background:{{controlPressed}};}
-QSpinBox[alarmPart="true"]{font-family:"Consolas";font-size:23px;font-weight:600;padding:3px 28px 3px 6px;}
+QSpinBox[alarmPart="true"]{font-family:"Consolas";font-size:19px;font-weight:600;padding:3px 28px 3px 6px;}
 QSpinBox[alarmPart="true"]::up-button,QSpinBox[alarmPart="true"]::down-button{
     subcontrol-origin:border;width:23px;background:{{control}};border-left:1px solid {{divider}};
 }
@@ -1707,11 +1669,10 @@ QSpinBox[alarmPart="true"]::up-button:hover,QSpinBox[alarmPart="true"]::down-but
 QSpinBox[alarmPart="true"]::up-button:pressed,QSpinBox[alarmPart="true"]::down-button:pressed{background:{{controlPressed}};}
 QSpinBox[alarmPart="true"]::up-arrow,QSpinBox[alarmPart="true"]::down-arrow{image:none;width:0px;height:0px;}
 QPushButton[toolboxAction="true"]{min-height:28px;}
-QFrame#alarmModeTrack{background:{{surface}};border:1px solid {{border}};border-radius:{{rCard}};}
-QTabBar#alarmMode::tab{background:transparent;color:{{text}};border:1px solid transparent;border-radius:{{rControl}};
-    min-height:38px;min-width:96px;padding:0 12px;font-size:15px;font-weight:600;}
+QTabBar#alarmMode::tab{background:transparent;color:{{placeholder}};border:0;border-radius:{{rControl}};
+    min-height:32px;min-width:76px;padding:0 12px;font-size:14px;font-weight:600;}
 QTabBar#alarmMode::tab:!selected:hover{background:{{controlHover}};}
-QTabBar#alarmMode::tab:selected{background:{{accentGradient}};color:{{accentInk}};}
+QTabBar#alarmMode::tab:selected{background:{{accentChip}};color:{{text}};}
 QLabel#metricDetail{font-size:12px;color:{{placeholder}};}
 QLabel#keycap{font-family:"Consolas";font-size:12px;color:{{keycapInk}};background:{{keycapSurface}};border:1px solid {{keycapBorder}};border-radius:{{rChip}};padding:3px 7px;}
 QLabel#metricValue{font-family:"Segoe UI";font-size:34px;font-weight:600;}
@@ -1731,14 +1692,15 @@ QToolButton#pluginIcon:hover,QToolButton#pluginIcon:pressed,
 QPushButton#pluginDetail:enabled:hover,QPushButton#pluginDetail:enabled:pressed,
 QPushButton#updateBanner:hover,QPushButton#updateBanner:pressed{background:{{controlHover}};}
 QLineEdit#pluginSearch,QPushButton#pluginReload{padding:6px 12px;min-height:26px;max-height:26px;}
-QPushButton#pluginCardTarget{background:transparent;border-radius:{{rCard}};padding:0;}
-QPushButton#pluginCardTarget:enabled:pressed{background:{{controlPressed}};}
+QPushButton#pluginCardTarget{background:transparent;border:0;border-radius:{{rCard}};padding:0;}
+QPushButton#pluginCardTarget:focus{background:{{cardFocus}};}
+QPushButton#pluginCardTarget:enabled:pressed{background:{{cardPressed}};}
 QPushButton#pluginDetail{padding:4px 8px;min-height:28px;max-height:28px;}
 QPushButton#pluginDetail:enabled{color:{{link}};}
-QFrame#pluginDrawer{background:{{window}};border:1px solid {{border}};border-radius:14px;}
+QFrame#pluginDrawer{background:{{window}};border:0;border-radius:{{rCard}};}
 QFrame#pluginDrawer QPushButton{min-height:28px;}
 QPushButton#pluginDrawerScrim,QPushButton#pluginDrawerScrim:hover,QPushButton#pluginDrawerScrim:pressed{background:{{scrim}};border:0;border-radius:12px;}
-QFrame#updateStatusPanel,QPushButton#updateBanner{background:{{control}};border:1px solid {{border}};border-radius:{{rControl}};}
+QFrame#updateStatusPanel,QPushButton#updateBanner{background:{{control}};border:0;border-radius:{{rControl}};}
 QLabel#updateStatus,QLabel#updatePercent,QLabel#updateBannerText{font-size:14px;color:{{text}};}
 QLabel#updateBannerAction{font-size:14px;font-weight:600;color:{{link}};}
 QLabel#updateWarning{background:{{warnSurface}};color:{{warnInk}};border:1px solid {{warnBorder}};border-radius:{{rControl}};padding:8px 12px;font-size:13px;}
@@ -1748,18 +1710,20 @@ QProgressBar#updateProgress{background:{{divider}};border:0;border-radius:3px;}
 QProgressBar#updateProgress::chunk,QSlider::sub-page:horizontal{background:{{highlight}};}
 QSlider::groove:horizontal{height:4px;background:{{divider}};border-radius:2px;}
 QSlider::handle:horizontal{background:{{knob}};border:2px solid {{highlight}};width:11px;margin:-5px 0;border-radius:7px;}
-QPushButton#toolCard{padding:0;border:1px solid {{border}};background:{{surface}};border-radius:{{rCard}};min-height:56px;}
-QPushButton#toolCard[primaryCapture="true"]{min-height:124px;background:{{capturePrimary}};border-color:{{captureBorder}};}
-QPushButton#toolCard:enabled:hover{background:{{controlHover}};border-color:{{captureBorder}};}
-QPushButton#toolCard[primaryCapture="true"]:enabled:hover{background:{{captureHover}};}
-QPushButton#toolCard:enabled:pressed,QPushButton#toolCard[primaryCapture="true"]:enabled:pressed{background:{{controlPressed}};}
-QWidget[deskWorkspace="true"] QPushButton#toolCard:focus{border:2px solid {{link}};}
-QPushButton#toolCard:disabled,QPushButton#toolCard[primaryCapture="true"]:disabled{background:{{surface}};border-color:{{border}};}
-QPushButton#toolCard QLabel:disabled{color:{{disabledInk}};}
+QPushButton#workspaceAction{padding:0;min-height:64px;background:{{cardFill}};border:0;border-radius:{{rCard}};}
+QPushButton#workspaceAction[primaryAction="true"]{background:{{primaryCard}};}
+QPushButton#workspaceAction:enabled:hover{background:{{cardHover}};}
+QPushButton#workspaceAction[primaryAction="true"]:enabled:hover{background:{{primaryCardHover}};}
+QPushButton#workspaceAction:enabled:pressed,QPushButton#workspaceAction[primaryAction="true"]:enabled:pressed{background:{{cardPressed}};}
+QWidget[deskWorkspace="true"] QPushButton#workspaceAction:focus,
+QWidget[deskWorkspace="true"] QPushButton#workspaceAction[primaryAction="true"]:focus{background:{{cardFocus}};border:0;}
+QPushButton#workspaceAction:disabled,QPushButton#workspaceAction[primaryAction="true"]:disabled{background:{{cardDisabled}};}
+QPushButton#workspaceAction QLabel#muted,QPushButton#workspaceAction QLabel#keycap{color:{{cardCaption}};}
+QPushButton#workspaceAction QLabel:disabled{color:{{disabledInk}};}
+QPushButton#workspaceAction QLabel#keycap{background:{{workspaceInset}};border:0;font-size:11px;padding:2px 5px;}
 QToolButton#folderShortcut,QToolButton#lockWindow,QToolButton#windowControl,QToolButton#closeWindow{border-radius:6px;}
 QToolButton#folderShortcut:pressed,QToolButton#lockWindow:pressed,QToolButton#windowControl:pressed{background:{{controlPressed}};}
 QToolButton#closeWindow:pressed{background:{{closePressed}};}
-QFrame#whiteCard,QFrame#pluginItem{background:{{surface}};border:1px solid {{border}};border-radius:{{rCard}};}
 QToolButton#level{color:{{placeholder}};background:{{control}};border-radius:7px;padding:4px 0;font-size:12px;}
 QToolButton#level:checked{background:{{controlHover}};color:{{link}};font-weight:700;}
 QScrollArea{border:0;background:transparent;}
@@ -1793,9 +1757,19 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
     const QHash<QString, QString> map{
         {QStringLiteral("{{text}}"), cssColor(t.text)},
         {QStringLiteral("{{placeholder}}"), cssColor(t.placeholder)},
-        {QStringLiteral("{{capturePrimary}}"), cssColor(mixColor(t.base, t.link, dark ? .15 : .08))},
-        {QStringLiteral("{{captureHover}}"), cssColor(mixColor(t.base, t.link, dark ? .23 : .13))},
-        {QStringLiteral("{{captureBorder}}"), cssColor(mixColor(t.base, t.link, dark ? .43 : .30))},
+        {QStringLiteral("{{captureHeading}}"), cssColor(theme() == Theme::Classic ? t.bannerMarkA : t.text)},
+        {QStringLiteral("{{captureCaption}}"), cssColor(theme() == Theme::Classic ?
+            mixColor(t.bannerMarkA, t.bannerMarkB, .4) : t.placeholder)},
+        {QStringLiteral("{{cardFill}}"), cssColor(surface)},
+        {QStringLiteral("{{cardCaption}}"), cssColor(mixColor(t.text, t.placeholder, .55))},
+        {QStringLiteral("{{cardHover}}"), cssColor(mixColor(surface, t.link, dark ? .055 : .045))},
+        {QStringLiteral("{{primaryCard}}"), cssColor(mixColor(surface, t.link, dark ? .065 : .035))},
+        {QStringLiteral("{{primaryCardHover}}"), cssColor(mixColor(surface, t.link, dark ? .11 : .075))},
+        {QStringLiteral("{{cardPressed}}"), cssColor(mixColor(surface, t.link, dark ? .15 : .11))},
+        {QStringLiteral("{{cardFocus}}"), cssColor(mixColor(surface, t.link, dark ? .23 : .16))},
+        {QStringLiteral("{{cardDisabled}}"), cssColor(mixColor(surface, t.window, .35))},
+        {QStringLiteral("{{workspaceInset}}"), cssColor(mixColor(t.window, t.alternateBase, dark ? .52 : .78))},
+        {QStringLiteral("{{accentChip}}"), cssColor(t.midlight)},
         {QStringLiteral("{{window}}"), cssColor(t.window)},
         {QStringLiteral("{{base}}"), cssColor(t.base)},
         {QStringLiteral("{{control}}"), cssColor(t.control)},
@@ -1805,7 +1779,6 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
         {QStringLiteral("{{link}}"), cssColor(t.link)},
         {QStringLiteral("{{highlight}}"), cssColor(t.highlight)},
         {QStringLiteral("{{emptySurface}}"), cssColor(mixColor(t.base, t.alternateBase, .5))},
-        {QStringLiteral("{{surface}}"), cssColor(t.surface)},
         {QStringLiteral("{{border}}"), cssColor(t.surfaceBorder)},
         {QStringLiteral("{{divider}}"), cssColor(t.divider)},
         {QStringLiteral("{{scrollbar}}"), cssColor(t.scrollbar)},

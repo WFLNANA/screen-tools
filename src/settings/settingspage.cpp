@@ -102,7 +102,7 @@ class AppearanceOption final : public QRadioButton
             }
         }
         const qreal tileWidth = (header.width() - 4) / 2;
-        p.setBrush(t.base);
+        p.setBrush(PanelStyle::cardFill(t, dark));
         for (int tile = 0; tile < 2; ++tile)
         {
             const QRectF sample(header.left() + tile * (tileWidth + 4), header.bottom() + 4, tileWidth, 14);
@@ -120,6 +120,7 @@ class AppearanceOption final : public QRadioButton
         setAccessibleName(name);
         setCursor(Qt::PointingHandCursor);
         setAttribute(Qt::WA_Hover);
+        setProperty("deskHoverDelegated", true);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
@@ -138,10 +139,10 @@ class AppearanceOption final : public QRadioButton
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         const auto colors = palette();
         const QColor accent = colors.color(QPalette::Link);
-        QColor edge = isChecked() ? accent : PanelStyle::tokens().surfaceBorder;
         const QRectF box = QRectF(rect()).adjusted(2, 2, -2, -2);
-        p.setPen(QPen(edge, isChecked() ? 1.5 : 1));
-        p.setBrush(colors.color(isChecked() || isDown() ? QPalette::Midlight
+        const bool keyboardFocus = hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange);
+        p.setPen(Qt::NoPen);
+        p.setBrush(colors.color(isChecked() || isDown() || keyboardFocus ? QPalette::Midlight
                                  : underMouse() ? QPalette::AlternateBase : QPalette::Base));
         p.drawRoundedRect(box, 10, 10);
 
@@ -161,17 +162,12 @@ class AppearanceOption final : public QRadioButton
             p.drawEllipse(mark, 3, 3);
         }
         QFont caption = font();
-        if (isChecked())
+        if (isChecked() || keyboardFocus)
             caption.setWeight(QFont::DemiBold);
         p.setFont(caption);
         p.setPen(colors.color(QPalette::Text));
         p.drawText(label, Qt::AlignLeft | Qt::AlignVCenter, text());
-        if (hasFocus())
-        {
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(accent, 1, Qt::DotLine));
-            p.drawRoundedRect(box.adjusted(3, 3, -3, -3), 7, 7);
-        }
+
     }
 };
 } // namespace
