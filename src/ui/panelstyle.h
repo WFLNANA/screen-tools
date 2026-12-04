@@ -123,6 +123,7 @@ inline constexpr int cardInset = 16;
 inline constexpr int pageInset = 24;
 QBoxLayout *adaptiveRow(QVBoxLayout &parent, int horizontalWidth, int spacing = cardGap);
 QFrame *surfaceCard();
+QFrame *sectionDivider();
 QFrame *toolBar();
 void paintFloatingSurface(QPainter &painter, const QRectF &bounds, qreal radius);
 inline constexpr QMargins cardShadowMargins{10, 10, 10, 13};

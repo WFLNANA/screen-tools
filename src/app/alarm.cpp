@@ -63,18 +63,6 @@ QPushButton *action(const QString &text)
     return button;
 }
 
-QVBoxLayout *card(QBoxLayout &row, const char *name, int stretch)
-{
-    auto *surface = PanelStyle::surfaceCard();
-    if (*name)
-        surface->setObjectName(name);
-    row.addWidget(surface, stretch);
-    auto *layout = new QVBoxLayout(surface);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(8);
-    return layout;
-}
-
 class AlarmDial final : public QWidget
 {
     QTime time;
@@ -410,9 +398,24 @@ struct AlarmPanel::State
 
     State(AlarmPanel &panel, QVBoxLayout &page, QSettings &storage) : owner(panel), settings(storage)
     {
-        auto *row = PanelStyle::adaptiveRow(page, 650);
-        buildComposer(*card(*row, "alarmComposer", 6));
-        buildQueue(*card(*row, "", 5));
+        auto *surface = PanelStyle::surfaceCard();
+        auto *layout = new QVBoxLayout(surface);
+        layout->setContentsMargins(16, 16, 16, 16);
+        layout->setSpacing(PanelStyle::controlGap);
+        page.addWidget(surface);
+        auto *row = PanelStyle::adaptiveRow(*layout, 588, PanelStyle::pageInset);
+        auto *composer = new QVBoxLayout;
+        composer->setSpacing(PanelStyle::controlGap);
+        row->addLayout(composer, 6);
+        buildComposer(*composer);
+
+        auto *queuePanel = new QFrame;
+        queuePanel->setObjectName("alarmQueue");
+        auto *queueLayout = new QVBoxLayout(queuePanel);
+        queueLayout->setContentsMargins(12, 12, 12, 12);
+        queueLayout->setSpacing(PanelStyle::controlGap);
+        row->addWidget(queuePanel, 5);
+        buildQueue(*queueLayout);
         for (const auto &value : settings.value(alarmKey).toList())
         {
             const auto entry = value.toMap();
@@ -432,12 +435,11 @@ struct AlarmPanel::State
     void buildComposer(QVBoxLayout &layout)
     {
         auto *heading = new QHBoxLayout;
-        heading->setSpacing(10);
-        icon->setFixedSize(32, 32);
+        heading->setSpacing(PanelStyle::controlGap);
+        icon->setFixedSize(24, 24);
         heading->addWidget(icon);
-        heading->addWidget(label("闹钟", "featureName"), 1);
+        heading->addWidget(label("闹钟", "cardName"), 1);
         layout.addLayout(heading);
-        layout.addSpacing(2);
 
         mode->setObjectName("alarmMode");
         mode->setAccessibleName("提醒方式");
@@ -538,15 +540,15 @@ struct AlarmPanel::State
     void buildQueue(QVBoxLayout &layout)
     {
         auto *heading = new QHBoxLayout;
-        heading->addWidget(label("待提醒", "section"), 1);
+        heading->addWidget(label("待提醒", "workspaceField"), 1);
         heading->addWidget(count);
         layout.addLayout(heading);
 
         auto *empty = new QVBoxLayout(emptyQueue);
-        empty->setContentsMargins(0, 16, 0, 16);
+        empty->setContentsMargins(0, 8, 0, 8);
         empty->setSpacing(PanelStyle::controlGap);
         empty->addStretch();
-        emptyIcon->setFixedSize(40, 40);
+        emptyIcon->setFixedSize(28, 28);
         empty->addWidget(emptyIcon, 0, Qt::AlignHCenter);
         empty->addWidget(label("暂无待提醒", "muted"), 0, Qt::AlignHCenter);
         empty->addStretch();
@@ -554,7 +556,7 @@ struct AlarmPanel::State
 
         nextCard->setObjectName("alarmNext");
         auto *feature = new QVBoxLayout(nextCard);
-        feature->setContentsMargins(14, 8, 12, 12);
+        feature->setContentsMargins(0, 4, 0, 4);
         feature->setSpacing(PanelStyle::textGap);
         auto *top = new QHBoxLayout;
         top->addWidget(label("下一项", "alarmKicker"), 1);
@@ -781,7 +783,8 @@ struct AlarmPanel::State
     void refreshTheme()
     {
         refreshModeIcons();
-        icon->setPixmap(PanelStyle::icon(PanelStyle::Glyph::Alarm, true).pixmap(QSize(32, 32), icon->devicePixelRatioF()));
+        icon->setPixmap(PanelStyle::icon(PanelStyle::Glyph::Alarm, false, PanelStyle::tokens().link)
+                            .pixmap(icon->size(), icon->devicePixelRatioF()));
         emptyIcon->setPixmap(PanelStyle::icon(PanelStyle::Glyph::Alarm, false, PanelStyle::tokens().placeholder)
                                  .pixmap(emptyIcon->size(), emptyIcon->devicePixelRatioF()));
         dial->update();

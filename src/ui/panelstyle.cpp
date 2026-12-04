@@ -921,6 +921,14 @@ QFrame *surfaceCard()
     return frame;
 }
 
+QFrame *sectionDivider()
+{
+    auto *divider = new QFrame;
+    divider->setObjectName("workspaceDivider");
+    divider->setFixedHeight(1);
+    return divider;
+}
+
 QFrame *toolBar()
 {
     auto *frame = new QFrame;
@@ -1040,64 +1048,84 @@ bool confirm(QWidget *parent, const QString &title, const QString &text, const Q
     box.exec();
     return box.clickedButton() == accept;
 }
-class RecordingAreaDiagram final : public QWidget
+class CaptureAreaDiagram final : public QWidget
 {
-    bool full;
+    const bool recording;
 
   public:
-    explicit RecordingAreaDiagram(bool fullDesktop) : full(fullDesktop)
+    explicit CaptureAreaDiagram(bool recording) : recording(recording)
     {
-        setMinimumHeight(54);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setMinimumWidth(112);
+        setMaximumWidth(240);
     }
 
+  protected:
     void paintEvent(QPaintEvent *) override
     {
-        const bool dark = darkTheme();
-        const qreal scale = qMin(1.3, qMin((width() - 8) / 190., (height() - 8) / 92.));
-        if (scale <= 0)
-            return;
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.translate(width() / 2., height() / 2.);
-        p.scale(scale, scale);
-        const QRectF screen(-90, -42, 180, 84);
-        p.setPen(Qt::NoPen);
-        p.setBrush(dark ? QColor("#404557") : QColor("#dbe2ef"));
-        p.drawRoundedRect(screen, 5, 5);
-        p.setBrush(dark ? QColor("#565d70") : QColor("#f6f8fc"));
-        p.drawRoundedRect(QRectF(-76, -31, 113, 54), 4, 4);
-        p.setBrush(dark ? QColor("#464d60") : QColor("#e4eaf3"));
-        p.drawRoundedRect(QRectF(-69, -23, 16, 36), 2, 2);
-        for (int i = 0; i < 3; ++i)
-            p.drawRoundedRect(QRectF(-46, -20 + i * 10, i == 2 ? 34 : 66, 3), 1.5, 1.5);
-        const QRectF selection = full ? screen : QRectF(-47, -21, 94, 45);
-        const QColor accent = dark ? QColor("#b9a8ff") : QColor("#7964c6");
-        QColor tint = accent;
-        tint.setAlpha(32);
-        p.setBrush(tint);
-        p.setPen(QPen(accent, 1.4, full ? Qt::SolidLine : Qt::DashLine));
-        p.drawRoundedRect(selection, full ? 5 : 2, full ? 5 : 2);
-        p.setBrush(accent);
-        p.setPen(Qt::NoPen);
-        for (auto corner : {selection.topLeft(), selection.topRight(), selection.bottomLeft(), selection.bottomRight()})
-            p.drawRoundedRect(QRectF(corner - QPointF(2.2, 2.2), QSizeF(4.4, 4.4)), 1, 1);
+        const auto &t = tokens();
+        const QColor ink = isEnabled() ? t.link : t.controlDisabledInk;
+        const QColor signal = isEnabled() ? t.recording : ink;
+        const qreal scale = qMin(width() / 184., height() / 102.);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.translate(width() / 2., height() / 2.);
+        painter.scale(scale, scale);
+
+        const QRectF screen(-84, -43, 168, 86);
+        painter.setPen(QPen(mixColor(t.base, ink, .35), 1));
+        painter.setBrush(mixColor(t.base, ink, darkTheme() ? .14 : .06));
+        painter.drawRoundedRect(screen, 8, 8);
+        painter.drawLine(QPointF(-83, -28), QPointF(83, -28));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(mixColor(t.base, ink, .55));
+        for (int x : {-74, -67, -60})
+            painter.drawEllipse(QPointF(x, -35), 1.3, 1.3);
+
+        const QRectF selection(-52, -18, 104, 48);
+        painter.setPen(QPen(mixColor(t.base, ink, .55), 1, Qt::DashLine));
+        painter.setBrush(mixColor(t.base, ink, .12));
+        painter.drawRoundedRect(selection, 3, 3);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        for (const auto &corner : {selection.topLeft(), selection.topRight(),
+                                   selection.bottomLeft(), selection.bottomRight()})
+            painter.drawRoundedRect(QRectF(corner - QPointF(2.5, 2.5), QSizeF(5, 5)), 1, 1);
+
+        if (recording)
+        {
+            painter.setPen(QPen(signal, 1.6, Qt::SolidLine, Qt::RoundCap));
+            const QList<int> levels{3, 7, 4, 11, 7, 3, 8, 5, 3};
+            for (int i = 0; i < levels.size(); ++i)
+            {
+                const int x = -24 + i * 6;
+                painter.drawLine(QPointF(x, 6 - levels[i]), QPointF(x, 6 + levels[i]));
+            }
+        }
+        else
+        {
+            const QPen line(ink, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+            painter.setPen(line);
+            painter.setBrush(Qt::NoBrush);
+            painter.drawPolyline(QPolygonF{{-37, 19}, {-17, 0}, {-4, 11}, {11, -5}, {36, 19}});
+            painter.drawEllipse(QPointF(-32, -5), 3.5, 3.5);
+        }
     }
 };
 
 class ToolCardIcon final : public QLabel
 {
     const Glyph glyph;
-    const int extent;
+    const bool tile;
 
     void refresh()
     {
         const auto &t = tokens();
         const bool recording = glyph == Glyph::Video || glyph == Glyph::EntireRecord || glyph == Glyph::RegionRecord;
         const QColor ink = recording ? t.chart[2] : glyph == Glyph::Pipette ? t.chart[0] : t.link;
-        const auto tile = theme() == Theme::Jigui ? icon(glyph, true) :
+        const auto artwork = !tile ? icon(glyph, false, t.iconInk) : theme() == Theme::Jigui ? icon(glyph, true) :
             icon(glyph, true, darkTheme() ? ink.lighter(115) : ink.darker(114), mixColor(t.base, ink, darkTheme() ? .20 : .12));
-        setPixmap(tile.pixmap(QSize(extent, extent), devicePixelRatioF()));
+        setPixmap(artwork.pixmap(size(), devicePixelRatioF()));
     }
 
   protected:
@@ -1108,22 +1136,12 @@ class ToolCardIcon final : public QLabel
             refresh();
     }
 
-    void paintEvent(QPaintEvent *event) override
-    {
-        if (theme() != Theme::Jigui || height() >= extent)
-        {
-            QLabel::paintEvent(event);
-            return;
-        }
-        const QPixmap image = pixmap();
-        const QSizeF size = image.deviceIndependentSize().scaled(contentsRect().size(), Qt::KeepAspectRatio);
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawPixmap(QRectF(contentsRect().topLeft(), size), image, QRectF(image.rect()));
-    }
-
   public:
-    ToolCardIcon(Glyph glyph, int extent) : glyph(glyph), extent(extent) { refresh(); }
+    ToolCardIcon(Glyph glyph, int extent, bool tile = true) : glyph(glyph), tile(tile)
+    {
+        setFixedSize(extent, extent);
+        refresh();
+    }
 };
 
 QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut)
@@ -1135,11 +1153,11 @@ QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, b
     button->setAccessibleDescription(detail);
     button->setCursor(Qt::PointingHandCursor);
     button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    if (prominent)
-        button->setProperty("tint", glyph == Glyph::Screenshot ? "blue" : "violet");
-    auto *layout = new QVBoxLayout(button);
-    layout->setContentsMargins(cardInset, cardGap, cardInset, cardGap);
-    layout->setSpacing(controlGap);
+    button->setProperty("primaryCapture", prominent);
+    auto *line = new QHBoxLayout(button);
+    line->setContentsMargins(cardInset, 8, cardInset, 8);
+    line->setSpacing(cardGap);
+
     auto *title = new QLabel(name);
     title->setObjectName(prominent ? "featureName" : "cardName");
     auto *caption = new QLabel(detail);
@@ -1150,30 +1168,21 @@ QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, b
     words->setAlignment(Qt::AlignVCenter);
     words->addWidget(title);
     words->addWidget(caption);
-    auto *line = new QHBoxLayout;
-    line->setSpacing(cardGap);
-    const bool diagram = prominent && (glyph == Glyph::RegionRecord || glyph == Glyph::EntireRecord);
-    const int iconSize = prominent ? 36 : 32;
-    line->addWidget(new ToolCardIcon(glyph, iconSize), 0, Qt::AlignLeft);
-    if (diagram)
-    {
-        layout->addWidget(new RecordingAreaDiagram(glyph == Glyph::EntireRecord), 1);
-        line->addLayout(words, 1);
-        layout->addLayout(line);
-    }
-    else if (prominent)
+
+    if (prominent)
     {
         auto *key = new QLabel(shortcut);
         key->setObjectName("keycap");
-        line->addStretch();
-        line->addWidget(key, 0, Qt::AlignTop);
-        layout->addLayout(line);
-        layout->addLayout(words);
+        words->addSpacing(textGap);
+        words->addWidget(key, 0, Qt::AlignLeft);
+        line->addLayout(words, 1);
+        line->addWidget(new CaptureAreaDiagram(glyph == Glyph::Video), 1);
     }
     else
     {
+        line->addWidget(new ToolCardIcon(glyph, 28));
         line->addLayout(words, 1);
-        layout->addLayout(line);
+        line->addWidget(new ToolCardIcon(Glyph::Next, 16, false));
     }
     for (auto *w : button->findChildren<QWidget *>())
         w->setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -1666,18 +1675,18 @@ QLabel{background:transparent;color:{{text}};}
 QLabel#appTitle{font-size:15px;font-weight:600;}
 QLabel#section,QLabel#cardName,QLabel#ocrStatus{font-size:16px;font-weight:600;}
 QLabel#featureName{font-size:20px;font-weight:600;}
-QLabel#pageTitle,QLabel#themeHeading{font-size:26px;font-weight:700;}
-QLabel#themeHeading{color:{{bannerInk}};}
-QLabel#bannerCaption{font-size:13px;color:{{bannerCaption}};}
+QLabel#pageTitle{font-size:26px;font-weight:700;}
+QLabel#workspaceHeading{font-size:28px;font-weight:700;}
+QLabel#workspaceField{font-size:14px;font-weight:600;}
+QLabel#recordClock{font-family:"Consolas";font-size:19px;font-weight:600;}
+QFrame#recordStatusInset,QFrame#alarmQueue{background:{{emptySurface}};border:0;border-radius:{{rControl}};}
+QWidget[deskWorkspace="true"] QPushButton:focus{border:1px solid {{link}};}
 QLabel#muted,QLabel#pathLabel{font-size:13px;color:{{placeholder}};}
-QFrame#toolboxRecords{background:{{emptySurface}};border:1px solid {{divider}};border-radius:{{rControl}};}
-QLabel#toolboxRecordsTitle{font-size:13px;font-weight:600;}
 QFrame#pinnedWindowRow{background:{{surface}};border:1px solid {{divider}};border-radius:{{rControl}};}
 QToolButton#unpinWindow{background:transparent;border:1px solid transparent;border-radius:6px;padding:0;}
 QToolButton#unpinWindow:hover,QToolButton#unpinWindow:pressed{background:{{controlHover}};}
 QToolButton#unpinWindow:focus{border-color:{{link}};}
-QFrame#alarmComposer{background:{{tintAGradient}};border:1px solid {{border}};border-radius:{{rCard}};}
-QFrame#alarmNext{background:{{emptySurface}};border:1px solid {{divider}};border-radius:{{rControl}};}
+QFrame#alarmNext{background:transparent;border:0;}
 QFrame#alarmRow{background:{{emptySurface}};border-radius:{{rControl}};}
 QLabel#alarmCount{color:{{text}};background:{{control}};border-radius:{{rControl}};font-size:12px;padding:4px 8px;}
 QLabel#alarmKicker{color:{{link}};font-size:13px;font-weight:600;}
@@ -1733,19 +1742,20 @@ QFrame#updateStatusPanel,QPushButton#updateBanner{background:{{control}};border:
 QLabel#updateStatus,QLabel#updatePercent,QLabel#updateBannerText{font-size:14px;color:{{text}};}
 QLabel#updateBannerAction{font-size:14px;font-weight:600;color:{{link}};}
 QLabel#updateWarning{background:{{warnSurface}};color:{{warnInk}};border:1px solid {{warnBorder}};border-radius:{{rControl}};padding:8px 12px;font-size:13px;}
-QFrame#updateDivider,QFrame#pluginDivider,QFrame#deskToolBarDivider{background:{{divider}};border:0;}
+QFrame#workspaceDivider,QFrame#updateDivider,QFrame#pluginDivider,QFrame#deskToolBarDivider{background:{{divider}};border:0;}
 QPushButton[updateAction="true"]{min-height:30px;}
 QProgressBar#updateProgress{background:{{divider}};border:0;border-radius:3px;}
 QProgressBar#updateProgress::chunk,QSlider::sub-page:horizontal{background:{{highlight}};}
 QSlider::groove:horizontal{height:4px;background:{{divider}};border-radius:2px;}
 QSlider::handle:horizontal{background:{{knob}};border:2px solid {{highlight}};width:11px;margin:-5px 0;border-radius:7px;}
-QPushButton#toolCard{padding:0;border:1px solid {{border}};background:{{surface}};border-radius:{{rCard}};min-height:72px;}
-QPushButton#toolCard[tint]{min-height:84px;}
-QPushButton#toolCard[tint="blue"]{background:{{tintAGradient}};}
-QPushButton#toolCard[tint="violet"]{background:{{tintBGradient}};}
-QPushButton#toolCard:enabled:hover,QPushButton#toolCard:enabled:pressed,QPushButton#toolCard:focus{border-color:{{link}};}
-QPushButton#toolCard:enabled:pressed{background:{{controlPressed}};}
-QPushButton#toolCard:disabled{background:{{surface}};border-color:{{border}};color:{{disabledInk}};}
+QPushButton#toolCard{padding:0;border:1px solid {{border}};background:{{surface}};border-radius:{{rCard}};min-height:56px;}
+QPushButton#toolCard[primaryCapture="true"]{min-height:124px;background:{{capturePrimary}};border-color:{{captureBorder}};}
+QPushButton#toolCard:enabled:hover{background:{{controlHover}};border-color:{{captureBorder}};}
+QPushButton#toolCard[primaryCapture="true"]:enabled:hover{background:{{captureHover}};}
+QPushButton#toolCard:enabled:pressed,QPushButton#toolCard[primaryCapture="true"]:enabled:pressed{background:{{controlPressed}};}
+QWidget[deskWorkspace="true"] QPushButton#toolCard:focus{border:2px solid {{link}};}
+QPushButton#toolCard:disabled,QPushButton#toolCard[primaryCapture="true"]:disabled{background:{{surface}};border-color:{{border}};}
+QPushButton#toolCard QLabel:disabled{color:{{disabledInk}};}
 QToolButton#folderShortcut,QToolButton#lockWindow,QToolButton#windowControl,QToolButton#closeWindow{border-radius:6px;}
 QToolButton#folderShortcut:pressed,QToolButton#lockWindow:pressed,QToolButton#windowControl:pressed{background:{{controlPressed}};}
 QToolButton#closeWindow:pressed{background:{{closePressed}};}
@@ -1783,8 +1793,9 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
     const QHash<QString, QString> map{
         {QStringLiteral("{{text}}"), cssColor(t.text)},
         {QStringLiteral("{{placeholder}}"), cssColor(t.placeholder)},
-        {QStringLiteral("{{bannerInk}}"), cssColor(theme() == Theme::Classic ? t.bannerMarkA : t.text)},
-        {QStringLiteral("{{bannerCaption}}"), cssColor(theme() == Theme::Classic ? QColor("#c6d8f0") : t.placeholder)},
+        {QStringLiteral("{{capturePrimary}}"), cssColor(mixColor(t.base, t.link, dark ? .15 : .08))},
+        {QStringLiteral("{{captureHover}}"), cssColor(mixColor(t.base, t.link, dark ? .23 : .13))},
+        {QStringLiteral("{{captureBorder}}"), cssColor(mixColor(t.base, t.link, dark ? .43 : .30))},
         {QStringLiteral("{{window}}"), cssColor(t.window)},
         {QStringLiteral("{{base}}"), cssColor(t.base)},
         {QStringLiteral("{{control}}"), cssColor(t.control)},
