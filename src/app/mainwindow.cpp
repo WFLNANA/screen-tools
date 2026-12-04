@@ -44,10 +44,10 @@ class ThemeBanner final : public QWidget
   public:
     ThemeBanner()
     {
-        setFixedHeight(90);
         auto *content = new QVBoxLayout(this);
-        content->setContentsMargins(20, 12, 20, 12);
-        content->setSpacing(2);
+        content->setContentsMargins(PanelStyle::pageInset, PanelStyle::controlGap,
+                                    PanelStyle::pageInset, PanelStyle::controlGap);
+        content->setSpacing(PanelStyle::textGap);
         auto *heading = new QLabel("截图录屏");
         heading->setObjectName("themeHeading");
         description = new QLabel;
@@ -58,56 +58,65 @@ class ThemeBanner final : public QWidget
         content->addStretch();
     }
 
-    void refreshTheme()
+    void refreshTheme(bool compact)
     {
         const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
-        setFixedHeight(jigui ? 116 : 90);
+        setFixedHeight(compact ? 64 : 76);
         description->setText(jigui ? "框选截图、拼接长图、录制桌面" : "框选截图、滚动长图与桌面录制");
-        setVisible(PanelStyle::theme() != PanelStyle::Theme::Classic);
+        setVisible(true);
         update();
     }
 
   protected:
     void paintEvent(QPaintEvent *) override
     {
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
         static const QPixmap landscape(":/themes/qinglan-banner.png");
         static const QPixmap station(":/themes/jigui-banner.png");
         const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
-        const auto &artwork = jigui ? station : landscape;
         const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath clip;
-        const int radius = jigui ? 12 : 16;
+        const int radius = t.radiusCard;
         clip.addRoundedRect(box, radius, radius);
         QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         p.setClipPath(clip);
-        if (!artwork.isNull())
+        if (t.bannerArtwork)
         {
-            const qreal scale = qMax(box.width() / artwork.width(), box.height() / artwork.height());
-            const QSizeF size = artwork.size() * scale;
-            const QPointF origin(box.center().x() - size.width() / 2,
-                                 box.top() - (size.height() - box.height()) * (jigui ? 0.5 : 0.12));
-            p.drawPixmap(QRectF(origin, size), artwork, QRectF(artwork.rect()));
+            const auto &artwork = jigui ? station : landscape;
+            if (!artwork.isNull())
+            {
+                const qreal scale = qMax(box.width() / artwork.width(), box.height() / artwork.height());
+                const QSizeF size = artwork.size() * scale;
+                const QPointF origin(box.center().x() - size.width() / 2,
+                                     box.top() - (size.height() - box.height()) * (jigui ? 0.5 : 0.12));
+                p.drawPixmap(QRectF(origin, size), artwork, QRectF(artwork.rect()));
+            }
         }
-        const bool dark = PanelStyle::darkTheme();
+        else
+        {
+            // Themes without artwork share the same decorative geometry, only the hues change.
+            const QRectF glow(box.right() - box.width() * 0.42, box.top() - box.height() * 0.5,
+                              box.width() * 0.55, box.height() * 1.9);
+            QLinearGradient sheen(glow.topLeft(), glow.bottomRight());
+            sheen.setColorAt(0, t.tintA);
+            sheen.setColorAt(1, Qt::transparent);
+            p.fillRect(box, sheen);
+            p.setPen(Qt::NoPen);
+            p.setBrush(t.tintB);
+            p.drawEllipse(QRectF(box.right() - 96, box.top() + 12, 120, 120));
+            p.setBrush(t.surface);
+            p.drawRoundedRect(QRectF(box.right() - 168, box.top() + 26, 96, 44), 8, 8);
+        }
         QLinearGradient wash(box.topLeft(), box.topRight());
-        wash.setColorAt(0, QColor(dark ? "#202744" : "#f2f4ff"));
-        wash.setColorAt(0.34, dark ? QColor(32, 39, 68, 238) : QColor(238, 242, 255, 239));
-        wash.setColorAt(1, dark ? QColor(38, 49, 87, 126) : QColor(228, 235, 255, 27));
-        if (jigui)
-        {
-            wash.setColorAt(0, QColor("#0b1124"));
-            wash.setColorAt(0.34, QColor(11, 20, 40, 235));
-            wash.setColorAt(1, QColor(11, 20, 40, PanelStyle::softGlow() ? 110 : 10));
-        }
+        wash.setColorAt(0, t.bannerFrom);
+        wash.setColorAt(0.34, t.bannerMid);
+        wash.setColorAt(1, t.bannerTo);
         p.fillRect(box, wash);
-        if (jigui)
-        {
-            p.fillRect(QRectF(box.left() + 20, box.bottom() - 12, 27, 2), palette().color(QPalette::Link));
-            p.fillRect(QRectF(box.left() + 50, box.bottom() - 12, 11, 2), QColor("#b49df6"));
-        }
+        p.fillRect(QRectF(box.left() + 20, box.bottom() - 12, 27, 2), t.bannerMarkA);
+        p.fillRect(QRectF(box.left() + 50, box.bottom() - 12, 11, 2), t.bannerMarkB);
         p.setClipping(false);
-        p.setPen(QColor(jigui ? "#496685" : dark ? "#4b567d" : "#fdfdff"));
+        p.setPen(t.bannerBorder);
         p.drawPath(clip);
     }
 };
@@ -126,8 +135,7 @@ class NavigationButton final : public QPushButton
 
     void refreshIcon()
     {
-        const QColor normal = PanelStyle::theme() != PanelStyle::Theme::Classic ? qApp->palette().color(QPalette::PlaceholderText)
-                                                       : QColor(PanelStyle::darkTheme() ? "#c3cfdd" : "#536374");
+        const QColor normal = PanelStyle::tokens().iconInk;
         const QColor accent = qApp->palette().color(QPalette::Link);
         QIcon artwork;
         artwork.addPixmap(PanelStyle::icon(graphic, false, normal).pixmap(128), QIcon::Normal, QIcon::Off);
@@ -234,6 +242,7 @@ class Panel final : public QWidget
     ReleasePage *releases = nullptr;
     Toolbox *toolbox = nullptr;
     QHash<int, QPushButton *> shortcutTiles;
+    ThemeBanner *captureBanner = nullptr;
     void guard(std::function<void()> fn)
     {
         try
@@ -292,8 +301,9 @@ class Panel final : public QWidget
         body->setAutoFillBackground(false);
         scroll->viewport()->setAutoFillBackground(false);
         auto *l = new QVBoxLayout(body);
-        l->setContentsMargins(20, 6, 20, 16);
-        l->setSpacing(12);
+        l->setContentsMargins(PanelStyle::pageInset, PanelStyle::controlGap,
+                             PanelStyle::pageInset, PanelStyle::cardInset);
+        l->setSpacing(PanelStyle::cardGap);
         scroll->setAccessibleName(name);
         tabs->addWidget(scroll);
         return l;
@@ -310,8 +320,9 @@ class Panel final : public QWidget
         auto *frame = PanelStyle::surfaceCard();
         parent->addWidget(frame);
         auto *l = new QVBoxLayout(frame);
-        l->setContentsMargins(16, 12, 16, 12);
-        l->setSpacing(8);
+        l->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
+                             PanelStyle::cardInset, PanelStyle::cardGap);
+        l->setSpacing(PanelStyle::controlGap);
         return l;
     }
     void go(Page index)
@@ -340,7 +351,7 @@ class Panel final : public QWidget
     {
         auto *r = new QHBoxLayout;
         l->addLayout(r);
-        r->setSpacing(10);
+        r->setSpacing(PanelStyle::controlGap);
         return r;
     }
     void label(QVBoxLayout *l, QString title)
@@ -745,7 +756,7 @@ class Panel final : public QWidget
         PanelStyle::styleMenu(trayMenu);
         tray.setContextMenu(&trayMenu);
         auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {
-            const QColor normal(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
+            const QColor normal(PanelStyle::tokens().iconInk);
             auto *action = trayMenu.addAction(PanelStyle::icon(glyph, false, normal), title, target, handler);
             action->setProperty("deskGlyph", int(glyph));
             return action;
@@ -894,10 +905,10 @@ class Panel final : public QWidget
         setObjectName("panel");
         setStyleSheet(PanelStyle::stylesheet());
         constexpr int margin = PanelStyle::panelShadowMargin;
-        const QSize minimumSize(1000 + 2 * margin, 660 + 2 * margin);
         PanelStyle::roundWindow(*this, 19);
-        setMinimumSize(minimumSize);
-        resize(minimumSize);
+        setMinimumSize(620 + 2 * margin, 440 + 2 * margin);
+        const QSize preferred(880 + 2 * margin, 590 + 2 * margin);
+        resize(preferred.boundedTo(screen()->availableGeometry().size()));
         const auto movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
         const auto legacyOutput = movies + "/屏幕工具";
         const auto defaultOutput = QDir(legacyOutput).exists() ? legacyOutput : movies + "/简助手";
@@ -947,7 +958,7 @@ class Panel final : public QWidget
         sideLayout->addWidget(navScroll);
         auto *nav = new QVBoxLayout(navBody);
         nav->setContentsMargins(8, 8, 8, 14);
-        nav->setSpacing(3);
+        nav->setSpacing(PanelStyle::textGap);
         auto navItem = [&](Page index, Glyph graphic, QString title) {
             auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
@@ -997,16 +1008,12 @@ class Panel final : public QWidget
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
         auto *home = page("截图录屏");
-        auto *banner = new ThemeBanner;
-        banner->hide();
-        home->addWidget(banner);
+        captureBanner = new ThemeBanner;
+        captureBanner->hide();
+        home->addWidget(captureBanner);
 
-        auto *grid = new QGridLayout;
-        grid->setSpacing(12);
-        home->addLayout(grid, 1);
-        grid->setRowStretch(0, 1);
-        grid->setColumnStretch(0, 1);
-        grid->setColumnStretch(1, 1);
+        auto *primaryTools = PanelStyle::adaptiveRow(*home, 680);
+        auto *otherTools = PanelStyle::adaptiveRow(*home, 510);
         auto tile = [&](Glyph glyph, const QString &name, const QString &detail, std::function<void()> action,
                         int shortcut = 0) {
             const QString key = shortcut == 1 ? "Ctrl + Alt + A" : shortcut == 2 ? "Ctrl + Alt + R" : "";
@@ -1016,25 +1023,22 @@ class Panel final : public QWidget
             connect(b, &QPushButton::clicked, this, [this, action] { guard(action); });
             return b;
         };
-        grid->addWidget(tile(Glyph::Screenshot, "区域截图", "框选、标注与复制", [this] { capture(false, false); }, 1),
-                        0, 0);
+        primaryTools->addWidget(
+            tile(Glyph::Screenshot, "区域截图", "框选、标注与复制", [this] { capture(false, false); }, 1), 1);
         startArea = tile(Glyph::Video, "区域录制", "录制选区画面与声音", [this] { capture(true, false); }, 2);
-        grid->addWidget(startArea, 0, 1);
-        auto *moreShots = new QHBoxLayout;
-        moreShots->setSpacing(12);
-        moreShots->addWidget(tile(Glyph::Fullscreen, "全屏截图", "截取所有屏幕", [this] { capture(false, true); }), 1);
-        moreShots->addWidget(tile(Glyph::LongShot, "长截图", "滚动拼接长图", [this] { capture(false, false, true); }), 1);
-        grid->addLayout(moreShots, 1, 0);
+        primaryTools->addWidget(startArea, 1);
+        otherTools->addWidget(tile(Glyph::Fullscreen, "全屏截图", "截取所有屏幕", [this] { capture(false, true); }), 1);
+        otherTools->addWidget(tile(Glyph::LongShot, "长截图", "滚动拼接长图", [this] { capture(false, false, true); }), 1);
         startFull = tile(Glyph::EntireRecord, "全屏录制", "录制整个桌面", [this] { capture(true, true); });
-        grid->addWidget(startFull, 1, 1);
+        otherTools->addWidget(startFull, 1);
 
-        auto *details = row(home);
-        details->setSpacing(12);
+        home->addSpacing(PanelStyle::textGap);
+        auto *details = PanelStyle::adaptiveRow(*home, 650);
         auto *video = card(details);
         video->addWidget(text("录制设置", "cardName"));
         auto *format = row(video);
         auto *labels = new QVBoxLayout;
-        labels->setSpacing(3);
+        labels->setSpacing(PanelStyle::textGap);
         auto *resolutionLabel = text("分辨率", "section");
         resolutionLabel->setBuddy(resolution);
         labels->addWidget(resolutionLabel);
@@ -1090,7 +1094,7 @@ class Panel final : public QWidget
         auto *saveBox = card(home);
         auto *path = row(saveBox);
         auto *folderMark = new QLabel;
-        folderMark->setPixmap(PanelStyle::icon(Glyph::Folder, false, QColor("#d0d0d0")).pixmap(20, 20));
+        folderMark->setFixedSize(20, 20);
         path->addWidget(folderMark);
         path->addWidget(text("保存位置", "cardName"));
         where->setObjectName("pathLabel");
@@ -1112,13 +1116,15 @@ class Panel final : public QWidget
                 where->setPath(dir);
             }
         });
+        home->addStretch();
+
         auto *healthLayout = page("健康助手");
-        auto *outer = row(healthLayout);
+        auto *outer = PanelStyle::adaptiveRow(*healthLayout, 650);
         healthLayout->setStretchFactor(outer, 1);
         auto *filter = card(outer);
         toggleRow(filter, "防蓝光模式", blue);
 
-        filter->addStretch();
+        filter->addSpacing(PanelStyle::textGap);
         filter->addWidget(text("强度设置", "section"));
         auto *sr = row(filter);
         sr->setSpacing(3);
@@ -1144,8 +1150,8 @@ class Panel final : public QWidget
                 return pix;
             };
             QIcon bar;
-            bar.addPixmap(stripe(QColor("#bbc6dc")), QIcon::Normal, QIcon::Off);
-            bar.addPixmap(stripe(QColor("#4a74d8")), QIcon::Normal, QIcon::On);
+            bar.addPixmap(stripe(PanelStyle::tokens().meterInactive), QIcon::Normal, QIcon::Off);
+            bar.addPixmap(stripe(PanelStyle::tokens().meterActive), QIcon::Normal, QIcon::On);
             b->setIcon(bar);
             levels->addButton(b, i);
             sr->addWidget(b);
@@ -1213,15 +1219,13 @@ class Panel final : public QWidget
         auto *settingsLayout = page("设置");
         preferences = new SettingsPage(
             settingsLayout, healthLayout, cfg, winId(), this,
-            [this, titleBar, home, banner, grid] {
-                const bool custom = PanelStyle::theme() != PanelStyle::Theme::Classic;
-                banner->refreshTheme();
-                home->setSpacing(custom ? 8 : 12);
-                grid->setVerticalSpacing(custom ? 8 : 12);
+            [this, titleBar, folderMark] {
+                captureBanner->refreshTheme(height() < 580);
                 setStyleSheet(PanelStyle::stylesheet());
                 PanelStyle::styleMenu(trayMenu);
-                const QColor normal = custom ? qApp->palette().color(QPalette::PlaceholderText)
-                    : QColor(PanelStyle::darkTheme() ? "#d1d1d1" : "#535d69");
+                const QColor normal = PanelStyle::tokens().iconInk;
+                folderMark->setPixmap(PanelStyle::icon(Glyph::Folder, false, normal)
+                                          .pixmap(QSize(20, 20), folderMark->devicePixelRatioF()));
                 for (auto *b : navigation->buttons())
                     static_cast<NavigationButton *>(b)->refreshIcon();
                 for (auto *a : trayMenu.actions())
@@ -1246,6 +1250,7 @@ class Panel final : public QWidget
             },
             [this] { return rec.busy() || hud.preparing() || selecting; },
             [this](QString msg) { say(msg); });
+        settingsLayout->addStretch();
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
         tabs->addWidget(new NetworkPage(tabs));
@@ -1343,6 +1348,13 @@ class Panel final : public QWidget
             WTSUnRegisterSessionNotification(eyeSessionWindow);
         delete preferences;
     }
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        if (captureBanner && (event->oldSize().height() < 580) != (height() < 580))
+            captureBanner->refreshTheme(height() < 580);
+    }
+
     void closeEvent(QCloseEvent *e) override
     {
         if (quitting)
@@ -1465,12 +1477,13 @@ class Panel final : public QWidget
 
 int runMainWindow(QApplication &app, bool startup)
 {
+    const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
     QPalette palette = app.style()->standardPalette();
-    palette.setColor(QPalette::Window, Qt::white);
-    palette.setColor(QPalette::WindowText, QColor("#20283b"));
-    palette.setColor(QPalette::Base, Qt::white);
-    palette.setColor(QPalette::Text, QColor("#20283b"));
-    palette.setColor(QPalette::Highlight, QColor("#345fcd"));
+    palette.setColor(QPalette::Window, t.window);
+    palette.setColor(QPalette::WindowText, t.text);
+    palette.setColor(QPalette::Base, t.base);
+    palette.setColor(QPalette::Text, t.text);
+    palette.setColor(QPalette::Highlight, t.highlight);
     app.setPalette(palette);
     Panel panel;
     if (!startup || !QSystemTrayIcon::isSystemTrayAvailable())

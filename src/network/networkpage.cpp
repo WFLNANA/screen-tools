@@ -66,8 +66,9 @@ QVBoxLayout *card(QBoxLayout *layout, int stretch = 0)
     auto *frame = PanelStyle::surfaceCard();
     layout->addWidget(frame, stretch);
     auto *box = new QVBoxLayout(frame);
-    box->setContentsMargins(16, 12, 16, 12);
-    box->setSpacing(8);
+    box->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
+                            PanelStyle::cardInset, PanelStyle::cardGap);
+    box->setSpacing(PanelStyle::controlGap);
     return box;
 }
 QString backupKey(const QString &guid)
@@ -143,18 +144,21 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     cardHeading(inspection, "连接诊断", diagnose);
     auto *checks = new QGridLayout;
     checks->setHorizontalSpacing(20);
-    checks->setVerticalSpacing(8);
+    checks->setVerticalSpacing(PanelStyle::cardGap);
     int index = 0;
     for (const QString &name : {"网卡链路", "IPv4 地址", "默认网关", "DNS 解析", "Windows 联网探测", "系统 HTTPS 连接"})
     {
         auto *cell = new QVBoxLayout;
-        cell->setSpacing(2);
-        cell->addWidget(label(name, "metricDetail"));
+        cell->setSpacing(PanelStyle::textGap);
+        cell->addStretch();
+        cell->addWidget(label(name, "muted"));
         auto *value = label("待检测", "section");
         value->setAccessibleName(name);
         cell->addWidget(value);
+        cell->addStretch();
         checkValues.insert(name, value);
         checks->addLayout(cell, index / 2, index % 2);
+        checks->setRowStretch(index / 2, 1);
         ++index;
     }
     checks->setColumnStretch(0, 1);

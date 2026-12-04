@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>简助手 · UI 评审与美化建议（重点：截图录屏页面）</title>
+<style>
+:root{
+  --ink:#151d3b; --ink-2:#4e5c7b; --line:#e3e8f3; --bg:#f6f8fd; --card:#fff;
+  --accent:#5944c3; --accent-soft:#eeebff; --p0:#c0392b; --p1:#b7791f; --p2:#3730a3;
+  --mono:"Cascadia Mono",Consolas,"Courier New",monospace;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;
+  font-size:14px;line-height:1.65;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:32px 24px 64px}
+header.top{background:linear-gradient(135deg,#5866d8,#6b46d6);color:#fff;border-radius:16px;padding:24px 28px;margin-bottom:24px}
+header.top h1{margin:0 0 6px;font-size:22px}
+header.top p{margin:0;opacity:.9;font-size:13px}
+h2{font-size:18px;margin:36px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:22px 0 8px}
+h4{font-size:14px;margin:16px 0 6px;color:var(--ink-2)}
+p{margin:8px 0}
+code{font-family:var(--mono);font-size:12px;background:var(--accent-soft);color:#3b2f8f;padding:1px 5px;border-radius:4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:12px 0}
+table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);
+  border-radius:12px;overflow:hidden;margin:12px 0;font-size:13px}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+th{background:#f0f3fb;font-weight:600;font-size:12px;letter-spacing:.4px;color:var(--ink-2)}
+tr:last-child td{border-bottom:0}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;white-space:nowrap}
+.tag.p0{background:#fde8e6;color:var(--p0)}
+.tag.p1{background:#fdf1dc;color:var(--p1)}
+.tag.p2{background:#e6e8ff;color:var(--p2)}
+.dim{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.dim .card{margin:0}
+.kv{font-size:12px;color:var(--ink-2)}
+ul,ol{margin:8px 0;padding-left:20px}
+li{margin:4px 0}
+.bad{color:var(--p0);font-weight:600}
+.good{color:#1f7a52;font-weight:600}
+.shots{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+.shots figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.shots img{width:100%;display:block}
+.shots figcaption{padding:8px 10px;font-size:12px;color:var(--ink-2)}
+a{color:var(--accent)}
+.note{background:#fff8e6;border:1px solid #f0dfb4;border-radius:10px;padding:12px 14px;font-size:13px}
+@media (max-width:820px){.dim,.shots{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <h1>简助手 · UI 评审与美化建议</h1>
+  <p>评审范围：全部 7 个桌面页面 + Admin 发布后台 ｜ 重点对象：<b>截图录屏</b>页面 ｜ 依据：源码实测（QSS 令牌、布局断点、交互实现）</p>
+</header>
+
+<div class="card">
+  <h3 style="margin-top:0">评审依据</h3>
+  <p class="kv">本项目是 Qt 6 桌面应用，界面全部由 C++ 布局 + <code>PanelStyle</code> 的 QSS 驱动，项目内<b>没有</b>可复用的桌面页面 HTML（<code>distribution/Admin</code> 下的两个 HTML 属于发布后台，与桌面端无共享样式）。因此评审直接基于源码，改版示例按源码 1:1 还原现状后再叠加改动。</p>
+  <ul>
+    <li><code>src/app/mainwindow.cpp</code>（1486 行）— 窗口外壳、侧栏、截图录屏 / 健康助手页面装配、录制状态机</li>
+    <li><code>src/ui/panelstyle.cpp</code>（1424 行）/ <code>panelstyle.h</code> — 调色板、间距令牌、卡片 / 开关 / 按钮样式、<code>AdaptiveRow</code> 断点、<code>CardShadow</code> 动效</li>
+    <li><code>src/ui/motion.cpp</code>（233 行）— 全局 hover 染色层</li>
+    <li><code>src/settings/settingspage.cpp</code>、<code>src/system/systeminfopage.cpp</code>、<code>src/network/networkpage.cpp</code>、<code>src/plugins/releasepage.cpp</code>、<code>src/app/toolbox.cpp</code> — 其余页面结构</li>
+    <li><code>docs/images/pages-preview.png</code> — 官方页面预览图（6 个面板）</li>
+  </ul>
+</div>
+
+<h2>1 · 全页面巡检</h2>
+<table>
+  <thead><tr><th style="width:120px">页面</th><th style="width:150px">实现位置</th><th>结构</th><th>主要观察</th></tr></thead>
+  <tbody>
+    <tr><td><b>截图录屏</b><br><span class="tag p0">本次重点</span></td><td><code>mainwindow.cpp:1002-1111</code></td><td>主题横幅 → 2 张主卡（区域截图 / 区域录制）→ 3 张次卡（全屏截图 / 长截图 / 全屏录制）→ 录制设置 + 录制状态双卡 → 保存位置卡</td><td>经典主题下无标题；状态信息埋在第二屏；录制开始后主卡「消失」；三行断点不一致。详见第 2 节。</td></tr>
+    <tr><td>工具箱</td><td><code>toolbox.cpp</code> + <code>mainwindow.cpp:1261</code></td><td>工具卡片网格（截图 / 截全屏 / 长截图 / 录屏 / 全屏录制 / 护眼模式）+ 保存位置</td><td>与截图录屏页的入口高度重复（截图、录屏各两处），用户需要记忆「哪个页面能截图」；建议明确分工或合并。</td></tr>
+    <tr><td>健康助手</td><td><code>mainwindow.cpp:1113-1208</code></td><td>双卡：防蓝光（开关 / 5 档强度 / 开启模式 / 时间行 / 恢复原色）+ 豆沙绿（文档底色预览 / 全屏暂停）</td><td>硬编码间距 <code>3</code> / <code>7</code> / <code>10</code> 破坏间距体系；自定义时段的时间行显隐无过渡；强度档位按钮 12px 字号偏小。</td></tr>
+    <tr><td>系统信息</td><td><code>systeminfopage.cpp</code></td><td>设备状态（内存 / CPU / GPU 三指标 + 采样周期 + 暂停采样）→ 资源趋势 → 当前网速</td><td>34px 大数字与 14px 单位混排未做等宽，刷新时宽度抖动；「每 2 秒更新」与「暂停采样」同排，主次不清。</td></tr>
+    <tr><td>网络</td><td><code>networkpage.cpp</code></td><td><code>sectionTabs</code> 切换「网络修复 / DNS 选优」+ 结果表格</td><td>表格单元格 <code>padding:2px 6px</code> 偏紧，与卡片 16px 内边距的呼吸感不一致；表格无斑马纹，长列表扫读困难。</td></tr>
+    <tr><td>插件中心</td><td><code>releasepage.cpp</code></td><td>搜索 + 刷新 + 插件卡片网格 + 右侧详情抽屉 + 版本更新面板</td><td>卡片按可用宽度自动分列（AGENTS.md 已明确要求），是全项目最成熟的响应式实现；可作为其他页面的断点参考。</td></tr>
+    <tr><td>设置</td><td><code>settingspage.cpp</code></td><td>外观（经典 / 晴岚 / 极轨 + 主题色 + 边框不透明度）→ 快捷键 → 定时关机 → 版本更新</td><td>主题预览缩略图 80px 高，是全项目唯一有「所见即所得」预览的区域；其余设置项为纯表单，缺少分组说明。</td></tr>
+    <tr><td>Admin 发布后台（Web）</td><td><code>distribution/Admin/ClientApp</code></td><td>已验证版本 / 目录 / 审计 / 账号，React + 自定义 CSS</td><td>与桌面端无共享设计令牌，配色与圆角自成一套；若长期并存，建议抽一份共用色板。</td></tr>
+  </tbody>
+</table>
+
+<h3>跨页面共性问题</h3>
+<div class="dim">
+  <div class="card"><h4>令牌层</h4><ul>
+    <li>圆角五档混用：<code>16</code>（卡片）/ <code>10</code>（极轨卡片、导航）/ <code>9</code>（按钮）/ <code>7</code>（导航、Tab）/ <code>5</code>（极轨 keycap）</li>
+    <li>间距令牌 <code>4/8/12/16/20</code> 之外散落 <code>3</code>、<code>7</code>、<code>10</code>、<code>12</code> 硬编码</li>
+    <li>字号只有 <code>12/14/16/20/24/34</code>，缺 13px「次要说明」档；QSS 无行高控制</li>
+  </ul></div>
+  <div class="card"><h4>状态与反馈层</h4><ul>
+    <li>全局 <code>outline:0</code>，焦点可见性只有极轨主题给工具卡描边，其余主题键盘不可见</li>
+    <li>禁用态 <code>background:transparent</code>，卡片类控件禁用后直接「消失」</li>
+    <li>成功 / 失败反馈统一走标题栏通知（<code>notifications.attachTo(titleBar)</code>），页面内无 inline 反馈</li>
+    <li>无录制中 / 暂停 / 计划的语义色，状态只靠文字区分</li>
+  </ul></div>
+</div>
+
+<h2>2 · 截图录屏页面 · 八维度分析</h2>
+
+<div class="shots">
+  <figure><img src="现状.png" alt="现状还原"><figcaption>现状（按源码 1:1 还原，晴岚浅色）</figcaption></figure>
+  <figure><img src="改版.png" alt="改版示例"><figcaption>改版（908px 默认宽度）</figcaption></figure>
+  <figure><img src="改版-窄窗口648.png" alt="窄窗口"><figcaption>改版（648px 最小宽度，单列折叠）</figcaption></figure>
+</div>
+<p class="kv">可交互版本：<a href="截图录屏页面-改版示例.html">截图录屏页面-改版示例.html</a>（可切换 现状/改版、三套主题、四种录制状态、窗口宽度 648–1180px、改动点标注）。</p>
+
+<h3>2.1 视觉层级</h3>
+<div class="card">
+  <p><b>现状</b>：自上而下为 主题横幅（84px，仅晴岚 / 极轨显示）→ 主卡 ×2（<code>featureName</code> 20px + 渐变 tint + 46px 图标 + 快捷键 keycap，<code>min-height:84px</code>）→ 次卡 ×3（<code>cardName</code> 16px + 34px 图标，<code>min-height:72px</code>）→ 录制设置 / 录制状态双卡 → 保存位置卡。层级手段只有字号、渐变、图标尺寸三项。</p>
+  <p><b>问题</b>：</p>
+  <ul>
+    <li><span class="bad">经典主题下页面没有标题</span>——<code>ThemeBanner::refreshTheme</code> 在 Classic 主题下 <code>setVisible(false)</code>（<code>mainwindow.cpp:66</code>），默认主题恰好是经典（<code>themeFromKey</code> 对空值返回 Classic），即首次打开时首屏无标题、无任务说明。</li>
+    <li><span class="bad">状态权重错配</span>——「等待录制 / 录制中 00:12」用全页最大字号 20px，却位于第二屏的卡片内部；而首屏最大的视觉面积给了两张静态入口卡。</li>
+    <li><span class="bad">主次区分面积小</span>——主卡 tint 渐变的终点就是卡片底色（<code>panelstyle.cpp:1238-1239</code>），只有左上角有色，主次差异靠渐变「角」而非整体。</li>
+    <li><span class="bad">缺少结构分组</span>——3 张次卡与 2 张主卡之间没有任何分组标题，5 张卡在视觉上是一个平铺列表。</li>
+  </ul>
+  <p><b>结论</b>：需要建立「页头（标题 + 实时状态）→ 主操作 → 次操作分组 → 设置 → 存储」五级结构，状态信息上移到首屏。</p>
+</div>
+
+<h3>2.2 布局</h3>
+<div class="card">
+  <p><b>现状</b>：<code>AdaptiveRow</code> 三行（阈值 680 / 510 / 650），卡片内边距 <code>cardInset 16</code>、行内间距 <code>controlGap 8</code>；录制设置卡内「分辨率」标签 + 提示与下拉框同行；状态卡标题行右侧放 0–3 个按钮，状态文本单独一行，下方是「播放上次录像 / 恢复中断录像」。</p>
+  <ul>
+    <li><span class="bad">标题行宽度抖动</span>——按钮数量随状态变化（等待 0 个 / 录制中 2 个 / 计划中 1 个），标题行布局不断重排。</li>
+    <li><span class="bad">看时间与按停止视线跨度大</span>——计时在状态文本行、停止按钮在标题行，录制中需要跨两行操作。</li>
+    <li><span class="bad">保存位置行元素过多</span>——图标 + 标题 + 路径 + 打开 + 更改共 5 个元素，窄窗口下路径被压到不足 100px。</li>
+    <li>页面末尾 <code>addStretch()</code>，窗口拉高时内容顶对齐、下方留白（可接受，但状态区不会随高度上移）。</li>
+  </ul>
+  <p><b>结论</b>：状态与控制合并（页头胶囊 + 卡片内固定按钮槽位），保存位置路径行改为弹性省略区。</p>
+</div>
+
+<h3>2.3 配色</h3>
+<div class="card">
+  <p><b>现状令牌</b>（<code>panelstyle.cpp:57-83</code>、<code>1268-1272</code>）：</p>
+  <table>
+    <thead><tr><th>角色</th><th>晴岚浅</th><th>晴岚深</th><th>极轨</th></tr></thead>
+    <tbody>
+      <tr><td>窗口底</td><td><code>#f2f6ff</code></td><td><code>#192038</code></td><td><code>#0d1322</code></td></tr>
+      <tr><td>卡片底</td><td><code>rgba(255,255,255,222)</code></td><td><code>rgba(40,49,78,231)</code></td><td><code>rgba(18,27,44,242)</code></td></tr>
+      <tr><td>正文 / 次要</td><td><code>#151d3b</code> / <code>#4e5c7b</code></td><td><code>#edf0ff</code> / <code>#b6c3e1</code></td><td><code>#eef4ff</code> / <code>#a8b6d2</code></td></tr>
+      <tr><td>强调（link/highlight）</td><td><code>#5944c3</code></td><td><code>#c4b7ff</code></td><td><code>#73f4f1</code></td></tr>
+      <tr><td>卡片描边</td><td><code>#fdfdff</code></td><td><code>#4b567d</code></td><td><code>#314764</code></td></tr>
+      <tr><td>主卡 tint</td><td><code>#e6eeff</code> / <code>#eee8ff</code></td><td><code>#28385c</code> / <code>#37305d</code></td><td><code>#152c42</code> / <code>#25213e</code></td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li><span class="bad">浅色描边几乎不可见</span>——<code>#fdfdff</code> 与近白卡片底色几乎同色，卡片边界只能依赖 <code>CardShadow</code>（晴岚浅色 alpha 仅 4），在 <code>#f2f6ff</code> 背景上边界偏弱。</li>
+    <li><span class="bad">深色主卡不突出</span>——深色 tint <code>#28385c</code> / <code>#37305d</code> 与卡片底 <code>#28314d</code> 亮度接近，主卡在深色主题下几乎失去主次。</li>
+    <li><span class="bad">开关关闭态过重</span>——<code>#8792a3</code> 在浅色背景上的视觉重量超过次要文字（<code>#4e5c7b</code>），关闭状态反而更抢眼。</li>
+    <li><span class="bad">缺语义色</span>——录制中 / 已暂停 / 计划中没有任何专用颜色，仅靠文案区分；「停止并保存」也没有危险色。</li>
+  </ul>
+  <p><b>结论</b>：描边改为 <code>rgba(21,29,59,.08)</code>；主卡主色由图标 tile 承担；补充 <code>--recording</code> / <code>--warn</code> / <code>--ok</code> / <code>--danger</code> 语义色。</p>
+</div>
+
+<h3>2.4 字体</h3>
+<div class="card">
+  <p><b>现状</b>：全局未显式指定 <code>font-family</code>（仅 keycap / metricValue 指定 <code>Segoe UI</code> 或 <code>Consolas</code>）；字号档 <code>12/14/16/20/24/34</code>；字重仅 400 / 600 / 700；QSS 不支持行高。</p>
+  <ul>
+    <li><span class="bad">中文字体栈缺失</span>——中文回退字体取决于 Qt 与系统配置，不同机器上可能落到宋体，观感不一致。</li>
+    <li><span class="bad">数字未等宽</span>——录制计时（<code>rec.timeText()</code>）与系统信息百分比使用比例字体，数值变化时宽度跳动。</li>
+    <li><span class="bad">层级跨度不足</span>——20px（<code>featureName</code>）与 16px（<code>cardName</code>）只差 4px，主次拉不开；缺 13px 档，「上次录像」「分辨率提示」这类次要信息只能挤在 14px。</li>
+  </ul>
+  <p><b>结论</b>：统一字体栈 <code>"Segoe UI","Microsoft YaHei UI","PingFang SC"</code>；数值统一等宽 + <code>tabular-nums</code>；字号改 <code>12/13/14/16/20/24</code> 并补行高 1.4–1.5。</p>
+</div>
+
+<h3>2.5 间距</h3>
+<div class="card">
+  <p><b>现状令牌</b>（<code>panelstyle.h:64-68</code>）：<code>textGap 4</code> / <code>controlGap 8</code> / <code>cardGap 12</code> / <code>cardInset 16</code> / <code>pageInset 20</code>；页面内另有 <code>addSpacing(4)</code>、<code>addSpacing(7)</code>、<code>addSpacing(10)</code>、<code>setSpacing(3)</code> 等硬编码；卡片阴影占位 <code>cardShadowMargins{10,10,10,13}</code>。</p>
+  <ul>
+    <li>4/8/12/16/20 体系本身合理，但缺少「分组内 12」与「页面级 24」两档，卡片内 title→desc（4）与 desc→control（8）之间没有中间档。</li>
+    <li><span class="bad">硬编码值破坏体系</span>——同一页面里同时出现 3 / 7 / 10 / 12，缩放与换主题时最容易出现「差一点」的错位。</li>
+    <li><span class="bad">阴影占位不对称</span>——下方多 3px，导致相邻卡片视觉间距上下不等。</li>
+  </ul>
+  <p><b>结论</b>：间距只允许 4 / 8 / 12 / 16 / 20 / 24；阴影边距四边统一 12。</p>
+</div>
+
+<h3>2.6 组件样式</h3>
+<div class="card">
+  <table>
+    <thead><tr><th style="width:110px">组件</th><th>现状实现</th><th>问题</th></tr></thead>
+    <tbody>
+      <tr><td>工具卡 <code>toolCard</code></td><td><code>QPushButton</code> + <code>CardShadow</code>，圆角 16（极轨 10），<code>min-height 72/84</code>，内边距 16/12，子控件全部 <code>WA_TransparentForMouseEvents</code>（<code>panelstyle.cpp:727-776</code>）</td><td>无独立禁用样式（继承 <code>QPushButton:disabled</code> 的透明背景）；晴岚 / 经典下无焦点样式；圆角与按钮差 7px</td></tr>
+      <tr><td>卡片 <code>surfaceCard</code></td><td><code>QFrame#whiteCard</code> + <code>CardShadow</code>（<code>panelstyle.cpp:519-525</code>）</td><td>与工具卡同底色同圆角，设置卡与入口卡权重相同，缺少「容器 vs 按钮」的形态差异</td></tr>
+      <tr><td>开关 <code>Switch</code></td><td>自绘 40×26，轨道 34×16 圆角 8，滑块半径 6（<code>panelstyle.cpp:777-806</code>）</td><td>命中区 40×26 但视觉轨道仅 34×16；滑块 12px 偏小；关闭态颜色过重</td></tr>
+      <tr><td>按钮</td><td>圆角 9、<code>padding:6px 12px</code>、<code>min-height:20px</code>（实高约 32）</td><td>只有一档高度；次要操作（打开 / 更改）与主要操作同权重</td></tr>
+      <tr><td>下拉 <code>choiceBox</code></td><td>圆角 9、<code>min-width:150px</code></td><td>与按钮同款底色，表单里缺少「可输入感」的描边</td></tr>
+      <tr><td>快捷键 <code>keycap</code></td><td>12px、圆角 8（经典）/ 5（极轨）、<code>padding:3px 8px</code></td><td>圆角与按钮 9 / 卡片 16 都不对齐，三套主题三种圆角</td></tr>
+    </tbody>
+  </table>
+  <p><b>结论</b>：建立圆角令牌（卡片 16 / 控件 10 / 胶囊 6），开关升级 44×24，按钮高度分 32 / 36 两档，次要操作改描边按钮。</p>
+</div>
+
+<h3>2.7 交互反馈</h3>
+<div class="card">
+  <p><b>现状实现</b>：hover → <code>CardShadow</code> 动画（spread 6→9、下沉 2→3、alpha ×2，时长 40–180ms OutCubic）+ 工具卡描边变 <code>palette(link)</code>；press → 整块背景变 <code>midlight</code>；全局 <code>HoverLayer</code> 提供 155ms hover 染色，但<b>显式排除工具卡与插件卡</b>（<code>motion.cpp:43</code>）；焦点 → QSS 全局 <code>outline:0</code>，仅极轨给 <code>toolCard:focus</code> 描边；状态 → <code>recordingUI()</code> 每秒刷新，计时以空格拼接到状态文本；通知 → <code>notifications.attachTo(titleBar)</code>。</p>
+  <ul>
+    <li><span class="bad">主操作缺少「可按下」暗示</span>——工具卡既没有 hover 染色，也没有位移或缩放，反馈只有描边变色 + 阴影加深。</li>
+    <li><span class="bad">按压无回弹</span>——press 整块换色，没有 scale / 位移，缺少物理感。</li>
+    <li><span class="bad">键盘焦点不可见</span>——Tab 能到达工具卡，但在晴岚 / 经典主题下没有任何可见焦点（<code>panelstyle.cpp:1301</code> 全局 <code>outline:0</code>）。</li>
+    <li><span class="bad">禁用态让卡片「消失」</span>——录制开始后主卡禁用，<code>QPushButton:disabled{background:transparent}</code>（<code>panelstyle.cpp:1231</code>、<code>1305</code>）使卡片底色与阴影同时消失，用户容易误判功能被移除。</li>
+    <li><span class="bad">计时抖动</span>——<code>mainwindow.cpp:374-379</code> 用空格拼接计时文本，比例字体下宽度随数字变化。</li>
+    <li><span class="bad">准备阶段无指示</span>——<code>hud.preparing()</code> 期间页面没有任何进度或骨架提示。</li>
+    <li><span class="bad">反馈位置偏</span>——成功 / 失败提示在标题栏，页面内无 inline 反馈，录制场景下用户视线在卡片上，容易漏看。</li>
+  </ul>
+  <p><b>结论</b>：补焦点环、禁用态保留卡片、计时等宽、hover / press 微动效、准备态指示、页面内 inline 反馈。</p>
+</div>
+
+<h3>2.8 响应式表现</h3>
+<div class="card">
+  <p><b>现状</b>：窗口最小 <code>620+2×14=648</code> × <code>440+28=468</code>，默认 <code>908 × 618</code>；侧栏固定 124px；页面横向滚动关闭；<code>AdaptiveRow</code> 以<b>行自身宽度</b>判断方向（<code>panelstyle.cpp:456-460</code>），三行阈值 680 / 510 / 650；主题横幅高度随窗口高度 &lt;580 在 64 / 76 / 84 间切换（<code>mainwindow.cpp:61-64</code>、<code>1345-1350</code>）。</p>
+  <ul>
+    <li><span class="bad">三个阈值不一致</span>——缩放窗口时主卡先折、次卡后折、详情卡最后折，折叠节奏不可预测，用户无法建立「多宽会变单列」的心智模型。</li>
+    <li><span class="bad">阈值与窗口宽度换算隐晦</span>——阈值基于行宽（含 <code>pageInset 40</code>），换算到窗口宽度约 852 / 682 / 822，代码里看不出对应关系。</li>
+    <li><span class="bad">最小宽度下首屏信息不足</span>——648px 时三行全部竖排，页面总高约 900px，而最小窗口高度仅 468px，首屏只能看到主卡，状态与保存位置必须滚动。</li>
+    <li><span class="bad">侧栏不可折叠</span>——窄窗口下侧栏占 19% 宽度且始终占位。</li>
+    <li>保存位置路径使用 <code>FolderLabel</code> 省略，窄窗口下表现正确（<code>panelstyle.cpp:858-880</code>）。</li>
+  </ul>
+  <p><b>结论</b>：统一 700px 断点；状态胶囊固定在页头保证窄窗口首屏可见；侧栏图标化列入后续项。</p>
+</div>
+
+<h2>3 · 美化建议（按优先级）</h2>
+
+<h3><span class="tag p0">P0</span> 结构性与可用性问题 —— 建议优先落地</h3>
+<table>
+  <thead><tr><th style="width:36px">#</th><th style="width:190px">建议</th><th>理由</th><th>预期效果</th><th style="width:190px">落地位置</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>装饰横幅改为信息型页头：标题 + 副标题 + 右侧状态胶囊（含计时）</td><td>经典主题下页面无标题；状态信息用最大字号却埋在第二屏；横幅占 84px 垂直空间却只承载两行静态文字</td><td>首屏即可判断「现在能不能录、录了多久」；三套主题表现一致；首屏可多容纳一行内容</td><td><code>mainwindow.cpp:40-113</code>（ThemeBanner）、<code>1003-1005</code></td></tr>
+    <tr><td>2</td><td>为所有可点击元素补可见焦点环（2px 强调色 + 2px 偏移）</td><td>全局 <code>outline:0</code>，晴岚 / 经典主题下工具卡无焦点样式，键盘用户无法定位</td><td>键盘可达性达标；Tab 遍历时焦点位置一目了然</td><td><code>panelstyle.cpp:1301</code>；可复用 <code>NavigationButton</code> / <code>SectionTabs</code> 的自绘焦点条做法</td></tr>
+    <tr><td>3</td><td>禁用态保留卡片：降不透明度 + 去饱和，不再透明</td><td>录制开始后主卡背景与阴影同时消失，容易被误读为「功能没了」</td><td>状态连续，用户明确知道「功能还在，只是暂时不可点」</td><td><code>panelstyle.cpp:1231</code>、<code>1305</code>，为 <code>#toolCard:disabled</code> 单独设样式</td></tr>
+    <tr><td>4</td><td>计时拆分为独立等宽标签（Consolas + 固定宽度 + tabular 数字）</td><td>空格拼接 + 比例字体导致宽度抖动，录制中视觉噪音明显</td><td>计时跳动时布局完全稳定；与系统信息页的数值风格统一</td><td><code>mainwindow.cpp:374-379</code>、<code>panelstyle.cpp:1296-1300</code></td></tr>
+    <tr><td>5</td><td>三行断点统一为 700px（行宽）</td><td>680 / 510 / 650 三个阈值造成折叠节奏错乱</td><td>缩放窗口时「双列↔单列」一次到位，行为可预测</td><td><code>mainwindow.cpp:1007</code>、<code>1008</code>、<code>1028</code>（需回归其他页面的 <code>adaptiveRow</code> 调用）</td></tr>
+  </tbody>
+</table>
+
+<h3><span class="tag p1">P1</span> 层级与一致性</h3>
+<table>
+  <thead><tr><th style="width:36px">#</th><th style="width:190px">建议</th><th>理由</th><th>预期效果</th><th style="width:190px">落地位置</th></tr></thead>
+  <tbody>
+    <tr><td>6</td><td>次级卡加分组标题「更多截图与录制」，主卡图标改彩色 tile</td><td>主次只靠渐变与 4px 字号差区分；5 张卡平铺缺少结构</td><td>「彩色 = 主操作」语义建立，扫读时主入口 1 秒内可定位</td><td><code>mainwindow.cpp:1022-1025</code>、<code>panelstyle.cpp:1238-1239</code></td></tr>
+    <tr><td>7</td><td>卡片描边改 <code>rgba(21,29,59,.08)</code>，阴影改两层柔阴影</td><td>晴岚浅色描边 <code>#fdfdff</code> 与底色几乎同色，边界只靠 alpha=4 的阴影</td><td>卡片在 <code>#f2f6ff</code> 背景上边界清晰，深浅主题表现一致</td><td><code>panelstyle.cpp:1268-1272</code>、<code>513-514</code></td></tr>
+    <tr><td>8</td><td>开关升级 44×24，关闭态改 <code>#c5cfe0</code></td><td>轨道 34×16、滑块 12px 偏小；关闭态比次要文字还重</td><td>命中区域更大，关闭态退到背景层，状态对比更明确</td><td><code>panelstyle.cpp:777-806</code></td></tr>
+    <tr><td>9</td><td>状态卡补「上次录像」元信息（文件名 · 时长 · 分辨率）</td><td>等待录制时卡片里只有一行字，「播放上次录像」缺少上下文</td><td>空态不再空洞，用户能确认要播放的是哪一段</td><td><code>mainwindow.cpp:1069-1084</code></td></tr>
+    <tr><td>10</td><td>引入语义色：录制中（红）/ 已暂停（琥珀）/ 计划中（强调）/ 成功（绿）</td><td>当前状态只靠文字区分，扫读成本高</td><td>状态胶囊圆点 + 按钮语义化，异常状态一眼可辨</td><td><code>panelstyle.cpp:38-86</code> 调色板新增角色</td></tr>
+    <tr><td>11</td><td>统一字体栈与字号档（12/13/14/16/20/24）+ 数值等宽</td><td>中文回退字体不可控；20px 与 16px 层级跨度过小；缺次要说明档</td><td>跨机器观感一致，层级清晰，数字不再抖动</td><td><code>panelstyle.cpp:1295-1300</code></td></tr>
+    <tr><td>12</td><td>圆角令牌化：卡片 16 / 控件 10 / 胶囊 6</td><td>16 / 10 / 9 / 7 / 5 五档混用，组件不同源</td><td>整套界面「同一个家族」感增强</td><td><code>panelstyle.cpp:1276-1284</code>、<code>1302</code>、<code>1333</code></td></tr>
+  </tbody>
+</table>
+
+<h3><span class="tag p2">P2</span> 打磨项</h3>
+<table>
+  <thead><tr><th style="width:36px">#</th><th style="width:190px">建议</th><th>理由</th><th>预期效果</th><th style="width:190px">落地位置</th></tr></thead>
+  <tbody>
+    <tr><td>13</td><td>hover 上浮 1px + 阴影加深，press <code>scale(.985)</code>，160ms OutCubic</td><td>工具卡被 <code>HoverLayer</code> 排除，缺少按下反馈</td><td>主操作具备「可按下」质感；需遵循 <code>motionEnabled()</code></td><td><code>panelstyle.cpp:470-517</code>、<code>motion.cpp:43</code></td></tr>
+    <tr><td>14</td><td>保存位置：路径等宽 + 中间省略，「打开 / 更改」改描边按钮</td><td>路径与按钮同权重，窄窗口下路径被压缩</td><td>降低视觉噪音，路径信息更易读</td><td><code>mainwindow.cpp:1086-1110</code>、<code>panelstyle.cpp:858-880</code></td></tr>
+    <tr><td>15</td><td>准备阶段（<code>hud.preparing()</code>）加页面内进度指示</td><td>准备期间页面无任何反馈，用户不确定是否已开始</td><td>消除「点了没反应」的疑虑</td><td><code>mainwindow.cpp:355-380</code></td></tr>
+    <tr><td>16</td><td>窄窗口（内容区 &lt; 720px）侧栏图标化，状态胶囊吸顶</td><td>侧栏固定 124px 占 19% 宽度；最小窗口首屏看不到状态</td><td>窄窗口下内容区可多出约 60px，首屏信息完整</td><td><code>mainwindow.cpp:936-974</code></td></tr>
+    <tr><td>17</td><td>关键操作改为页面内 inline 反馈，标题栏通知仅留系统级消息</td><td>录制场景视线在卡片上，标题栏提示容易漏看</td><td>操作结果就地确认，减少误操作</td><td><code>mainwindow.cpp:250-253</code>、<code>ui/notification.cpp</code></td></tr>
+    <tr><td>18</td><td>清理硬编码间距 3 / 7 / 10 / 12，阴影边距四边统一 12</td><td>破坏 4/8/12/16/20 体系；阴影占位上下不对称</td><td>间距节奏一致，后续换主题不易错位</td><td><code>mainwindow.cpp:1121</code>、<code>1186</code>、<code>1191</code>；<code>panelstyle.h:73</code></td></tr>
+  </tbody>
+</table>
+
+<h2>4 · 落地顺序与风险</h2>
+<div class="card">
+  <ol>
+    <li><b>第一批（低风险，纯样式）</b>：P0-2 焦点环、P0-3 禁用态、P0-4 计时等宽、P1-7 描边阴影、P1-8 开关、P1-12 圆角。全部可在 <code>themeStylesheet()</code> / <code>stylesheet()</code> 追加覆盖规则完成，不动布局代码。</li>
+    <li><b>第二批（结构）</b>：P0-1 页头、P0-5 断点统一、P1-6 分组与图标 tile。断点统一会影响所有 <code>adaptiveRow</code> 调用点（截图录屏、健康助手、插件中心等），需逐页回归。</li>
+    <li><b>第三批（打磨）</b>：P2 全部。动效需遵循 <code>motionEnabled()</code>，在系统关闭动画时不得残留过渡。</li>
+  </ol>
+  <div class="note">
+    <b>需要提前决策的两点：</b>
+    <ul style="margin:6px 0 0">
+      <li>极轨主题当前卡片圆角为 10px，与新令牌（16px）冲突——是统一为 16，还是把「极轨更硬朗」作为正式主题差异保留？</li>
+      <li>主题横幅的两张位图资源（<code>qinglan-banner.png</code> / <code>jigui-banner.png</code>）在改为信息型页头后是否保留为可选装饰？若保留，需明确它与页头的信息分工，避免再次出现「标题与状态分离」。</li>
+    </ul>
+  </div>
+</div>
+
+<h2>5 · 验收清单</h2>
+<div class="card">
+  <ul>
+    <li>经典 / 晴岚浅 / 晴岚深 / 极轨四种外观下，截图录屏页首屏都能看到标题与当前录制状态。</li>
+    <li>Tab 键遍历全页，每个可聚焦元素都有可见焦点环，且焦点环不被卡片圆角裁切。</li>
+    <li>录制中 / 已暂停 / 计划中三态下主卡禁用但仍可见，状态胶囊与计时文本位置不抖动。</li>
+    <li>窗口宽度 648 / 760 / 908 / 1180 四档下布局符合预期：内容区 ≥700px 双列，&lt;700px 单列，切换一次到位。</li>
+    <li>系统关闭「动画效果」时无残留过渡；<code>CardShadow</code> 与 hover 反馈均降级为即时切换。</li>
+    <li>其余 6 个页面在公共样式调整后无回归（重点：插件中心卡片分列、网络表格、设置页主题预览）。</li>
+  </ul>
+</div>
+
+</div>
+</body>
+</html>

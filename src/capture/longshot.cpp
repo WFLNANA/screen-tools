@@ -281,7 +281,7 @@ class SelectionOverlay
                                      QRect(outer.left(), region.bottom() + 1, outer.width(), line),
                                      QRect(outer.left(), region.top(), line, region.height()),
                                      QRect(region.right() + 1, region.top(), line, region.height())})
-                add(tile, edge, QColor("#71b7ff"), "longShotEdge");
+                add(tile, edge, PanelStyle::tokens().overlayEdge, "longShotEdge");
         }
     }
 };

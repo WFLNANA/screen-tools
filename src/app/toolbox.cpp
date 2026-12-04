@@ -316,7 +316,8 @@ std::optional<QPoint> Picker::exec()
         active = views.front().get();
     const bool pinning = tool == Tool::PinWindow;
     if (pinning)
-        QApplication::setOverrideCursor(QCursor(pinArtwork(32, active->screen()->devicePixelRatio(), QColor("#243552")),
+        QApplication::setOverrideCursor(QCursor(pinArtwork(32, active->screen()->devicePixelRatio(),
+                                                           PanelStyle::tokens().overlayBadge),
                                                 16, 27));
     const auto restoreCursor = qScopeGuard([pinning] {
         if (pinning)
@@ -344,7 +345,7 @@ class PinMarker final : public QPushButton
     {
         const auto scale = devicePixelRatioF();
         if (artwork.isNull() || artwork.devicePixelRatio() != scale)
-            artwork = pinArtwork(22, scale, QColor("#243552"));
+            artwork = pinArtwork(22, scale, PanelStyle::tokens().overlayBadge);
         QPainter painter(this);
         // A nearly transparent hit surface keeps the space around the glyph clickable on Windows.
         painter.fillRect(rect(), QColor(0, 0, 0, 1));
@@ -488,7 +489,6 @@ QPixmap appIcon(HWND window)
 }
 
 constexpr int recentColorLimit = 12;
-constexpr int swatchesPerRow = 6;
 constexpr auto historyKey = "toolbox/recentColors";
 
 class ColorSwatch final : public QPushButton
@@ -496,9 +496,11 @@ class ColorSwatch final : public QPushButton
     QColor color;
 
   public:
+    static constexpr int swatchWidth = 44;
+
     ColorSwatch()
     {
-        setFixedSize(44, 40);
+        setFixedSize(swatchWidth, 40);
         setCursor(Qt::PointingHandCursor);
         setProperty("deskAllowTooltip", true);
     }
@@ -529,13 +531,60 @@ class ColorSwatch final : public QPushButton
     }
 };
 
-QVBoxLayout *section(QHBoxLayout *row, const QString &title)
+class ColorHistory final : public QWidget
+{
+    QGridLayout *grid = new QGridLayout(this);
+    QList<ColorSwatch *> swatches;
+    int columns = 1;
+
+  public:
+    ColorHistory()
+    {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        grid->setSpacing(PanelStyle::controlGap);
+    }
+
+    void append(ColorSwatch *swatch)
+    {
+        const auto index = swatches.size();
+        swatches.append(swatch);
+        grid->addWidget(swatch, int(index / columns), int(index % columns));
+    }
+
+    QSize minimumSizeHint() const override
+    {
+        return {ColorSwatch::swatchWidth, grid->minimumSize().height()};
+    }
+
+  protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        const int available = (width() + grid->spacing()) / (ColorSwatch::swatchWidth + grid->spacing());
+        const int next = qBound(1, available, 6);
+        if (next == columns)
+            return;
+        columns = next;
+        for (int i = 0; i < swatches.size(); ++i)
+        {
+            grid->removeWidget(swatches[i]);
+            grid->addWidget(swatches[i], i / columns, i % columns);
+        }
+        updateGeometry();
+    }
+};
+
+QVBoxLayout *section(QBoxLayout *row, const QString &title)
 {
     auto *card = PanelStyle::surfaceCard();
     row->addWidget(card, 1);
     auto *layout = new QVBoxLayout(card);
     layout->setAlignment(Qt::AlignTop);
-    layout->setContentsMargins(16, 12, 16, 12);
+    layout->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
+                               PanelStyle::cardInset, PanelStyle::cardGap);
+    layout->setSpacing(PanelStyle::controlGap);
     layout->addWidget(label(title, "cardName"));
     return layout;
 }
@@ -547,9 +596,7 @@ struct Toolbox::State
           const std::function<void(Tool)> &launch)
         : owner(owner), settings(settings), notifications(notifications)
     {
-        auto *tools = new QHBoxLayout;
-        tools->setSpacing(12);
-        page->addLayout(tools);
+        auto *tools = PanelStyle::adaptiveRow(*page, 620);
         for (const Tool tool : {Tool::PinWindow, Tool::PickColor})
         {
             const bool pin = tool == Tool::PinWindow;
@@ -563,26 +610,24 @@ struct Toolbox::State
             QObject::connect(card, &QPushButton::clicked, &owner, [launch, tool] { launch(tool); });
         }
 
-        auto *details = new QHBoxLayout;
-        details->setSpacing(12);
-        page->addLayout(details);
+        page->addSpacing(PanelStyle::textGap);
+        auto *details = PanelStyle::adaptiveRow(*page, 620);
         pinList = section(details, "已置顶窗口");
         emptyPins = label("暂无置顶窗口", "muted");
         pinList->addWidget(emptyPins);
         auto *colors = section(details, "最近拾取");
         emptyColor = label("暂无拾取记录", "muted");
         colors->addWidget(emptyColor);
-        auto *grid = new QGridLayout;
-        grid->setAlignment(Qt::AlignLeft);
-        grid->setSpacing(6);
-        colors->addLayout(grid);
+        auto *history = new ColorHistory;
+        colors->addWidget(history);
         for (int i = 0; i < recentColorLimit; ++i)
         {
             auto *swatch = new ColorSwatch;
             swatches[i] = swatch;
-            grid->addWidget(swatch, i / swatchesPerRow, i % swatchesPerRow);
+            history->append(swatch);
             QObject::connect(swatch, &QPushButton::clicked, &owner, [this, swatch] { openColorFormats(*swatch); });
         }
+        colorHistory = history;
         const auto stored = settings.value(historyKey).toStringList();
         for (const auto &hex : stored)
         {
@@ -621,6 +666,7 @@ struct Toolbox::State
     QVBoxLayout *pinList;
     QPushButton *pinCard;
     QLabel *emptyPins, *emptyColor;
+    ColorHistory *colorHistory;
     QList<QRgb> recentColors;
     std::array<ColorSwatch *, recentColorLimit> swatches;
     Picker *picker = nullptr;
@@ -808,6 +854,7 @@ struct Toolbox::State
     void refreshColors()
     {
         emptyColor->setVisible(recentColors.isEmpty());
+        colorHistory->setVisible(!recentColors.isEmpty());
         for (int i = 0; i < recentColorLimit; ++i)
         {
             if (i < recentColors.size())

@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="qinglan-light" data-variant="after" data-annot="on" data-state="idle">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>简助手 · 截图录屏页面改版示例</title>
+<style>
+/* ============ 设计令牌（对齐 PanelStyle 晴岚/极轨调色板） ============ */
+:root{
+  --bg-window:#f2f6ff; --bg-base:#ffffff; --bg-sidebar:transparent;
+  --text:#151d3b; --text-muted:#4e5c7b;
+  --surface:rgba(255,255,255,222); --surface-2:#e9edfc; --surface-3:#eae8ff;
+  --accent:#5944c3; --accent-2:#6b46d6; --accent-soft:#eee8ff;
+  --tint-blue:#e6eeff; --tint-violet:#eee8ff;
+  --border:rgba(21,29,59,.08); --border-strong:rgba(21,29,59,.14);
+  --ok:#1f9d63; --warn:#c77700; --danger:#c0392b;
+  --shadow:0 1px 2px rgba(31,54,80,.06),0 8px 24px rgba(31,54,80,.06);
+  --shadow-hover:0 2px 4px rgba(31,54,80,.08),0 14px 32px rgba(31,54,80,.10);
+  --r-card:16px; --r-ctl:10px; --r-chip:6px;
+  --gap-1:4px; --gap-2:8px; --gap-3:12px; --gap-4:16px; --gap-5:20px; --gap-6:24px;
+  --font:"Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,"Courier New",monospace;
+}
+[data-theme="qinglan-dark"]{
+  --bg-window:#192038; --bg-base:#28314d; --bg-sidebar:transparent;
+  --text:#edf0ff; --text-muted:#b6c3e1;
+  --surface:rgba(40,49,78,231); --surface-2:#35405e; --surface-3:#37316a;
+  --accent:#c4b7ff; --accent-2:#6948ca; --accent-soft:#37305d;
+  --tint-blue:#28385c; --tint-violet:#37305d;
+  --border:rgba(255,255,255,.10); --border-strong:rgba(255,255,255,.18);
+  --ok:#4bd08f; --warn:#f0b35a; --danger:#f08b80;
+  --shadow:0 1px 2px rgba(0,5,12,.30),0 8px 24px rgba(0,5,12,.28);
+  --shadow-hover:0 2px 4px rgba(0,5,12,.36),0 14px 32px rgba(0,5,12,.40);
+}
+[data-theme="jigui"]{
+  --bg-window:#0d1322; --bg-base:#17253a; --bg-sidebar:rgba(19,28,45,190);
+  --text:#eef4ff; --text-muted:#a8b6d2;
+  --surface:rgba(18,27,44,242); --surface-2:#1a2c41; --surface-3:#143644;
+  --accent:#73f4f1; --accent-2:#73f4f1; --accent-soft:#143644;
+  --tint-blue:#152c42; --tint-violet:#25213e;
+  --border:#314764; --border-strong:#416c81;
+  --ok:#4bd08f; --warn:#f0b35a; --danger:#f08b80;
+  --r-card:10px; --r-ctl:7px; --r-chip:5px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{font-family:var(--font);background:#dfe5f2;color:#151d3b;-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+
+/* ============ 演示控制条 ============ */
+.demo{position:sticky;top:0;z-index:40;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;
+  padding:10px 16px;background:#111827;color:#e5e7eb;font-size:13px}
+.demo h1{margin:0;font-size:14px;font-weight:600;color:#fff}
+.demo label{display:flex;align-items:center;gap:6px}
+.demo .seg{display:inline-flex;background:#1f2937;border-radius:8px;padding:2px}
+.demo .seg button{background:transparent;border:0;color:#cbd5e1;padding:5px 10px;border-radius:6px;cursor:pointer;font-size:13px}
+.demo .seg button[aria-pressed="true"]{background:#4f46e5;color:#fff}
+.demo input[type=range]{width:150px}
+.demo .val{font-family:var(--mono);font-size:12px;color:#9ca3af;min-width:56px}
+
+/* ============ 窗口外壳 ============ */
+.stage{display:flex;gap:20px;align-items:flex-start;padding:24px;flex-wrap:wrap}
+.window{width:908px;max-width:100%;background:var(--bg-window);border-radius:19px;
+  box-shadow:0 18px 48px rgba(15,23,42,.22),0 2px 6px rgba(15,23,42,.12);overflow:hidden;
+  display:flex;flex-direction:column;min-height:640px;transition:width .18s ease}
+.titlebar{height:36px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;flex:0 0 auto}
+.titlebar .logo{width:20px;height:20px;border-radius:6px;background:linear-gradient(135deg,#5866d8,#6b46d6);
+  display:grid;place-items:center}
+.titlebar .logo svg{width:14px;height:14px}
+.titlebar .name{font-size:14px;font-weight:600;color:var(--text)}
+.titlebar .spacer{flex:1}
+.win-btn{width:26px;height:26px;border:0;background:transparent;border-radius:6px;cursor:pointer;
+  display:grid;place-items:center;color:var(--text-muted)}
+.win-btn:hover{background:var(--surface-2)}
+.win-btn.close:hover{background:#dc5364;color:#fff}
+.content{display:flex;flex:1;min-height:0}
+.sidebar{width:124px;flex:0 0 124px;border-right:1px solid var(--border);padding:8px 8px 14px;
+  display:flex;flex-direction:column;gap:4px;background:var(--bg-sidebar)}
+.nav{display:flex;align-items:center;gap:6px;width:100%;min-height:44px;padding:0 10px;border:0;
+  background:transparent;border-radius:10px;color:var(--text-muted);font-size:14px;cursor:pointer;text-align:left;white-space:nowrap}
+.nav svg{width:22px;height:22px;flex:0 0 22px}
+.nav:hover{background:var(--surface-2)}
+.nav[aria-current="page"]{background:var(--surface-3);color:var(--accent);font-weight:600}
+.nav .grow{flex:1}
+.panel-body{flex:1;min-width:0;padding:6px;display:flex;flex-direction:column}
+.page{flex:1;overflow:auto;padding:8px 20px 16px;display:flex;flex-direction:column;gap:12px}
+
+/* ============ 通用组件 ============ */
+.card{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow)}
+.h{font-size:16px;font-weight:600;color:var(--text);margin:0}
+.muted{font-size:14px;color:var(--text-muted);margin:0}
+.section{font-size:16px;font-weight:600;color:var(--text);margin:0}
+.btn{background:var(--surface-2);color:var(--text);border:0;border-radius:var(--r-ctl);padding:6px 12px;
+  min-height:32px;font-size:14px;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.btn:hover{background:var(--surface-3)}
+.btn:active{transform:translateY(1px)}
+.btn[disabled]{color:var(--text-muted);opacity:.55;cursor:not-allowed}
+.btn.ghost{background:transparent;border:1px solid var(--border-strong)}
+.btn.ghost:hover{background:var(--surface-2)}
+.btn.accent{color:#fff;background:linear-gradient(135deg,#5866d8,#6b46d6)}
+.btn.accent:hover{filter:brightness(1.06)}
+.btn svg{width:16px;height:16px}
+.keycap{font-family:var(--mono);font-size:12px;color:var(--text-muted);background:var(--bg-base);
+  border:1px solid var(--border-strong);border-radius:var(--r-chip);padding:3px 8px;white-space:nowrap}
+
+/* 开关：现状 40×26 / 轨道 34×16；改版 44×24 / 轨道 40×20 */
+.switch{position:relative;width:40px;height:26px;border:0;background:transparent;cursor:pointer;padding:0;flex:0 0 auto}
+.switch i{position:absolute;left:3px;top:5px;width:34px;height:16px;border-radius:8px;background:#8792a3;transition:background .16s}
+.switch b{position:absolute;top:7px;left:6px;width:12px;height:12px;border-radius:50%;background:#fff;transition:left .16s}
+.switch[aria-checked="true"] i{background:var(--accent)}
+.switch[aria-checked="true"] b{left:22px}
+[data-variant="after"] .switch{width:44px;height:24px}
+[data-variant="after"] .switch i{left:2px;top:2px;width:40px;height:20px;border-radius:10px;background:#c5cfe0}
+[data-variant="after"] .switch b{top:5px;left:5px;width:14px;height:14px}
+[data-variant="after"] .switch[aria-checked="true"] b{left:25px}
+[data-variant="after"] .switch:hover i{filter:brightness(.96)}
+.switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:12px}
+
+/* ============ 现状：主题横幅 ============ */
+.banner{height:84px;border-radius:16px;padding:12px 20px;display:flex;flex-direction:column;justify-content:center;gap:4px;
+  background:linear-gradient(90deg,#f2f4ff 0%,rgba(238,242,255,.94) 34%,rgba(228,235,255,.11) 100%);
+  border:1px solid #fdfdff;position:relative;overflow:hidden}
+[data-theme="qinglan-dark"] .banner{background:linear-gradient(90deg,#202744 0%,rgba(32,39,68,.93) 34%,rgba(38,49,87,.49) 100%);border-color:#4b567d}
+[data-theme="jigui"] .banner{background:linear-gradient(90deg,#0b1124 0%,rgba(11,20,40,.92) 34%,rgba(11,20,40,.04) 100%);border-color:#496685}
+.banner h2{margin:0;font-size:24px;font-weight:600;color:var(--text)}
+.banner p{margin:0;font-size:14px;color:var(--text-muted)}
+.banner::after{content:"";position:absolute;right:-40px;top:-30px;width:220px;height:150px;border-radius:24px;
+  background:linear-gradient(135deg,rgba(88,102,216,.18),rgba(107,70,214,.06));transform:rotate(-8deg)}
+
+/* ============ 改版：信息型页头 ============ */
+.pagehead{position:relative;display:flex;align-items:flex-end;gap:16px;padding:2px 2px 0}
+.pagehead .t h2{margin:0;font-size:22px;font-weight:600;letter-spacing:.2px;color:var(--text)}
+.pagehead .t p{margin:2px 0 0;font-size:13px;color:var(--text-muted)}
+.pill{margin-left:auto;display:inline-flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-radius:16px;
+  background:var(--surface);border:1px solid var(--border);box-shadow:var(--shadow);font-size:13px;color:var(--text)}
+.pill .dot{width:8px;height:8px;border-radius:50%;background:var(--text-muted)}
+.pill .clock{font-family:var(--mono);font-variant-numeric:tabular-nums;min-width:52px;text-align:right;color:var(--text-muted)}
+[data-state="recording"] .pill .dot{background:var(--danger);animation:pulse 1.2s infinite}
+[data-state="paused"] .pill .dot{background:var(--warn)}
+[data-state="planned"] .pill .dot{background:var(--accent)}
+@keyframes pulse{50%{opacity:.35}}
+
+/* ============ 行与断点 ============ */
+.row{container-type:inline-size;display:block}
+.row-primary{container-name:row-primary}
+.row-secondary{container-name:row-secondary}
+.row-details{container-name:row-details}
+.row-inner{display:grid;gap:12px;grid-template-columns:1fr}
+.grouplabel{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.6px;
+  color:var(--text-muted);margin:2px 2px 0}
+.grouplabel::after{content:"";flex:1;height:1px;background:var(--border)}
+
+/* 现状断点：主卡 680 / 次卡 510 / 详情 650（沿用 AdaptiveRow 各自阈值） */
+[data-variant="before"] .row-primary .row-inner{grid-template-columns:1fr}
+@container row-primary (min-width:680px){[data-variant="before"] .row-primary .row-inner{grid-template-columns:1fr 1fr}}
+@container row-secondary (min-width:510px){[data-variant="before"] .row-secondary .row-inner{grid-template-columns:repeat(3,1fr)}}
+@container row-details (min-width:650px){[data-variant="before"] .row-details .row-inner{grid-template-columns:1fr 1fr}}
+/* 改版断点：统一 700 */
+@container row-primary (min-width:700px){[data-variant="after"] .row-primary .row-inner{grid-template-columns:1fr 1fr}}
+@container row-secondary (min-width:700px){[data-variant="after"] .row-secondary .row-inner{grid-template-columns:repeat(3,1fr)}}
+@container row-details (min-width:700px){[data-variant="after"] .row-details .row-inner{grid-template-columns:1fr 1fr}}
+
+/* ============ 工具卡 ============ */
+.tool{position:relative;display:flex;flex-direction:column;gap:8px;width:100%;text-align:left;cursor:pointer;
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--r-card);box-shadow:var(--shadow);
+  padding:12px 16px;min-height:72px;transition:transform .16s cubic-bezier(.2,.8,.2,1),box-shadow .16s,border-color .16s,background .16s}
+.tool .line{display:flex;align-items:center;gap:12px}
+.tool .ico{width:34px;height:34px;flex:0 0 34px;display:grid;place-items:center;color:var(--accent)}
+.tool .ico svg{width:34px;height:34px}
+.tool .words{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1}
+.tool .name{font-size:16px;font-weight:600;color:var(--text)}
+.tool .desc{font-size:14px;color:var(--text-muted)}
+.tool.tint-blue{background:linear-gradient(135deg,var(--tint-blue),var(--surface))}
+.tool.tint-violet{background:linear-gradient(135deg,var(--tint-violet),var(--surface))}
+.tool.tint-blue .ico,.tool.tint-violet .ico{width:46px;height:46px;flex:0 0 46px}
+.tool.tint-blue .ico svg,.tool.tint-violet .ico svg{width:46px;height:46px}
+.tool.tint-blue .name,.tool.tint-violet .name{font-size:20px}
+.tool.tint-blue,.tool.tint-violet{min-height:84px}
+.tool .diagram{height:74px;border-radius:10px;background:var(--surface-2);display:grid;place-items:center;overflow:hidden}
+.tool .diagram svg{width:100%;height:100%}
+
+/* 现状交互：hover 只换边框色，press 整块变色，禁用后卡片消失，无焦点环 */
+[data-variant="before"] .tool:hover{border-color:var(--accent)}
+[data-variant="before"] .tool:active{background:var(--surface-3)}
+[data-variant="before"] .tool[disabled]{background:transparent;border-color:transparent;box-shadow:none;color:var(--text-muted)}
+[data-variant="before"] .tool[disabled] .ico,[data-variant="before"] .tool[disabled] .name{opacity:.45}
+/* 改版交互：hover 上浮 + 阴影加深，press 回弹，禁用保留卡片，focus-visible 焦点环 */
+[data-variant="after"] .tool:hover:not([disabled]){transform:translateY(-1px);box-shadow:var(--shadow-hover);border-color:var(--accent)}
+[data-variant="after"] .tool:active:not([disabled]){transform:scale(.985);background:var(--surface-3)}
+[data-variant="after"] .tool[disabled]{opacity:.5;filter:saturate(.4);cursor:not-allowed;box-shadow:none}
+[data-variant="after"] .tool:focus-visible,[data-variant="after"] .btn:focus-visible,
+[data-variant="after"] .nav:focus-visible,[data-variant="after"] select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+[data-variant="after"] .tool .ico{border-radius:12px;background:var(--accent-soft);color:var(--accent)}
+[data-variant="after"] .tool.tint-blue .ico{background:linear-gradient(135deg,#5866d8,#6b46d6);color:#fff}
+[data-variant="after"] .tool.tint-violet .ico{background:linear-gradient(135deg,#7b5cf0,#a24bd6);color:#fff}
+[data-variant="after"] .tool .name{font-size:15px}
+[data-variant="after"] .tool .desc{font-size:13px}
+[data-variant="after"] .tool.tint-blue .name,[data-variant="after"] .tool.tint-violet .name{font-size:19px}
+[data-variant="after"] .tool .desc{color:var(--text-muted)}
+
+/* ============ 设置卡 / 状态卡 ============ */
+.pad{padding:12px 16px;display:flex;flex-direction:column;gap:8px}
+.field{display:flex;align-items:center;gap:12px}
+.field .lab{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}
+select{background:var(--surface-2);border:0;border-radius:var(--r-ctl);padding:6px 10px;min-height:32px;min-width:150px;font-size:14px}
+.toggle-row{display:flex;align-items:center;gap:12px}
+.toggle-row .section{flex:1}
+.status-head{display:flex;align-items:center;gap:8px}
+.status-head .h{flex:1}
+.state-text{font-size:20px;font-weight:600;color:var(--text);margin:0;font-variant-numeric:tabular-nums}
+[data-variant="after"] .state-text{font-size:18px}
+.meta{font-size:12px;color:var(--text-muted);margin:0}
+.row-actions{display:flex;gap:8px;align-items:center}
+.path-row{display:flex;align-items:center;gap:12px}
+.path-row .ico{width:20px;height:20px;color:var(--text-muted);flex:0 0 20px}
+.path{flex:1;min-width:0;font-size:14px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-variant="after"] .path{font-family:var(--mono);font-size:13px}
+[data-variant="after"] .path-row .btn{background:transparent;border:1px solid var(--border-strong)}
+
+/* 状态可见性 */
+[data-state="idle"] .only-busy,[data-state="idle"] .only-plan{display:none}
+[data-state="recording"] .only-plan,[data-state="recording"] .only-idle{display:none}
+[data-state="paused"] .only-plan,[data-state="paused"] .only-idle{display:none}
+[data-state="planned"] .only-busy,[data-state="planned"] .only-idle{display:none}
+.only-before,.only-after{display:none}
+[data-variant="before"] .banner{display:flex}
+[data-variant="after"] .pagehead{display:flex}
+[data-variant="after"] .grouplabel{display:flex}
+[data-variant="after"] .meta{display:block}
+
+/* ============ 改动点标注 ============ */
+.pt{position:absolute;z-index:5;min-width:20px;height:20px;padding:0 5px;border-radius:10px;display:none;
+  place-items:center;font-size:11px;font-weight:700;color:#fff;background:#e11d48;box-shadow:0 2px 6px rgba(0,0,0,.25)}
+[data-annot="on"] .pt{display:grid}
+[data-variant="after"][data-annot="on"] .pt{background:#4f46e5}
+.pt.tl{top:-8px;left:-8px}
+.pt.tl-up{top:-16px;left:-10px}
+.pt.tr{top:-8px;right:-8px}
+.pt.ml{top:50%;left:-8px;transform:translateY(-50%)}
+.legend{flex:1 1 320px;min-width:300px;max-width:420px;background:#fff;border-radius:14px;padding:16px 18px;
+  box-shadow:0 10px 30px rgba(15,23,42,.12);font-size:13px;line-height:1.55;color:#1f2937}
+.legend h2{margin:0 0 4px;font-size:15px}
+.legend p.sub{margin:0 0 12px;color:#6b7280;font-size:12px}
+.legend ol{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px}
+.legend li{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:start}
+.legend li .n{width:20px;height:20px;border-radius:10px;background:#e11d48;color:#fff;display:grid;place-items:center;
+  font-size:11px;font-weight:700}
+[data-variant="after"] .legend li .n{background:#4f46e5}
+.legend li b{display:block;font-weight:600}
+.legend li span{color:#4b5563;font-size:12px}
+.legend .tag{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px;margin-right:6px;
+  background:#fee2e2;color:#b91c1c}
+.legend .tag.p1{background:#fef3c7;color:#92400e}
+.legend .tag.p2{background:#e0e7ff;color:#3730a3}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(12px);background:#111827;color:#fff;
+  padding:9px 14px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:60}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.note{font-size:12px;color:#6b7280;padding:0 24px 24px;max-width:980px}
+</style>
+</head>
+<body>
+
+<div class="demo">
+  <h1>截图录屏页面 · 改版示例</h1>
+  <label>版本
+    <span class="seg" id="segVariant">
+      <button data-v="before" aria-pressed="false">现状</button>
+      <button data-v="after" aria-pressed="true">改版</button>
+    </span>
+  </label>
+  <label>主题
+    <span class="seg" id="segTheme">
+      <button data-t="qinglan-light" aria-pressed="true">晴岚浅</button>
+      <button data-t="qinglan-dark" aria-pressed="false">晴岚深</button>
+      <button data-t="jigui" aria-pressed="false">极轨</button>
+    </span>
+  </label>
+  <label>录制状态
+    <span class="seg" id="segState">
+      <button data-s="idle" aria-pressed="true">等待</button>
+      <button data-s="recording" aria-pressed="false">录制中</button>
+      <button data-s="paused" aria-pressed="false">已暂停</button>
+      <button data-s="planned" aria-pressed="false">计划中</button>
+    </span>
+  </label>
+  <label>窗口宽度 <input type="range" id="width" min="648" max="1180" step="4" value="908"><span class="val" id="widthVal">908px</span></label>
+  <label><input type="checkbox" id="annot" checked> 标注改动点</label>
+</div>
+
+<div class="stage">
+  <div class="window" id="win">
+    <div class="titlebar">
+      <span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2-5 3 10 2-5h9"/></svg></span>
+      <span class="name">简助手</span>
+      <span class="spacer"></span>
+      <button class="win-btn" aria-label="最小化"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg></button>
+      <button class="win-btn close" aria-label="关闭"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+
+    <div class="content">
+      <nav class="sidebar" aria-label="主导航">
+        <button class="nav" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg>截图录屏</button>
+        <button class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="7" width="17" height="12" rx="2"/><path d="M9 7V5h6v2M3.5 12h17"/></svg>工具箱</button>
+        <button class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg>健康助手</button>
+        <button class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h3.5l2-5 3.5 10 2.5-6 1.5 1h5"/></svg>系统信息</button>
+        <button class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="2.2"/><path d="M5 12a7 7 0 0114 0M8.2 15.2a5 5 0 017.6 0M3 18.5h18"/></svg>网络</button>
+        <button class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="4" width="7" height="7" rx="1.6"/><rect x="13" y="4" width="7" height="7" rx="1.6"/><rect x="4" y="13" width="7" height="7" rx="1.6"/><rect x="13" y="13" width="7" height="7" rx="1.6"/></svg>插件中心</button>
+        <span class="grow"></span>
+        <button class="nav"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M18 6l-1.6 1.6M7.6 16.4L6 18"/></svg>设置</button>
+      </nav>
+
+      <div class="panel-body">
+        <div class="page" id="page">
+
+          <!-- ① 页头 / 横幅 -->
+          <div class="banner only-before">
+            <h2>截图录屏</h2>
+            <p>框选截图、滚动长图与桌面录制</p>
+            <span class="pt tl" data-n="1">1</span>
+          </div>
+          <div class="pagehead only-after">
+            <div class="t">
+              <h2>截图录屏</h2>
+              <p>框选截图、滚动长图与桌面录制</p>
+            </div>
+            <div class="pill" id="pill">
+              <span class="dot"></span>
+              <span id="pillText">等待录制</span>
+              <span class="clock" id="pillClock"></span>
+            </div>
+            <span class="pt tl-up" data-n="1">1</span>
+          </div>
+
+          <!-- ② 主操作 -->
+          <div class="row row-primary">
+            <div class="row-inner">
+              <button class="tool tint-blue" data-tool="区域截图">
+                <span class="line">
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/><rect x="9" y="9" width="6" height="6" rx="1.5"/></svg></span>
+                  <span class="words"><span class="name">区域截图</span><span class="desc">框选、标注与复制</span></span>
+                  <span class="keycap">Ctrl + Alt + A</span>
+                </span>
+                <span class="pt tr" data-n="2">2</span>
+              </button>
+              <button class="tool tint-violet" data-tool="区域录制">
+                <span class="diagram">
+                  <svg viewBox="0 0 240 74" preserveAspectRatio="xMidYMid slice">
+                    <rect x="52" y="14" width="136" height="46" rx="6" fill="var(--bg-base)" opacity=".75"/>
+                    <rect x="64" y="24" width="52" height="5" rx="2.5" fill="var(--text-muted)" opacity=".35"/>
+                    <rect x="64" y="34" width="90" height="5" rx="2.5" fill="var(--text-muted)" opacity=".22"/>
+                    <rect x="64" y="44" width="70" height="5" rx="2.5" fill="var(--text-muted)" opacity=".22"/>
+                    <rect x="46" y="10" width="148" height="54" rx="4" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-dasharray="5 4"/>
+                    <g fill="var(--bg-base)" stroke="var(--accent)" stroke-width="1.6">
+                      <rect x="43" y="7" width="6" height="6"/><rect x="191" y="7" width="6" height="6"/>
+                      <rect x="43" y="61" width="6" height="6"/><rect x="191" y="61" width="6" height="6"/>
+                    </g>
+                  </svg>
+                </span>
+                <span class="line">
+                  <span class="words"><span class="name">区域录制</span><span class="desc">录制选区画面与声音</span></span>
+                  <span class="keycap">Ctrl + Alt + R</span>
+                </span>
+                <span class="pt tr" data-n="3">3</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- ③ 次级操作 -->
+          <div class="grouplabel only-after">更多截图与录制</div>
+          <div class="row row-secondary">
+            <div class="row-inner">
+              <button class="tool" data-tool="全屏截图">
+                <span class="line">
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></span>
+                  <span class="words"><span class="name">全屏截图</span><span class="desc">截取所有屏幕</span></span>
+                </span>
+                <span class="pt tr" data-n="4">4</span>
+              </button>
+              <button class="tool" data-tool="长截图">
+                <span class="line">
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="3" width="10" height="14" rx="2"/><path d="M10 20h4M12 17v3"/></svg></span>
+                  <span class="words"><span class="name">长截图</span><span class="desc">滚动拼接长图</span></span>
+                </span>
+              </button>
+              <button class="tool" data-tool="全屏录制">
+                <span class="line">
+                  <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><circle cx="12" cy="12" r="3.2"/></svg></span>
+                  <span class="words"><span class="name">全屏录制</span><span class="desc">录制整个桌面</span></span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <!-- ④ 录制设置 + 录制控制 -->
+          <div class="row row-details">
+            <div class="row-inner">
+              <section class="card pad">
+                <p class="h">录制设置</p>
+                <div class="field">
+                  <div class="lab">
+                    <label class="section" for="res">分辨率</label>
+                    <span class="muted" id="resHint">超限时等比缩小</span>
+                  </div>
+                  <select id="res">
+                    <option>720p</option><option selected>1080p</option><option>1440p</option><option>4K</option><option>原始分辨率</option>
+                  </select>
+                </div>
+                <div class="toggle-row"><span class="section">系统声音</span>
+                  <button class="switch" role="switch" aria-checked="true" aria-label="系统声音"><i></i><b></b></button></div>
+                <div class="toggle-row"><span class="section">麦克风</span>
+                  <button class="switch" role="switch" aria-checked="false" aria-label="麦克风"><i></i><b></b></button></div>
+                <span class="pt tr" data-n="5">5</span>
+              </section>
+
+              <section class="card pad">
+                <div class="status-head">
+                  <p class="h">录制状态</p>
+                  <button class="btn only-busy" id="btnPause">暂停录制</button>
+                  <button class="btn only-busy" id="btnStop">停止并保存</button>
+                  <button class="btn only-plan" id="btnCancel">取消计划</button>
+                </div>
+                <p class="state-text" id="stateText">等待录制</p>
+                <p class="meta only-after" id="lastMeta">上次录像：2026-12-03 21-14-08.mp4 · 02:36 · 1080p</p>
+                <div class="row-actions">
+                  <button class="btn" id="btnPlay">
+                    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>播放上次录像</button>
+                  <button class="btn" id="btnRecover">恢复中断录像</button>
+                </div>
+                <span class="pt tr" data-n="6">6</span>
+              </section>
+            </div>
+          </div>
+
+          <!-- ⑤ 保存位置 -->
+          <section class="card pad">
+            <div class="path-row">
+              <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.5 7.5A2 2 0 015.5 5.5h3.6l1.9 2.2h7.5a2 2 0 012 2v7.3a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/></svg></span>
+              <span class="h" style="flex:0 0 auto">保存位置</span>
+              <span class="path" title="C:\Users\王大胖\Videos\简助手">C:\Users\王大胖\Videos\简助手</span>
+              <button class="btn" id="btnOpen">打开</button>
+              <button class="btn" id="btnChange">更改</button>
+            </div>
+            <span class="pt tr" data-n="7">7</span>
+          </section>
+
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="legend" aria-label="改动点清单">
+    <h2>改动点清单</h2>
+    <p class="sub">切到「现状」时红色编号标出的是问题位置，切到「改版」后同一编号对应改动。完整理由与落地位置见同目录评审报告。</p>
+    <ol>
+      <li><span class="n">1</span><div><b><span class="tag">P0</span>装饰横幅 → 信息型页头</b><span>现状：标题与状态分离，状态埋在第二屏卡片里；经典主题下横幅隐藏，页面直接没有标题。改版：标题 + 副标题 + 右侧实时状态胶囊（含计时），首屏即可判断「能不能录」。</span></div></li>
+      <li><span class="n">2</span><div><b><span class="tag">P0</span>主卡禁用不再「消失」</b><span>现状：录制开始后主卡背景变透明，卡片像被删掉。改版：保留卡片，降不透明度 + 去饱和，语义变成「暂不可用」。</span></div></li>
+      <li><span class="n">3</span><div><b><span class="tag">P0</span>计时数字等宽</b><span>现状：状态文本后用空格拼计时，比例字体导致宽度抖动。改版：等宽 + tabular-nums + 固定槽位。</span></div></li>
+      <li><span class="n">4</span><div><b><span class="tag p1">P1</span>次级卡分组 + 图标底色</b><span>现状：主卡与次卡只靠渐变和字号区分。改版：加「更多截图与录制」分组标题，次卡图标统一 34px 线性 + 浅底色块，主卡彩色图标 tile 强化主次。</span></div></li>
+      <li><span class="n">5</span><div><b><span class="tag p1">P1</span>开关尺寸与关闭态对比</b><span>现状：轨道 34×16、滑块半径 6，关闭态 #8792a3 在浅色下过重。改版：44×24 轨道、滑块 14px、关闭态 #c5cfe0，命中区域更大。</span></div></li>
+      <li><span class="n">6</span><div><b><span class="tag p1">P1</span>状态卡补「上次录像」信息</b><span>现状：等待录制时卡片里只有一行字。改版：补上次录像文件名、时长、分辨率，让「播放上次录像」有上下文。</span></div></li>
+      <li><span class="n">7</span><div><b><span class="tag p2">P2</span>路径等宽 + 次要按钮描边化</b><span>现状：路径与「打开/更改」同权重。改版：路径等宽中间省略，两个按钮改描边按钮，降低视觉噪音。</span></div></li>
+      <li><span class="n">8</span><div><b><span class="tag p1">P1</span>断点统一为 700px <span class="tag p2">全局</span></b><span>现状：三行分别用 680 / 510 / 650 三个阈值，缩放时折叠节奏错乱。改版：统一 700px，双列↔单列一次到位。</span></div></li>
+      <li><span class="n">9</span><div><b><span class="tag p1">P1</span>描边与阴影分层 <span class="tag p2">全局</span></b><span>现状：晴岚浅色卡片描边 #fdfdff 与底色几乎同色，等于没有边界。改版：rgba(21,29,59,.08) 描边 + 两层柔阴影。</span></div></li>
+      <li><span class="n">10</span><div><b><span class="tag p2">P2</span>hover / press 微动效 <span class="tag p2">全局</span></b><span>现状：hover 仅换边框色，press 整块变色。改版：hover 上浮 1px + 阴影加深，press scale .985，160ms OutCubic。</span></div></li>
+      <li><span class="n">11</span><div><b><span class="tag">P0</span>键盘焦点环 <span class="tag p2">全局</span></b><span>现状：全局 outline:0，晴岚/经典主题下工具卡没有可见焦点。改版：所有可点击元素 2px 焦点环 + 2px 偏移。</span></div></li>
+      <li><span class="n">12</span><div><b><span class="tag p2">P2</span>圆角与间距令牌化 <span class="tag p2">全局</span></b><span>现状：16 / 10 / 9 / 7 / 5 多档圆角混用，页面里散落 3 / 7 / 10 等硬编码间距。改版：卡片 16、控件 10、胶囊 6；间距只用 4/8/12/16/20/24。</span></div></li>
+    </ol>
+  </aside>
+</div>
+
+<p class="note">说明：本页按 <code>src/app/mainwindow.cpp</code> 与 <code>src/ui/panelstyle.cpp</code> 的实际结构与令牌 1:1 还原「现状」，再叠加改版。拖动「窗口宽度」可验证响应式断点；切换「录制状态」可验证禁用态与状态反馈。极轨主题按源码使用 10px 卡片圆角与青色强调色。</p>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function(){
+  var root=document.documentElement;
+  var win=document.getElementById('win');
+  var toast=document.getElementById('toast');
+  var timer=null,seconds=0;
+
+  function press(group,attr,value){
+    group.querySelectorAll('button').forEach(function(b){
+      b.setAttribute('aria-pressed', String(b.getAttribute(attr)===value));
+    });
+  }
+  function say(msg){
+    toast.textContent=msg; toast.classList.add('show');
+    clearTimeout(say.t); say.t=setTimeout(function(){toast.classList.remove('show');},1600);
+  }
+  function clock(sec){
+    var m=String(Math.floor(sec/60)).padStart(2,'0'), s=String(sec%60).padStart(2,'0');
+    return m+':'+s;
+  }
+
+  document.getElementById('segVariant').addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    root.setAttribute('data-variant',b.dataset.v); press(this,'data-v',b.dataset.v);
+  });
+  document.getElementById('segTheme').addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    root.setAttribute('data-theme',b.dataset.t); press(this,'data-t',b.dataset.t);
+  });
+  document.getElementById('segState').addEventListener('click',function(e){
+    var b=e.target.closest('button'); if(!b) return;
+    setState(b.dataset.s); press(this,'data-s',b.dataset.s);
+  });
+  document.getElementById('width').addEventListener('input',function(){
+    win.style.width=this.value+'px';
+    document.getElementById('widthVal').textContent=this.value+'px';
+  });
+  document.getElementById('annot').addEventListener('change',function(){
+    root.setAttribute('data-annot', this.checked?'on':'off');
+  });
+
+  var TEXT={
+    idle:{pill:'等待录制',card:'等待录制'},
+    recording:{pill:'录制中',card:'录制中'},
+    paused:{pill:'已暂停',card:'已暂停'},
+    planned:{pill:'计划中',card:'2026-12-05 09:30 开始 · 选区 · 不限时长'}
+  };
+  function setState(s){
+    root.setAttribute('data-state',s);
+    document.getElementById('pillText').textContent=TEXT[s].pill;
+    document.getElementById('stateText').textContent=TEXT[s].card;
+    document.getElementById('btnPause').textContent = s==='paused'?'继续录制':'暂停录制';
+    var busy = s==='recording'||s==='paused';
+    document.querySelectorAll('.tool').forEach(function(t){ t.disabled = busy||s==='planned'; });
+    document.getElementById('res').disabled = busy||s==='planned';
+    document.querySelectorAll('.switch').forEach(function(sw){ sw.disabled = busy||s==='planned'; });
+    clearInterval(timer); timer=null;
+    if(s==='recording'){
+      timer=setInterval(function(){ seconds++; render(); },1000);
+    }
+    if(s==='idle'||s==='planned'){ seconds=0; }
+    render();
+  }
+  function render(){
+    var s=root.getAttribute('data-state');
+    var c = (s==='recording'||s==='paused') ? clock(seconds) : '';
+    document.getElementById('pillClock').textContent=c;
+    var card=document.getElementById('stateText');
+    card.textContent = TEXT[s].card + (c ? '   ' + c : '');
+  }
+
+  document.getElementById('page').addEventListener('click',function(e){
+    var tool=e.target.closest('.tool');
+    if(tool && !tool.disabled){ say('已触发：'+tool.dataset.tool+'（示例）'); return; }
+    var sw=e.target.closest('.switch');
+    if(sw && !sw.disabled){
+      sw.setAttribute('aria-checked', String(sw.getAttribute('aria-checked')!=='true'));
+      say(sw.getAttribute('aria-label')+'：'+(sw.getAttribute('aria-checked')==='true'?'开':'关'));
+      return;
+    }
+    var btn=e.target.closest('.btn');
+    if(btn && !btn.disabled){ say('已点击：'+btn.textContent.trim()); }
+  });
+
+  setState('idle');
+})();
+</script>
+</body>
+</html>

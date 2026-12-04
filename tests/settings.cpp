@@ -190,7 +190,7 @@ int main(int argc, char **argv)
         auto *jigui = named<QRadioButton>(host, "极轨");
         auto *standard = named<QRadioButton>(host, "标准辉光");
         auto *soft = named<QRadioButton>(host, "柔和辉光");
-        auto *opacity = named<QSlider>(host, "窗口不透明度");
+        auto *opacity = named<QSlider>(host, "窗口边框不透明度");
         auto *on = button(host, "开机自启动");
         auto *edit = button(host, "区域截图快捷键");
         auto *monitor = button(host, "启用系统信息");

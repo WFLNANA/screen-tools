@@ -176,8 +176,9 @@ class HoverLayer final : public QWidget
         if (opacity > 0)
         {
             const bool close = host->objectName() == "closeWindow";
-            QColor tint = close ? QColor("#dc5364") : darkTheme() ? QColor("#afc9ff") : QColor("#547fc0");
-            tint.setAlphaF(opacity * (close ? .23 : menu || view ? .17 : .13));
+            const ThemeTokens &t = tokens();
+            QColor tint = close ? t.closeTint : t.hoverTint;
+            tint.setAlphaF(opacity * (close ? .23 : menu || view ? t.hoverAlphaRow : t.hoverAlphaButton));
             const int radius = menu ? 4 : 8;
             p.setBrush(tint);
             p.drawRoundedRect(current.adjusted(1, 1, -1, -1), radius, radius);

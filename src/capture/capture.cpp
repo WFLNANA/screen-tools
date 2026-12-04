@@ -183,7 +183,7 @@ QIcon icon(Tool tool, QColor color)
     case Tool::Ocr:
         return PanelStyle::icon(PanelStyle::Glyph::TextScan, false, color);
     case Tool::Color:
-        p.setPen(QPen(QColor("#7e8896"), 1));
+        p.setPen(QPen(PanelStyle::tokens().hudMuted, 1));
         p.setBrush(color);
         p.drawEllipse(QRectF(4, 4, 16, 16));
         break;
@@ -389,7 +389,7 @@ class PinnedImage final : public QWidget
         QPainter p(this);
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         p.drawImage(rect(), image);
-        p.setPen(QColor("#54616d"));
+        p.setPen(PanelStyle::tokens().overlayBorder);
         p.drawRect(rect().adjusted(0, 0, -1, -1));
     }
     void mousePressEvent(QMouseEvent *e) override
@@ -442,14 +442,15 @@ QCursor selectionCursor(bool recording, qreal scale)
         p.drawLines(cross, 4);
     }
     p.setPen(QPen(Qt::white, 1.5));
+    const PanelStyle::ThemeTokens &tokens = PanelStyle::tokens();
     if (recording)
     {
-        p.setBrush(QColor("#dc3446"));
+        p.setBrush(tokens.recording);
         p.drawEllipse(QRectF(19, 19, 12, 12));
     }
     else
     {
-        p.setBrush(QColor("#176ab9"));
+        p.setBrush(tokens.selectionInk);
         p.drawRoundedRect(QRectF(17, 19, 15, 11), 2, 2);
         p.drawEllipse(QPointF(24.5, 24.5), 2.8, 2.8);
     }
@@ -540,9 +541,11 @@ class Overlay final : public QWidget
         s.editor = edit;
         edit->setObjectName("captureText");
         edit->setPlaceholderText("输入文字");
-        const QString surface = s.color.lightness() > 120 ? "rgba(20,24,31,242)" : "rgba(248,251,255,242)";
-        edit->setStyleSheet(QString("QLineEdit{color:%1;background:%2;border:0;outline:0;border-radius:6px;padding:2px 6px;}")
-                                .arg(s.color.name(), surface));
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
+        const QColor surface = s.color.lightness() > 120 ? t.overlayBadge : t.overlayBadgeInk;
+        edit->setStyleSheet(QString("QLineEdit{color:%1;background:%2;border:0;outline:0;border-radius:%3px;padding:2px 6px;}")
+                                .arg(s.color.name(), PanelStyle::cssColor(surface))
+                                .arg(t.radiusChip));
         QFont font("Microsoft YaHei UI");
         font.setPixelSize(19);
         edit->setFont(font);
@@ -646,24 +649,26 @@ class Overlay final : public QWidget
 
     void createBar()
     {
-        const bool dark = PanelStyle::darkTheme();
-        const QColor ink(dark ? "#e8edf6" : "#25364a");
-        const QString surface = dark ? "#222c3b" : "#f9fbfe";
-        const QString border = dark ? "#566680" : "#a7b8d0";
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
+        const QString surface = PanelStyle::cssColor(t.hudSurface);
+        const QString border = PanelStyle::cssColor(t.hudBorder);
         bar = new QFrame(this);
         bar->setObjectName("captureTools");
         bar->setAccessibleName("截图工具栏");
         bar->setCursor(Qt::ArrowCursor);
         const QString buttonStyle = QString(
-            "QToolButton{background:transparent;border:0;outline:0;border-radius:7px;padding:0;color:%1;}"
+            "QToolButton{background:transparent;border:0;outline:0;border-radius:%6px;padding:0;color:%1;}"
             "QToolButton:enabled:hover{background:%2;}"
             "QToolButton:checked,QToolButton:enabled:pressed{background:%3;}"
-            "QToolButton#capturePrimary{background:#2359ba;color:white;font-weight:600;padding:0 10px;}"
-            "QToolButton#capturePrimary:hover{background:#1c4b9e;}"
-            "QToolButton#capturePrimary:pressed{background:#163b80;}")
-            .arg(ink.name(), dark ? "#344359" : "#e7eef9", dark ? "#374e70" : "#dce9ff");
-        const QString frameStyle = QString("QFrame#%1{background:%2;border:1px solid %3;border-radius:10px;}");
-        bar->setStyleSheet(frameStyle.arg("captureTools", surface, border) + buttonStyle);
+            "QToolButton#capturePrimary{background:%7;color:%8;font-weight:600;padding:0 10px;}"
+            "QToolButton#capturePrimary:hover{background:%9;}"
+            "QToolButton#capturePrimary:pressed{background:%10;}")
+            .arg(PanelStyle::cssColor(t.hudInk), PanelStyle::cssColor(t.hudHover), PanelStyle::cssColor(t.hudPressed))
+            .arg(t.radiusChip + 1)
+            .arg(PanelStyle::cssGradient(t.accentFrom, t.accentTo), PanelStyle::cssColor(t.accentInk))
+            .arg(PanelStyle::cssColor(t.accentTo), PanelStyle::cssColor(t.accentPressed));
+        const QString frameStyle = QString("QFrame#%1{background:%2;border:1px solid %3;border-radius:%4px;}");
+        bar->setStyleSheet(frameStyle.arg("captureTools", surface, border).arg(t.radiusPopup) + buttonStyle);
         auto *rows = new QVBoxLayout(bar);
         rows->setContentsMargins(6, 6, 6, 6);
         rows->setSpacing(4);
@@ -695,7 +700,7 @@ class Overlay final : public QWidget
                 continue;
             auto *b = new QToolButton(bar);
             const bool primary = entry.tool == Tool::Copy;
-            b->setIcon(icon(entry.tool, primary ? Qt::white : ink));
+            b->setIcon(icon(entry.tool, primary ? t.accentInk : t.hudInk));
             b->setIconSize({19, 19});
             b->setAccessibleName(entry.label);
             b->setToolTip(entry.label);
@@ -746,7 +751,7 @@ class Overlay final : public QWidget
         options->setObjectName("capturePenOptions");
         options->setAccessibleName("标注选项");
         options->setCursor(Qt::ArrowCursor);
-        options->setStyleSheet(frameStyle.arg("capturePenOptions", surface, border) + buttonStyle);
+        options->setStyleSheet(frameStyle.arg("capturePenOptions", surface, border).arg(t.radiusPopup) + buttonStyle);
         auto *row = new QHBoxLayout(options);
         row->setContentsMargins(5, 3, 5, 3);
         row->setSpacing(2);
@@ -769,7 +774,7 @@ class Overlay final : public QWidget
             QPainter p(&dot);
             p.setRenderHint(QPainter::Antialiasing);
             p.setPen(Qt::NoPen);
-            p.setBrush(ink);
+            p.setBrush(t.hudInk);
             const int radius = 2 + size;
             p.drawEllipse(QPoint(16, 16), radius, radius);
             p.end();
@@ -873,8 +878,9 @@ class Overlay final : public QWidget
     void paintOutline(QPainter &p, QRectF area) const
     {
         const bool recording = !s.editing && !s.scrolling;
-        const QColor ink(recording ? "#ff8190" : "#71b7ff");
-        const QColor shadow("#243041");
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
+        const QColor ink(recording ? t.selectionRecordingInk : t.selectionInk);
+        const QColor shadow(t.selectionShadow);
         const QRectF line = area.adjusted(1.5, 1.5, -1.5, -1.5);
         p.setRenderHint(QPainter::Antialiasing);
         p.setBrush(Qt::NoBrush);
@@ -918,11 +924,12 @@ class Overlay final : public QWidget
     }
     void paintBadge(QPainter &p, QRect box, const QString &text) const
     {
+        const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QColor("#5c6d85"));
-        p.setBrush(QColor("#202b3c"));
+        p.setPen(t.overlayBorder);
+        p.setBrush(t.overlayBadge);
         p.drawRoundedRect(box, 7, 7);
-        p.setPen(QColor("#f2f6fd"));
+        p.setPen(t.overlayBadgeInk);
         p.drawText(box, Qt::AlignCenter, text);
     }
     void paintEvent(QPaintEvent *) override
@@ -1120,7 +1127,7 @@ class Overlay final : public QWidget
                 QPainter p(&shape);
                 p.setRenderHint(QPainter::Antialiasing);
                 const QRectF circle(2, 2, radius * 2, radius * 2);
-                p.setPen(QPen(QColor(20, 25, 32, 210), 3));
+                p.setPen(QPen(PanelStyle::tokens().cursorShadow, 3));
                 p.drawEllipse(circle);
                 p.setPen(QPen(Qt::white, 1));
                 p.drawEllipse(circle);

@@ -312,10 +312,10 @@ class TimeButton final : public QToolButton
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(darkTheme() ? QColor("#465366") : QColor("#ffffff"));
+        p.setBrush(tokens().hudSurface);
         p.setPen(Qt::NoPen);
         p.drawRoundedRect(QRectF(rect()).adjusted(1,1,-1,-1), 7, 7);
-        p.setPen(QPen(darkTheme() ? QColor("#cedeef") : QColor("#425b7a"), 1.5, Qt::SolidLine, Qt::RoundCap));
+        p.setPen(QPen(tokens().hudInk, 1.5, Qt::SolidLine, Qt::RoundCap));
         p.setBrush(Qt::NoBrush);
         p.drawEllipse(QPointF(13,13), 6.2, 6.2);
         p.drawPolyline(QPolygonF{{13,9},{13,13},{16,15}});

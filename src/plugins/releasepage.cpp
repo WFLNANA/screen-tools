@@ -60,8 +60,7 @@ class PluginArtwork
     QIcon icon(bool tile, const QPalette &palette, QColor defaultInk = {}) const
     {
         auto foreground = ink.isValid() ? ink : defaultInk;
-        if (tile && image.isNull() && !ink.isValid() && !background.isValid() &&
-            PanelStyle::theme() == PanelStyle::Theme::Qinglan)
+        if (tile && image.isNull() && !ink.isValid() && !background.isValid() && PanelStyle::tokens().pluginTileTint)
         {
             return PanelStyle::icon(glyph, true, palette.color(QPalette::Link), palette.color(QPalette::Midlight));
         }
@@ -1052,8 +1051,7 @@ void ReleasePage::changeEvent(QEvent *event)
 void ReleasePage::updateDrawerArtwork()
 {
     drawerIcon->setPixmap(PluginArtwork(drawerPlugin).icon(true, palette()).pixmap(QSize(52, 52), devicePixelRatioF()));
-    drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close, false,
-                             PanelStyle::darkTheme() ? QColor("#d1d1d1") : QColor("#535d69")));
+    drawerClose->setIcon(PanelStyle::icon(PanelStyle::Glyph::Close, false, PanelStyle::tokens().iconInk));
 }
 
 void ReleasePage::updateDrawerControls()
