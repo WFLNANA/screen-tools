@@ -29,7 +29,7 @@ struct ThemeTokens
     // Elevation
     int shadowAlpha = 8, shadowAlphaHover = 16;
     // Theme banner
-    QColor bannerFrom, bannerMid, bannerTo, bannerBorder, bannerMarkA, bannerMarkB;
+    QColor bannerFrom, bannerMid, bannerTo, bannerMarkA, bannerMarkB;
     // Panel frame
     QColor frameTop, frameBottom, frameRim;
     double frameAlpha = 0.86;
@@ -52,6 +52,7 @@ struct ThemeTokens
 
 const ThemeTokens &tokens();
 const ThemeTokens &tokensFor(Theme theme, bool dark, bool softGlow);
+QColor cardFill(const ThemeTokens &theme, bool dark);
 QString cssColor(const QColor &color);
 QString cssGradient(const QColor &from, const QColor &to);
 
@@ -99,7 +100,7 @@ inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
 inline constexpr int iconTileRadius = 12;
 QIcon icon(Glyph glyph, bool tile = false, QColor ink = {}, QColor background = {}, const QImage &artwork = {});
-QPushButton *toolCard(Glyph glyph, const QString &name, const QString &detail, bool prominent, const QString &shortcut = {});
+QPushButton *workspaceAction(Glyph glyph, const QString &name, const QString &detail, const QString &shortcut = {});
 QCheckBox *toggle(const QString &name);
 bool darkTheme();
 Theme theme();
@@ -121,8 +122,11 @@ inline constexpr int controlGap = 8;
 inline constexpr int cardGap = 12;
 inline constexpr int cardInset = 16;
 inline constexpr int pageInset = 24;
+inline constexpr int workspaceInset = 16;
 QBoxLayout *adaptiveRow(QVBoxLayout &parent, int horizontalWidth, int spacing = cardGap);
 QFrame *surfaceCard();
+QVBoxLayout *workspaceSurface(QBoxLayout &parent, int stretch = 0);
+void addWorkspaceField(QFormLayout &form, const QString &name, QWidget &field);
 QFrame *sectionDivider();
 QFrame *toolBar();
 void paintFloatingSurface(QPainter &painter, const QRectF &bounds, qreal radius);

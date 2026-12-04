@@ -554,7 +554,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     catalogView = new QWidget;
     root->addWidget(catalogView);
     auto *layout = new QVBoxLayout(catalogView);
-    layout->setContentsMargins(PanelStyle::pageInset - shadow.left(), 8, PanelStyle::pageInset - shadow.right(), 14 - shadow.bottom());
+    layout->setContentsMargins(PanelStyle::workspaceInset - shadow.left(), 8, PanelStyle::workspaceInset - shadow.right(), 14 - shadow.bottom());
     layout->setSpacing(12);
     auto *controls = new QVBoxLayout;
     controls->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
@@ -990,6 +990,7 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     controls.canLaunch = canLaunch;
     controls.primary = actionButton({});
     controls.primary->setObjectName("pluginCardTarget");
+    controls.primary->setProperty("deskHoverDelegated", true);
     controls.primary->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     controls.primary->setAccessibleName((canLaunch ? "打开 " : "查看详情 ") + name);
     layers->addWidget(controls.primary, 0, 0);

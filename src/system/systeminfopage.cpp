@@ -90,7 +90,7 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *body = new QWidget;
     auto *layout = new QVBoxLayout(body);
-    layout->setContentsMargins(PanelStyle::pageInset, PanelStyle::controlGap, PanelStyle::pageInset, PanelStyle::cardInset);
+    layout->setContentsMargins(PanelStyle::workspaceInset, PanelStyle::controlGap, PanelStyle::workspaceInset, PanelStyle::cardInset);
     layout->setSpacing(PanelStyle::cardGap);
     layout->addWidget(label("系统信息", "pageTitle"));
     auto *header = new QHBoxLayout;
