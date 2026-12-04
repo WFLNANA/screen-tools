@@ -69,6 +69,7 @@ class ReleasePage final : public QWidget
     void showPluginDetails(const QJsonObject &plugin);
     void closePluginDetails();
     void finishClosingPluginDetails();
+    void updateDrawerArtwork();
     void updateDrawerControls();
     void confirmUninstall(const QString &id, const QString &name);
     QRect drawerBounds(bool open) const;
@@ -89,6 +90,7 @@ class ReleasePage final : public QWidget
     void setUpdateStatus(const QString &text);
     void message(QLabel *target, const QString &text);
     bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
     QSettings &settings;

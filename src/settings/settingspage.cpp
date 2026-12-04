@@ -40,13 +40,21 @@ QLabel *statusLabel(QVBoxLayout *box)
     box->addWidget(l);
     return l;
 }
-QString shortcutKey(int i)
+struct ShortcutOption
 {
-    return i ? "keys/record" : "keys/capture";
-}
-QKeySequence defaultKey(int i)
+    const char *label;
+    const char *key;
+    const char *defaultSequence;
+};
+constexpr std::array<ShortcutOption, SettingsPage::ShortcutCount> shortcutOptions{{
+    {"区域截图", "keys/capture", "Ctrl+Alt+A"},
+    {"开始 / 停止录屏", "keys/record", "Ctrl+Alt+R"},
+    {"置顶其它应用", "keys/pinWindow", "Ctrl+Alt+T"},
+    {"颜色拾取", "keys/pickColor", "Ctrl+Alt+C"},
+}};
+QString opacityKey(PanelStyle::Theme theme)
 {
-    return QKeySequence(i ? "Ctrl+Alt+R" : "Ctrl+Alt+A");
+    return QStringLiteral("ui/") + PanelStyle::themeKey(theme) + QStringLiteral("Opacity");
 }
 
 class AppearanceOption final : public QRadioButton
@@ -55,12 +63,13 @@ class AppearanceOption final : public QRadioButton
 
     void paintPreview(QPainter &p, const QRectF &box) const
     {
-        const bool dark = PanelStyle::darkTheme();
         const bool qinglan = *previewTheme == PanelStyle::Theme::Qinglan;
-        const QColor surface(dark ? (qinglan ? "#222a46" : "#292f38") : (qinglan ? "#e7ecff" : "#e7f0fa"));
-        const QColor sidebar(dark ? (qinglan ? "#1b213b" : "#222831") : (qinglan ? "#f3f5ff" : "#f4f9fd"));
-        const QColor card(dark ? (qinglan ? "#38416a" : "#404d60") : "#ffffff");
-        const QColor accent(dark ? (qinglan ? "#a58af7" : "#8ab2f3") : (qinglan ? "#7356d6" : "#4276cf"));
+        const bool jigui = *previewTheme == PanelStyle::Theme::Jigui;
+        const bool dark = PanelStyle::darkTheme();
+        const QColor surface(jigui ? "#0d1322" : dark ? (qinglan ? "#222a46" : "#292f38") : (qinglan ? "#e7ecff" : "#e7f0fa"));
+        const QColor sidebar(jigui ? "#16233a" : dark ? (qinglan ? "#1b213b" : "#222831") : (qinglan ? "#f3f5ff" : "#f4f9fd"));
+        const QColor card(jigui ? "#243852" : dark ? (qinglan ? "#38416a" : "#404d60") : "#ffffff");
+        const QColor accent(jigui ? "#73f4f1" : dark ? (qinglan ? "#a58af7" : "#8ab2f3") : (qinglan ? "#7356d6" : "#4276cf"));
         p.setPen(Qt::NoPen);
         p.setBrush(surface);
         p.drawRoundedRect(box, 7, 7);
@@ -75,17 +84,19 @@ class AppearanceOption final : public QRadioButton
 
         const QRectF header(rail.right() + 5, box.top() + 4, box.right() - rail.right() - 9, 23);
         p.drawRoundedRect(header, 4, 4);
-        if (qinglan)
+        if (qinglan || jigui)
         {
             static const QPixmap landscape(":/themes/qinglan-banner.png");
-            if (!landscape.isNull())
+            static const QPixmap station(":/themes/jigui-banner.png");
+            const QPixmap &art = jigui ? station : landscape;
+            if (!art.isNull())
             {
                 QPainterPath clip;
                 clip.addRoundedRect(header, 4, 4);
                 p.save();
                 p.setClipPath(clip);
-                p.drawPixmap(header, landscape, QRectF(landscape.rect()));
-                if (dark)
+                p.drawPixmap(header, art, QRectF(art.rect()));
+                if (qinglan && dark)
                     p.fillRect(header, QColor(33, 43, 89, 130));
                 p.restore();
             }
@@ -180,54 +191,62 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     appearance->addWidget(new QLabel("主题样式"));
     auto *styles = line(appearance);
     themeStyle = new QButtonGroup(this);
-    auto *classic = new AppearanceOption("经典", PanelStyle::Theme::Classic);
-    auto *qinglan = new AppearanceOption("晴岚", PanelStyle::Theme::Qinglan);
-    themeStyle->addButton(classic, int(PanelStyle::Theme::Classic));
-    themeStyle->addButton(qinglan, int(PanelStyle::Theme::Qinglan));
-    styles->addWidget(classic, 1);
-    styles->addWidget(qinglan, 1);
-    const bool savedQinglan = cfg.value("ui/themeStyle").toString() == "qinglan";
-    (savedQinglan ? qinglan : classic)->setChecked(true);
+    for (const auto &[theme, name] : {std::pair{PanelStyle::Theme::Classic, "经典"},
+                                     std::pair{PanelStyle::Theme::Qinglan, "晴岚"},
+                                     std::pair{PanelStyle::Theme::Jigui, "极轨"}})
+    {
+        auto *option = new AppearanceOption(QString::fromUtf8(name), theme);
+        themeStyle->addButton(option, int(theme));
+        styles->addWidget(option, 1);
+    }
+    const auto savedTheme = PanelStyle::themeFromKey(cfg.value("ui/themeStyle").toString());
+    themeStyle->button(int(savedTheme))->setChecked(true);
 
     appearance->addSpacing(2);
-    appearance->addWidget(new QLabel("颜色模式"));
-    auto *modes = line(appearance);
-    colorMode = new QButtonGroup(this);
-    const QStringList modeNames{"浅色", "深色", "跟随系统"};
-    for (int id = 0; id < modeNames.size(); ++id)
-    {
-        auto *choice = new AppearanceOption(modeNames[id]);
-        colorMode->addButton(choice, id);
-        modes->addWidget(choice, 1);
-    }
-    colorMode->button(qBound(0, cfg.value("ui/theme", 0).toInt(), 2))->setChecked(true);
+    auto options = [&](const QString &label, const QStringList &names, QButtonGroup *&group, int selection) {
+        auto *container = new QWidget;
+        auto *box = new QVBoxLayout(container);
+        box->setContentsMargins(0, 0, 0, 0);
+        box->setSpacing(6);
+        box->addWidget(new QLabel(label));
+        auto *buttons = line(box);
+        group = new QButtonGroup(this);
+        for (int id = 0; id < names.size(); ++id)
+        {
+            auto *choice = new AppearanceOption(names[id]);
+            group->addButton(choice, id);
+            buttons->addWidget(choice, 1);
+        }
+        group->button(selection)->setChecked(true);
+        appearance->addWidget(container);
+        return container;
+    };
+    colorOptions = options("颜色模式", {"浅色", "深色", "跟随系统"}, colorMode,
+                           qBound(0, cfg.value("ui/theme", 0).toInt(), 2));
+    glowOptions = options("辉光强度", {"标准辉光", "柔和辉光"}, glowMode, cfg.value("ui/jiguiSoftGlow", false).toBool());
+    colorOptions->setVisible(savedTheme != PanelStyle::Theme::Jigui);
+    glowOptions->setVisible(savedTheme == PanelStyle::Theme::Jigui);
 
     opacityRow = new QWidget;
     auto *opacityLayout = new QHBoxLayout(opacityRow);
     opacityLayout->setContentsMargins(0, 0, 0, 0);
     opacityLayout->setSpacing(8);
     auto *opacityLabel = new QLabel("窗口不透明度");
-    auto *opacity = new QSlider(Qt::Horizontal);
-    opacity->setRange(65, 100);
-    opacity->setValue(qBound(65, cfg.value("ui/qinglanOpacity", 84).toInt(), 100));
+    opacity = new QSlider(Qt::Horizontal);
     opacityLabel->setBuddy(opacity);
     opacity->setAccessibleName(opacityLabel->text());
-    auto *opacityValue = new QLabel;
+    opacityValue = new QLabel;
     opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     opacityValue->setMinimumWidth(opacityValue->fontMetrics().horizontalAdvance("100%"));
     opacityLayout->addWidget(opacityLabel);
     opacityLayout->addWidget(opacity, 1);
     opacityLayout->addWidget(opacityValue);
     appearance->addWidget(opacityRow);
-    opacityRow->setVisible(savedQinglan);
-    auto applyOpacity = [opacityValue](int value) {
+    opacityRow->setVisible(savedTheme != PanelStyle::Theme::Classic);
+    connect(opacity, &QSlider::valueChanged, this, [this](int value) {
+        cfg.setValue(opacityKey(PanelStyle::Theme(themeStyle->checkedId())), value);
         opacityValue->setText(QString::number(value) + '%');
-        PanelStyle::setQinglanOpacity(value);
-    };
-    applyOpacity(opacity->value());
-    connect(opacity, &QSlider::valueChanged, this, [this, opacity, applyOpacity](int value) {
-        cfg.setValue("ui/qinglanOpacity", value);
-        applyOpacity(value);
+        PanelStyle::setThemeOpacity(value);
         opacity->window()->update();
     });
     appearance->addSpacing(6);
@@ -261,7 +280,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     connect(themeStyle, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
         if (!checked)
             return;
-        cfg.setValue("ui/themeStyle", id == int(PanelStyle::Theme::Qinglan) ? "qinglan" : "classic");
+        cfg.setValue("ui/themeStyle", PanelStyle::themeKey(PanelStyle::Theme(id)));
         updateTheme();
     });
     connect(colorMode, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
@@ -270,17 +289,24 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         cfg.setValue("ui/theme", id);
         updateTheme();
     });
+    connect(glowMode, &QButtonGroup::idToggled, this, [this](int id, bool checked) {
+        if (!checked)
+            return;
+        cfg.setValue("ui/jiguiSoftGlow", id == 1);
+        updateTheme();
+    });
     connect(qApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-        if (colorMode->checkedId() == 2)
+        if (colorMode->checkedId() == 2 && themeStyle->checkedId() != int(PanelStyle::Theme::Jigui))
             updateTheme();
     });
     auto *keys = section(top, "全局快捷键");
     top->setStretch(0, 3);
     top->setStretch(1, 2);
     keys->addStretch();
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < ShortcutCount; ++i)
     {
-        QString label = i ? "开始 / 停止录屏" : "区域截图";
+        const auto &option = shortcutOptions[i];
+        const QString label = QString::fromUtf8(option.label);
         keys->addWidget(new QLabel(label));
         auto *row = line(keys);
         auto *edit = new QPushButton;
@@ -296,7 +322,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         clear->setCursor(Qt::PointingHandCursor);
         row->addWidget(clear);
         sequences[i] = QKeySequence::fromString(
-            cfg.value(shortcutKey(i), defaultKey(i).toString(QKeySequence::PortableText)).toString(),
+            cfg.value(option.key, QString::fromLatin1(option.defaultSequence)).toString(),
             QKeySequence::PortableText);
         showShortcut(i);
         connect(edit, &QPushButton::clicked, this, [this, i](bool checked) {
@@ -457,16 +483,27 @@ void SettingsPage::restore()
 {
     applyMonitorSettings();
     updateTheme();
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < ShortcutCount; ++i)
         applyShortcut(i, sequences[i], false);
 }
 void SettingsPage::updateTheme()
 {
     const int mode = colorMode->checkedId();
-    const bool qinglan = themeStyle->checkedId() == int(PanelStyle::Theme::Qinglan);
-    opacityRow->setVisible(qinglan);
+    const auto theme = PanelStyle::Theme(themeStyle->checkedId());
+    const bool jigui = theme == PanelStyle::Theme::Jigui;
+    colorOptions->setVisible(!jigui);
+    glowOptions->setVisible(jigui);
+    opacityRow->setVisible(theme != PanelStyle::Theme::Classic);
+    if (theme != PanelStyle::Theme::Classic)
+    {
+        const QSignalBlocker lock(opacity);
+        opacity->setRange(jigui ? 75 : 65, 100);
+        opacity->setValue(cfg.value(opacityKey(theme), jigui ? 88 : 84).toInt());
+        opacityValue->setText(QString::number(opacity->value()) + '%');
+        PanelStyle::setThemeOpacity(opacity->value());
+    }
     PanelStyle::setTheme(mode == 1 || (mode == 2 && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark),
-                         qinglan ? PanelStyle::Theme::Qinglan : PanelStyle::Theme::Classic);
+                         theme, glowMode->checkedId() == 1);
     refreshTheme();
 }
 SettingsPage::~SettingsPage()
@@ -505,10 +542,13 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
         if (mods & Qt::MetaModifier)
             flags |= MOD_WIN;
         next = old == i + 1 ? i + 11 : i + 1;
+        bool assigned = false;
+        for (int other = 0; other < ShortcutCount; ++other)
+            if (other != i && registrations[other] && candidate == sequences[other])
+                assigned = true;
         if (!vk || (!fn && !(flags & (MOD_CONTROL | MOD_ALT | MOD_WIN))))
             error = "请使用 Ctrl、Alt 或 Win 搭配字母或数字，也可使用功能键。";
-        else if ((registrations[1 - i] && candidate == sequences[1 - i]) ||
-                 !RegisterHotKey(h, next, flags | MOD_NOREPEAT, vk))
+        else if (assigned || !RegisterHotKey(h, next, flags | MOD_NOREPEAT, vk))
             error = "快捷键 " + candidate.toString() + " 已被占用，请换一个。";
     }
     if (!error.isEmpty())
@@ -524,7 +564,7 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
     showShortcut(i);
     if (save)
     {
-        cfg.setValue(shortcutKey(i), candidate.toString(QKeySequence::PortableText));
+        cfg.setValue(shortcutOptions[i].key, candidate.toString(QKeySequence::PortableText));
         keyStatus->setText(candidate.isEmpty() ? "已停用此快捷键" : "快捷键已生效");
     }
     refreshBadges();
@@ -535,7 +575,7 @@ QString SettingsPage::shortcutText(int action) const
 }
 int SettingsPage::actionForRegistration(int id) const
 {
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < ShortcutCount; ++i)
         if (id && registrations[i] == id)
             return i + 1;
     return 0;

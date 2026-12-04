@@ -3,11 +3,17 @@
 #include <functional>
 #include <memory>
 
+namespace PanelStyle
+{
+class Notification;
+}
+
 class Toolbox final : public QObject
 {
   public:
     enum class Tool { PinWindow, PickColor };
-    Toolbox(QVBoxLayout *page, QObject *parent, std::function<void(Tool)> launch);
+    Toolbox(QVBoxLayout *page, QSettings &settings, PanelStyle::Notification &notifications,
+            QObject *parent, std::function<void(Tool)> launch);
     ~Toolbox() override;
     bool run(Tool tool);
     void cancelSelection();
