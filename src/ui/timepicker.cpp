@@ -241,6 +241,9 @@ class TimeButton final : public QToolButton
         }
         auto *hours = numberColumn(row, "时", 24, editor->time().hour());
         auto *minutes = numberColumn(row, "分", 60, editor->time().minute());
+        auto *seconds = editor->displayedSections().testFlag(QDateTimeEdit::SecondSection)
+                            ? numberColumn(row, "秒", 60, editor->time().second())
+                            : nullptr;
         // Keep the action row reachable even when the available side is smaller than the calendar.
         auto *scroll = new QScrollArea;
         scroll->setFrameShape(QFrame::NoFrame);
@@ -259,11 +262,11 @@ class TimeButton final : public QToolButton
         actions->addWidget(accept);
         box->addLayout(actions);
         connect(cancel, &QPushButton::clicked, popup, &QWidget::close);
-        connect(accept, &QPushButton::clicked, popup, [this, popup, calendar, hours, minutes] {
+        connect(accept, &QPushButton::clicked, popup, [this, popup, calendar, hours, minutes, seconds] {
             auto value = editor->dateTime();
             if (calendar)
                 value.setDate(calendar->selectedDate());
-            value.setTime(QTime(hours->currentRow(), minutes->currentRow()));
+            value.setTime(QTime(hours->currentRow(), minutes->currentRow(), seconds ? seconds->currentRow() : 0));
             editor->setDateTime(value);
             popup->close();
             editor->setFocus(Qt::OtherFocusReason);
@@ -286,6 +289,8 @@ class TimeButton final : public QToolButton
         popup->show();
         hours->scrollToItem(hours->currentItem(), QAbstractItemView::PositionAtCenter);
         minutes->scrollToItem(minutes->currentItem(), QAbstractItemView::PositionAtCenter);
+        if (seconds)
+            seconds->scrollToItem(seconds->currentItem(), QAbstractItemView::PositionAtCenter);
         hours->setFocus(Qt::PopupFocusReason);
     }
 

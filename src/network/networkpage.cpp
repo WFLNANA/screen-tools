@@ -90,11 +90,11 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     auto *layout = new QVBoxLayout(body);
     // The stack clips its children. Keep the shadow gutter inside each view.
     const auto shadow = PanelStyle::cardShadowMargins;
-    layout->setContentsMargins(20 - shadow.left(), 6, 20 - shadow.right(), 16 - shadow.bottom());
+    layout->setContentsMargins(PanelStyle::pageInset - shadow.left(), 8, PanelStyle::pageInset - shadow.right(), 16 - shadow.bottom());
     layout->setSpacing(2);
     auto *heading = new QHBoxLayout;
     heading->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
-    heading->addWidget(label("网络", "featureName"));
+    heading->addWidget(label("网络", "pageTitle"));
     heading->addStretch();
     auto *tabs = PanelStyle::sectionTabs();
     tabs->setObjectName("networkTabs");
@@ -139,7 +139,7 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     };
 
     auto *repair = content(0);
-    auto *inspection = card(repair, 1);
+    auto *inspection = card(repair);
     diagnose = button("开始诊断", true);
     cardHeading(inspection, "连接诊断", diagnose);
     auto *checks = new QGridLayout;
@@ -150,15 +150,17 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     {
         auto *cell = new QVBoxLayout;
         cell->setSpacing(PanelStyle::textGap);
-        cell->addStretch();
+        auto *rule = new QFrame;
+        rule->setObjectName("sectionRule");
+        rule->setFixedHeight(1);
+        cell->addWidget(rule);
+        cell->addSpacing(PanelStyle::textGap);
         cell->addWidget(label(name, "muted"));
         auto *value = label("待检测", "section");
         value->setAccessibleName(name);
         cell->addWidget(value);
-        cell->addStretch();
         checkValues.insert(name, value);
         checks->addLayout(cell, index / 2, index % 2);
-        checks->setRowStretch(index / 2, 1);
         ++index;
     }
     checks->setColumnStretch(0, 1);
@@ -174,6 +176,7 @@ NetworkPage::NetworkPage(QWidget *parent) : QScrollArea(parent)
     actions->addWidget(flush);
     actions->addWidget(renew);
     repairs->addLayout(actions);
+    repair->addStretch();
 
     auto *dns = content(1);
     auto *results = card(dns, 1);

@@ -1,5 +1,6 @@
 #include "ui/panelstyle.h"
 #include "settings/settingspage.h"
+#include <QFontDatabase>
 #include <cstdio>
 #include <cstdlib>
 #include <windows.h>
@@ -141,6 +142,10 @@ int main(int argc, char **argv)
     app.setStyle("Fusion");
     PanelStyle::setTheme(false);
     checkScreenEdges(app);
+    const QString customFamily = "Georgia";
+    check(QFontDatabase::hasFamily(customFamily), "Windows test font installed");
+    const QFont defaultFont = PanelStyle::interfaceFont();
+    check(PanelStyle::interfaceFont("Missing DeskTools Test Font") == defaultFont, "missing font falls back to default");
     QTemporaryDir files;
     check(files.isValid(), "temporary settings");
     QSettings cfg(files.filePath("settings.ini"), QSettings::IniFormat);
@@ -154,6 +159,9 @@ int main(int argc, char **argv)
     auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(branch.utf16())); });
     for (int pass = 0; pass < 3; ++pass)
     {
+        cfg.sync();
+        const QSettings saved(cfg.fileName(), QSettings::IniFormat);
+        app.setFont(PanelStyle::interfaceFont(saved.value(PanelStyle::interfaceFontKey).toString()));
         QWidget host;
         auto *pages = new QStackedLayout(&host);
         auto *settings = new QWidget;
@@ -191,6 +199,7 @@ int main(int argc, char **argv)
         auto *standard = named<QRadioButton>(host, "标准辉光");
         auto *soft = named<QRadioButton>(host, "柔和辉光");
         auto *opacity = named<QSlider>(host, "窗口边框不透明度");
+        auto *fonts = named<QComboBox>(host, "界面字体");
         auto *on = button(host, "开机自启动");
         auto *edit = button(host, "区域截图快捷键");
         auto *monitor = button(host, "启用系统信息");
@@ -203,10 +212,21 @@ int main(int argc, char **argv)
             check(jigui->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Jigui &&
                       PanelStyle::darkTheme() && PanelStyle::softGlow() && opacity->value() == 80,
                   "jigui theme, soft glow and window opacity restored");
+            check(fonts->currentIndex() == 0 && !saved.contains(PanelStyle::interfaceFontKey) &&
+                      edit->font().family() == defaultFont.family(),
+                  "default font restored after restart");
             break;
         }
         if (pass == 1)
         {
+            check(fonts->currentData().toString() == customFamily && edit->font().family() == customFamily,
+                  "saved font restored in both selector and controls");
+            fonts->setFocus();
+            QKeyEvent home(QEvent::KeyPress, Qt::Key_Home, Qt::NoModifier);
+            QApplication::sendEvent(fonts, &home);
+            check(fonts->currentIndex() == 0 && !cfg.contains(PanelStyle::interfaceFontKey) &&
+                      edit->font().family() == defaultFont.family(),
+                  "default font immediately restored with keyboard selection");
             check(shutdownMode->currentText() == "直接关闭", "saved shutdown mode restored");
             check(!monitor->isChecked() && !gpu->isEnabled() && gpu->isChecked(), "monitor preferences restored");
             check(rows->currentText() == "双行" && appliedRows == TaskbarRows::Double && !rows->isEnabled(),
@@ -228,6 +248,13 @@ int main(int argc, char **argv)
             continue;
         }
         check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
+        check(fonts->currentText() == "默认字体" && edit->font().family() == defaultFont.family(), "default interface font");
+        const int customIndex = fonts->findData(customFamily);
+        check(customIndex > 0, "installed font listed in settings");
+        fonts->setCurrentIndex(customIndex);
+        check(cfg.value(PanelStyle::interfaceFontKey).toString() == customFamily && edit->font().family() == customFamily &&
+                  app.font().pixelSize() == defaultFont.pixelSize() && app.font().families().contains(defaultFont.family()),
+              "custom font applies immediately with the original size and fallback family");
         check(classic->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Classic && !opacity->isVisible(),
               "legacy settings use classic theme by default");
         for (auto *option : {classic, qinglan, jigui, light, dark, follow})
@@ -438,5 +465,5 @@ int main(int argc, char **argv)
         check(!cfg.value("power/enabled").toBool(), "schedule cancelled");
         cfg.sync();
     }
-    puts("Theme, startup registration, hotkey replacement, popup geometry and shutdown scheduling passed.");
+    puts("Theme, interface font, startup registration, hotkey replacement, popup geometry and shutdown scheduling passed.");
 }

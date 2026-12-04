@@ -43,8 +43,8 @@ struct ThemeTokens
     QColor overlayBadge, overlayBadgeInk, cursorShadow;
     QColor meterInactive, meterActive;
     // Geometry shared by every theme
-    int radiusCard = 16, radiusControl = 10, radiusChip = 6, radiusNav = 10, radiusMenu = 10;
-    int radiusPanel = 22, radiusPopup = 12;
+    int radiusCard = 14, radiusControl = 8, radiusChip = 5, radiusNav = 8, radiusMenu = 10;
+    int radiusPanel = 18, radiusPopup = 12;
     // Component behaviour shared by every theme
     bool pluginTileTint = true;
     bool bannerArtwork = false;
@@ -90,7 +90,10 @@ enum class Glyph
     Pin,
     Pipette,
     Info,
-    Warning
+    Warning,
+    Alarm,
+    Timer,
+    Calendar
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
@@ -108,6 +111,8 @@ void installHoverMotion();
 void styleTimeEditor(QDateTimeEdit *editor);
 void setTheme(bool dark, Theme theme = Theme::Classic, bool softGlow = false);
 void setThemeOpacity(int percent);
+inline constexpr auto interfaceFontKey = "ui/fontFamily";
+QFont interfaceFont(const QString &family = {});
 QString fieldStylesheet();
 QString stylesheet();
 void styleMenu(QMenu &menu);
@@ -115,7 +120,7 @@ inline constexpr int textGap = 4;
 inline constexpr int controlGap = 8;
 inline constexpr int cardGap = 12;
 inline constexpr int cardInset = 16;
-inline constexpr int pageInset = 20;
+inline constexpr int pageInset = 24;
 QBoxLayout *adaptiveRow(QVBoxLayout &parent, int horizontalWidth, int spacing = cardGap);
 QFrame *surfaceCard();
 QFrame *toolBar();
@@ -155,5 +160,6 @@ class FolderLabel : public QLabel
 
   protected:
     void resizeEvent(QResizeEvent *event) override;
+    void changeEvent(QEvent *event) override;
 };
 } // namespace PanelStyle

@@ -1,4 +1,5 @@
 #include "toolbox.h"
+#include "alarm.h"
 #include "capture/capture.h"
 #include "ui/notification.h"
 #include "ui/panelstyle.h"
@@ -494,21 +495,24 @@ constexpr auto historyKey = "toolbox/recentColors";
 class ColorSwatch final : public QPushButton
 {
     QColor color;
+    QString hex;
 
   public:
-    static constexpr int swatchWidth = 44;
+    static constexpr int tileWidth = 48;
+    static constexpr int tileHeight = 46;
 
     ColorSwatch()
     {
-        setFixedSize(swatchWidth, 40);
+        setObjectName("toolboxColorSwatch");
         setCursor(Qt::PointingHandCursor);
         setProperty("deskAllowTooltip", true);
+        setProperty("deskHoverDelegated", true);
     }
 
     void showColor(QColor sample)
     {
         color = sample;
-        const QString hex = hexValue(color);
+        hex = hexValue(color);
         setAccessibleName(QStringLiteral("查看 %1 的色值").arg(hex));
         setToolTip(hex);
         show();
@@ -522,71 +526,125 @@ class ColorSwatch final : public QPushButton
     {
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const bool active = underMouse() || hasFocus() || isDown();
-        const auto colors = palette();
-        const auto edge = colors.color(active ? QPalette::Link : QPalette::Mid);
-        painter.setPen(QPen(edge, active ? 2 : 1));
+        const auto &theme = PanelStyle::tokens();
+        const auto bounds = QRectF(rect()).adjusted(1, 1, -1, -1);
+        if (underMouse() || isDown() || hasFocus())
+        {
+            painter.setBrush(isDown() ? theme.controlPressed : theme.controlHover);
+            painter.setPen(hasFocus() ? QPen(theme.link, 1.5) : QPen(Qt::NoPen));
+            painter.drawRoundedRect(bounds, theme.radiusControl, theme.radiusControl);
+        }
+
+        QColor border = theme.text;
+        border.setAlpha(80);
+        const QRectF chip(4, 4, width() - 8, 23);
+        painter.setPen(QPen(border, 1));
         painter.setBrush(color);
-        painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 8, 8);
+        painter.drawRoundedRect(chip, 5, 5);
+
+        QFont codeFont("Consolas");
+        codeFont.setPixelSize(11);
+        painter.setFont(codeFont);
+        painter.setPen(theme.text);
+        painter.drawText(QRect(0, 28, width(), height() - 29), Qt::AlignCenter, hex);
     }
 };
 
 class ColorHistory final : public QWidget
 {
-    QGridLayout *grid = new QGridLayout(this);
     QList<ColorSwatch *> swatches;
-    int columns = 1;
+    int count = 0;
+
+    void arrange()
+    {
+        constexpr int gap = PanelStyle::controlGap;
+        const int available = qMax(1, (width() + gap) / (ColorSwatch::tileWidth + gap));
+        const int rows = (count + available - 1) / available;
+        const int columns = rows ? (count + rows - 1) / rows : 1;
+        const int tileWidth = qBound(ColorSwatch::tileWidth, (width() - (columns - 1) * gap) / columns, 76);
+        const int height = rows * ColorSwatch::tileHeight + qMax(0, rows - 1) * gap;
+        if (minimumHeight() != height)
+            setFixedHeight(height);
+
+        // Distribute tiles across the required rows so a nearly empty last row does not stand alone.
+        int index = 0;
+        for (int row = 0; row < rows; ++row)
+        {
+            const int tiles = count / rows + (row < count % rows ? 1 : 0);
+            for (int column = 0; column < tiles; ++column)
+                swatches[index++]->setGeometry(column * (tileWidth + gap), row * (ColorSwatch::tileHeight + gap),
+                                               tileWidth, ColorSwatch::tileHeight);
+        }
+    }
 
   public:
     ColorHistory()
     {
-        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-        grid->setContentsMargins(0, 0, 0, 0);
-        grid->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-        grid->setSpacing(PanelStyle::controlGap);
+        setObjectName("toolboxColorHistory");
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setMinimumWidth(ColorSwatch::tileWidth);
+        setFixedHeight(0);
     }
 
     void append(ColorSwatch *swatch)
     {
-        const auto index = swatches.size();
+        swatch->setParent(this);
+        swatch->hide();
         swatches.append(swatch);
-        grid->addWidget(swatch, int(index / columns), int(index % columns));
     }
 
-    QSize minimumSizeHint() const override
+    void setCount(int visible)
     {
-        return {ColorSwatch::swatchWidth, grid->minimumSize().height()};
+        count = visible;
+        arrange();
     }
 
   protected:
     void resizeEvent(QResizeEvent *event) override
     {
         QWidget::resizeEvent(event);
-        const int available = (width() + grid->spacing()) / (ColorSwatch::swatchWidth + grid->spacing());
-        const int next = qBound(1, available, 6);
-        if (next == columns)
-            return;
-        columns = next;
-        for (int i = 0; i < swatches.size(); ++i)
-        {
-            grid->removeWidget(swatches[i]);
-            grid->addWidget(swatches[i], i / columns, i % columns);
-        }
-        updateGeometry();
+        arrange();
     }
 };
 
-QVBoxLayout *section(QBoxLayout *row, const QString &title)
+QVBoxLayout *utilityCard(QBoxLayout &row, QLabel &icon, const QString &title,
+                         const QString &detail, QPushButton &action, const QString &history)
 {
     auto *card = PanelStyle::surfaceCard();
-    row->addWidget(card, 1);
+    row.addWidget(card, 1);
     auto *layout = new QVBoxLayout(card);
-    layout->setAlignment(Qt::AlignTop);
-    layout->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
-                               PanelStyle::cardInset, PanelStyle::cardGap);
-    layout->setSpacing(PanelStyle::controlGap);
-    layout->addWidget(label(title, "cardName"));
-    return layout;
+    layout->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardInset,
+                               PanelStyle::cardInset, PanelStyle::cardInset);
+    layout->setSpacing(PanelStyle::cardGap);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(10);
+    icon.setFixedSize(36, 36);
+    header->addWidget(&icon);
+    auto *words = new QVBoxLayout;
+    words->setSpacing(2);
+    words->addWidget(label(title, "cardName"));
+    auto *description = label(detail, "muted");
+    description->setWordWrap(true);
+    words->addWidget(description);
+    header->addLayout(words, 1);
+    action.setCursor(Qt::PointingHandCursor);
+    action.setProperty("toolboxAction", true);
+    header->addWidget(&action, 0, Qt::AlignVCenter);
+    layout->addLayout(header);
+
+    auto *records = new QFrame;
+    records->setObjectName("toolboxRecords");
+    auto *historyLayout = new QVBoxLayout(records);
+    historyLayout->setContentsMargins(10, 8, 10, 8);
+    historyLayout->setSpacing(PanelStyle::textGap);
+    historyLayout->addWidget(label(history, "toolboxRecordsTitle"));
+    layout->addWidget(records, 1);
+
+    auto *body = new QVBoxLayout;
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(PanelStyle::textGap);
+    historyLayout->addLayout(body, 1);
+    return body;
 }
 } // namespace
 
@@ -594,32 +652,28 @@ struct Toolbox::State
 {
     State(Toolbox &owner, QVBoxLayout *page, QSettings &settings, Notification &notifications,
           const std::function<void(Tool)> &launch)
-        : owner(owner), settings(settings), notifications(notifications)
+        : owner(owner), settings(settings), notifications(notifications), alarms(*page, settings, &owner)
     {
-        auto *tools = PanelStyle::adaptiveRow(*page, 620);
-        for (const Tool tool : {Tool::PinWindow, Tool::PickColor})
-        {
-            const bool pin = tool == Tool::PinWindow;
-            auto *card = PanelStyle::toolCard(pin ? Glyph::Pin : Glyph::Pipette,
-                                             pin ? "置顶其它应用" : "颜色拾取",
-                                             pin ? "选择一个窗口，让它保持在前面" : "拾取屏幕像素并复制色值", false);
-            card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            tools->addWidget(card, 1);
-            if (pin)
-                pinCard = card;
-            QObject::connect(card, &QPushButton::clicked, &owner, [launch, tool] { launch(tool); });
-        }
-
         page->addSpacing(PanelStyle::textGap);
-        auto *details = PanelStyle::adaptiveRow(*page, 620);
-        pinList = section(details, "已置顶窗口");
+        page->addWidget(label("桌面工具", "section"));
+        auto *tools = PanelStyle::adaptiveRow(*page, 590);
+        auto *pick = new QPushButton("拾取颜色");
+        pinList = utilityCard(*tools, *pinIcon, "窗口置顶", "所选窗口保持在前面", *pinButton, "已置顶窗口");
+        colorList = utilityCard(*tools, *colorIcon, "颜色拾取", "拾取像素并复制色值", *pick, "最近拾取");
+        QObject::connect(pinButton, &QPushButton::clicked, &owner, [launch] { launch(Tool::PinWindow); });
+        QObject::connect(pick, &QPushButton::clicked, &owner, [launch] { launch(Tool::PickColor); });
+        refreshIcons();
+
         emptyPins = label("暂无置顶窗口", "muted");
-        pinList->addWidget(emptyPins);
-        auto *colors = section(details, "最近拾取");
+        emptyPins->setAlignment(Qt::AlignCenter);
+        emptyPins->setMinimumHeight(ColorSwatch::tileHeight);
+        pinList->addWidget(emptyPins, 1);
         emptyColor = label("暂无拾取记录", "muted");
-        colors->addWidget(emptyColor);
+        emptyColor->setAlignment(Qt::AlignCenter);
+        emptyColor->setMinimumHeight(ColorSwatch::tileHeight);
+        colorList->addWidget(emptyColor, 1);
         auto *history = new ColorHistory;
-        colors->addWidget(history);
+        colorList->addWidget(history);
         for (int i = 0; i < recentColorLimit; ++i)
         {
             auto *swatch = new ColorSwatch;
@@ -660,16 +714,24 @@ struct Toolbox::State
     Toolbox &owner;
     QSettings &settings;
     Notification &notifications;
+    AlarmPanel alarms;
     QTimer track;
     std::vector<PinnedWindow> pins;
     QList<QWidget *> rows;
-    QVBoxLayout *pinList;
-    QPushButton *pinCard;
+    QVBoxLayout *pinList, *colorList;
+    QPushButton *pinButton = new QPushButton("选择窗口");
+    QLabel *pinIcon = new QLabel, *colorIcon = new QLabel;
     QLabel *emptyPins, *emptyColor;
     ColorHistory *colorHistory;
     QList<QRgb> recentColors;
     std::array<ColorSwatch *, recentColorLimit> swatches;
     Picker *picker = nullptr;
+
+    void refreshIcons()
+    {
+        for (const auto &[glyph, icon] : {std::pair{Glyph::Pin, pinIcon}, std::pair{Glyph::Pipette, colorIcon}})
+            icon->setPixmap(PanelStyle::icon(glyph, true).pixmap(icon->size(), icon->devicePixelRatioF()));
+    }
 
     void showError(const QString &message)
     {
@@ -686,15 +748,11 @@ struct Toolbox::State
         }
         rows.clear();
         emptyPins->setVisible(pins.empty());
+        pinList->setAlignment(pins.empty() ? Qt::Alignment{} : Qt::AlignTop);
         for (const auto &pin : pins)
         {
             auto *row = new QFrame;
             row->setObjectName("pinnedWindowRow");
-            row->setStyleSheet(QStringLiteral(
-                "QFrame#pinnedWindowRow {background:palette(alternate-base);border-radius:8px;}"
-                "QToolButton#unpinWindow {background:transparent;border:1px solid transparent;border-radius:6px;padding:0;}"
-                "QToolButton#unpinWindow:hover,QToolButton#unpinWindow:pressed {background:palette(midlight);}"
-                "QToolButton#unpinWindow:focus {border-color:palette(link);}"));
             auto *line = new QHBoxLayout(row);
             line->setContentsMargins(8, 4, 4, 4);
             line->setSpacing(8);
@@ -719,11 +777,11 @@ struct Toolbox::State
             pinList->addWidget(row);
             rows.append(row);
             QObject::connect(remove, &QToolButton::clicked, &owner, [this, index = rows.size() - 1, id = pin.target] {
-                if (!unpin(id) || !pinCard->isVisible())
+                if (!unpin(id) || !pinButton->isVisible())
                     return;
                 auto *next = rows.empty() ? nullptr
                     : rows.at(qMin(index, rows.size() - 1))->findChild<QToolButton *>();
-                (next ? static_cast<QWidget *>(next) : pinCard)->setFocus();
+                (next ? static_cast<QWidget *>(next) : pinButton)->setFocus();
             });
         }
         if (pins.empty())
@@ -855,6 +913,8 @@ struct Toolbox::State
     {
         emptyColor->setVisible(recentColors.isEmpty());
         colorHistory->setVisible(!recentColors.isEmpty());
+        colorList->setAlignment(recentColors.isEmpty() ? Qt::Alignment{} : Qt::AlignTop);
+        colorHistory->setCount(int(recentColors.size()));
         for (int i = 0; i < recentColorLimit; ++i)
         {
             if (i < recentColors.size())
@@ -935,5 +995,7 @@ void Toolbox::releasePins()
 
 void Toolbox::refreshTheme()
 {
+    state->refreshIcons();
+    state->alarms.refreshTheme();
     state->rebuildList();
 }

@@ -91,7 +91,7 @@ class HoverLayer final : public QWidget
         setGeometry(w->rect());
         transition.setStartValue(0.);
         transition.setEndValue(1.);
-        transition.setDuration(155);
+        transition.setDuration(menu || view ? 145 : 115);
         transition.setEasingCurve(QEasingCurve::OutCubic);
         connect(&transition, &QVariantAnimation::valueChanged, this,
                 [this](const QVariant &v) { settle(v.toDouble()); });
@@ -185,9 +185,10 @@ class HoverLayer final : public QWidget
         }
         if (keyboardFocus && host->hasFocus())
         {
-            p.setBrush(host->palette().color(QPalette::ButtonText));
-            const int length = qMin(16, width() / 2);
-            p.drawRoundedRect(QRectF((width() - length) / 2., height() - 5, length, 2), 1, 1);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(host->palette().color(QPalette::Link), 1.5));
+            const int radius = host->objectName() == "toolCard" ? tokens().radiusCard - 2 : 6;
+            p.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), radius, radius);
         }
     }
 };

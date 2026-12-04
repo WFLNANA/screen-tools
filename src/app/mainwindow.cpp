@@ -51,7 +51,7 @@ class ThemeBanner final : public QWidget
         auto *heading = new QLabel("截图录屏");
         heading->setObjectName("themeHeading");
         description = new QLabel;
-        description->setObjectName("muted");
+        description->setObjectName("bannerCaption");
         content->addStretch();
         content->addWidget(heading);
         content->addWidget(description);
@@ -61,7 +61,7 @@ class ThemeBanner final : public QWidget
     void refreshTheme(bool compact)
     {
         const bool jigui = PanelStyle::theme() == PanelStyle::Theme::Jigui;
-        setFixedHeight(compact ? 64 : 76);
+        setFixedHeight(compact ? 76 : 96);
         description->setText(jigui ? "框选截图、拼接长图、录制桌面" : "框选截图、滚动长图与桌面录制");
         setVisible(true);
         update();
@@ -93,31 +93,110 @@ class ThemeBanner final : public QWidget
                 p.drawPixmap(QRectF(origin, size), artwork, QRectF(artwork.rect()));
             }
         }
-        else
-        {
-            // Themes without artwork share the same decorative geometry, only the hues change.
-            const QRectF glow(box.right() - box.width() * 0.42, box.top() - box.height() * 0.5,
-                              box.width() * 0.55, box.height() * 1.9);
-            QLinearGradient sheen(glow.topLeft(), glow.bottomRight());
-            sheen.setColorAt(0, t.tintA);
-            sheen.setColorAt(1, Qt::transparent);
-            p.fillRect(box, sheen);
-            p.setPen(Qt::NoPen);
-            p.setBrush(t.tintB);
-            p.drawEllipse(QRectF(box.right() - 96, box.top() + 12, 120, 120));
-            p.setBrush(t.surface);
-            p.drawRoundedRect(QRectF(box.right() - 168, box.top() + 26, 96, 44), 8, 8);
-        }
         QLinearGradient wash(box.topLeft(), box.topRight());
         wash.setColorAt(0, t.bannerFrom);
-        wash.setColorAt(0.34, t.bannerMid);
+        wash.setColorAt(.42, t.bannerMid);
         wash.setColorAt(1, t.bannerTo);
         p.fillRect(box, wash);
-        p.fillRect(QRectF(box.left() + 20, box.bottom() - 12, 27, 2), t.bannerMarkA);
-        p.fillRect(QRectF(box.left() + 50, box.bottom() - 12, 11, 2), t.bannerMarkB);
+        if (!t.bannerArtwork)
+        {
+            // A cropped landscape inside a desktop window illustrates the capture action.
+            const QColor ink = PanelStyle::theme() == PanelStyle::Theme::Classic ? t.bannerMarkB : t.link;
+            p.save();
+            p.setClipRect(box.adjusted(qMax(246., box.width() * .48), 0, 0, 0), Qt::IntersectClip);
+            p.translate(box.right() - 28, box.center().y());
+            const qreal scale = box.height() / 99.;
+            p.scale(scale, scale);
+            QColor grid = ink;
+            grid.setAlpha(66);
+            p.setPen(Qt::NoPen);
+            p.setBrush(grid);
+            for (int x = -270; x <= 30; x += 12)
+                for (int y = -48; y < 50; y += 12)
+                    p.drawEllipse(QPointF(x, y), .85, .85);
+            const QRectF viewport(-155, -31, 133, 64);
+            QColor glass = ink;
+            glass.setAlpha(30);
+            p.setBrush(glass);
+            p.setPen(QPen(grid, 1));
+            p.drawRoundedRect(viewport.translated(12, -9), 6, 6);
+            p.setPen(QPen(ink, 1.4));
+            p.drawRoundedRect(viewport, 6, 6);
+            p.drawLine(QPointF(-154,-20), QPointF(-23,-20));
+            p.setBrush(ink);
+            for (int x : {-147, -142, -137})
+                p.drawEllipse(QPointF(x, -25), 1, 1);
+            p.setBrush(glass);
+            const QPolygonF hills{{-141,22},{-117,-4},{-100,13},{-86,-1},{-63,22}};
+            p.drawPolygon(hills);
+            p.drawEllipse(QPointF(-69,-8), 4, 4);
+            const QRectF crop(-123,-10,87,37);
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(ink, 1, Qt::DashLine));
+            p.drawRect(crop);
+            p.setPen(Qt::NoPen);
+            p.setBrush(ink);
+            for (QPointF corner : {crop.topLeft(), crop.bottomLeft(), crop.topRight(), crop.bottomRight()})
+                p.drawRect(QRectF(corner - QPointF(2,2), QSizeF(4,4)));
+            p.drawPolygon(QPolygonF{{-33,24},{-30,40},{-26,35},{-20,34}});
+            p.restore();
+        }
+        p.setBrush(Qt::NoBrush);
         p.setClipping(false);
         p.setPen(t.bannerBorder);
         p.drawPath(clip);
+    }
+};
+
+class DocumentPreview final : public QWidget
+{
+    bool green = false;
+
+  public:
+    DocumentPreview()
+    {
+        setAccessibleName("文档底色预览");
+        setMinimumHeight(104);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    void setGreen(bool enabled)
+    {
+        if (green != enabled)
+        {
+            green = enabled;
+            update();
+        }
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const auto &t = PanelStyle::tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(t.alternateBase);
+        p.drawRoundedRect(QRectF(rect()), 9, 9);
+        const qreal left = width() / 2. - 94;
+        const QRectF sheet(left, height() / 2. - 32, 78, 64);
+        p.setBrush(t.divider);
+        p.drawRoundedRect(sheet.translated(4, 3), 4, 4);
+        p.setPen(QPen(t.surfaceBorder, 1));
+        p.setBrush(green ? QColor("#cce8cf") : QColor(Qt::white));
+        p.drawRoundedRect(sheet, 4, 4);
+        QFont sample("Georgia");
+        sample.setPixelSize(23);
+        p.setFont(sample);
+        p.setPen(QColor("#344658"));
+        p.drawText(sheet.adjusted(10, 4, -4, -22), Qt::AlignVCenter, "Aa");
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor("#b2bfc3"));
+        for (int i = 0; i < 2; ++i)
+            p.drawRoundedRect(QRectF(left + 11, sheet.top() + 41 + 6 * i, 52 - i * 16, 2), 1, 1);
+        p.setFont(font());
+        p.setPen(t.placeholder);
+        p.drawText(QRectF(sheet.right() + 16, 0, 100, height()), Qt::AlignLeft | Qt::AlignVCenter, accessibleName());
     }
 };
 
@@ -170,15 +249,21 @@ class NavigationButton final : public QPushButton
         QPushButton::paintEvent(event);
         QStyleOptionButton option;
         initStyleOption(&option);
-        if (!option.state.testFlag(QStyle::State_HasFocus))
-            return;
-
-        const QColor accent = palette().color(QPalette::Link);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(accent);
-        painter.drawRoundedRect(QRectF((width() - 16) / 2., height() - 6, 16, 2), 1, 1);
+        const QColor accent = palette().color(QPalette::Link);
+        if (isChecked())
+        {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(accent);
+            painter.drawRoundedRect(QRectF(0, (height() - 16) / 2., 3, 16), 1.5, 1.5);
+        }
+        if (option.state.testFlag(QStyle::State_HasFocus))
+        {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(accent, 1.5));
+            painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 6, 6);
+        }
     }
 };
 
@@ -225,7 +310,7 @@ class Panel final : public QWidget
     QComboBox *resolution = PanelStyle::choiceBox();
     QTimeEdit *from = new QTimeEdit, *until = new QTimeEdit;
     QFrame *timeRow = new QFrame;
-    QLabel *docSample = new QLabel;
+    DocumentPreview *docSample = new DocumentPreview;
     QButtonGroup *levels = new QButtonGroup(this);
     QPushButton *startArea = nullptr, *startFull = nullptr, *pauseRecording = nullptr, *stop = nullptr, *openLast = nullptr,
                 *cancelPlanButton = nullptr;
@@ -304,6 +389,8 @@ class Panel final : public QWidget
         l->setContentsMargins(PanelStyle::pageInset, PanelStyle::controlGap,
                              PanelStyle::pageInset, PanelStyle::cardInset);
         l->setSpacing(PanelStyle::cardGap);
+        if (name != "截图录屏")
+            l->addWidget(text(name, "pageTitle"));
         scroll->setAccessibleName(name);
         tabs->addWidget(scroll);
         return l;
@@ -651,12 +738,7 @@ class Panel final : public QWidget
         else if (fullscreen && !wasFull && (blue->isChecked() || green->isChecked()))
             say("全屏期间已暂停护眼");
         wasFull = fullscreen;
-        if (docSample->property("colored").isValid() && docSample->property("colored").toBool() == greenActive)
-            return;
-        docSample->setProperty("colored", greenActive);
-        docSample->setStyleSheet(QString("QLabel{color:#384653;background:%1;border:1px solid "
-                                         "#dce3e6;border-radius:9px;padding:10px;font-size:17px;}")
-                                     .arg(greenActive ? "#cce8cf" : "#f6f8fa"));
+        docSample->setGreen(greenActive);
     }
     void saveSchedule()
     {
@@ -907,7 +989,7 @@ class Panel final : public QWidget
         constexpr int margin = PanelStyle::panelShadowMargin;
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(620 + 2 * margin, 440 + 2 * margin);
-        const QSize preferred(880 + 2 * margin, 590 + 2 * margin);
+        const QSize preferred(992 + 2 * margin, 660 + 2 * margin);
         resize(preferred.boundedTo(screen()->availableGeometry().size()));
         const auto movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
         const auto legacyOutput = movies + "/屏幕工具";
@@ -933,7 +1015,7 @@ class Panel final : public QWidget
         brandRow->addWidget(logo);
         brandRow->addWidget(text(windowTitle(), "appTitle"));
         auto *titleRow = static_cast<QHBoxLayout *>(titleBar->layout());
-        titleRow->setContentsMargins(8, 0, 12, 0);
+        titleRow->setContentsMargins(18, 0, 12, 0);
         titleRow->insertWidget(0, brand);
         shell->addWidget(titleBar);
         notifications.attachTo(*titleBar);
@@ -943,7 +1025,7 @@ class Panel final : public QWidget
         shell->addLayout(content, 1);
         auto *side = new QFrame;
         side->setObjectName("sidebar");
-        side->setFixedWidth(124);
+        side->setFixedWidth(138);
         content->addWidget(side);
         auto *sideLayout = new QVBoxLayout(side);
         sideLayout->setContentsMargins(0, 0, 0, 0);
@@ -957,13 +1039,13 @@ class Panel final : public QWidget
         navScroll->setWidget(navBody);
         sideLayout->addWidget(navScroll);
         auto *nav = new QVBoxLayout(navBody);
-        nav->setContentsMargins(8, 8, 8, 14);
+        nav->setContentsMargins(10, 12, 10, 14);
         nav->setSpacing(PanelStyle::textGap);
         auto navItem = [&](Page index, Glyph graphic, QString title) {
             auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
             b->setObjectName("navItem");
-            b->setIconSize({22, 22});
+            b->setIconSize({20, 20});
             b->setText(title);
             b->setAccessibleName(title);
             b->setCursor(Qt::PointingHandCursor);
@@ -984,11 +1066,11 @@ class Panel final : public QWidget
         body->setObjectName("panelBody");
         content->addWidget(body, 1);
         auto *root = new QVBoxLayout(body);
-        root->setContentsMargins(6, 0, 6, 8);
+        root->setContentsMargins(0, 0, 0, 8);
         root->setSpacing(0);
         auto *updateNotice = new QWidget;
         auto *noticeInset = new QHBoxLayout(updateNotice);
-        noticeInset->setContentsMargins(20, 0, 20, 6);
+        noticeInset->setContentsMargins(PanelStyle::pageInset, 0, PanelStyle::pageInset, 6);
         auto *updateBanner = new QPushButton;
         updateBanner->setObjectName("updateBanner");
         updateBanner->setCursor(Qt::PointingHandCursor);
@@ -1120,7 +1202,6 @@ class Panel final : public QWidget
 
         auto *healthLayout = page("健康助手");
         auto *outer = PanelStyle::adaptiveRow(*healthLayout, 650);
-        healthLayout->setStretchFactor(outer, 1);
         auto *filter = card(outer);
         toggleRow(filter, "防蓝光模式", blue);
 
@@ -1193,10 +1274,8 @@ class Panel final : public QWidget
         toggleRow(doc, "豆沙绿护眼", green);
         doc->addWidget(text("将使用系统底色的文档背景调为豆沙绿。"));
         doc->addSpacing(7);
-        docSample->setText("<span style='font-size:36px;font-family:Georgia'>Aa</span><br>文档底色预览");
-        docSample->setAlignment(Qt::AlignCenter);
-        docSample->setMinimumHeight(68);
-        doc->addWidget(docSample, 1);
+        doc->addWidget(docSample);
+        doc->addStretch();
         doc->addSpacing(10);
         toggleRow(doc, "全屏暂停护眼", fullPause);
         fullPause->setChecked(cfg.value("fullPause", false).toBool());
@@ -1250,7 +1329,7 @@ class Panel final : public QWidget
             },
             [this] { return rec.busy() || hud.preparing() || selecting; },
             [this](QString msg) { say(msg); });
-        settingsLayout->addStretch();
+        healthLayout->addStretch();
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
         tabs->addWidget(new NetworkPage(tabs));
@@ -1284,6 +1363,7 @@ class Panel final : public QWidget
                     QAccessible::updateAccessibility(&announcement);
                 }
             });
+        settingsLayout->addStretch();
         connect(updateBanner, &QPushButton::clicked, releases, [this, updateBanner] {
             releases->reviewUpdate(*updateBanner);
         });

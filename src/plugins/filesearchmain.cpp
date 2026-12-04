@@ -22,7 +22,7 @@ int main(int argc, char **argv)
     app.setApplicationDisplayName("文件快速搜索");
     app.setWindowIcon(PanelStyle::icon(PanelStyle::Glyph::Search, true));
     app.setStyle("Fusion");
-    app.setFont(QFont("Microsoft YaHei UI", 10));
+    app.setFont(PanelStyle::interfaceFont());
     const auto args = app.arguments();
     const auto option = [&args](const QString &name) {
         const auto index = args.indexOf(name, 1);

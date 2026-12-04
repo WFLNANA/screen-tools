@@ -78,9 +78,13 @@ void Sparkline::paintEvent(QPaintEvent *)
     const QRectF plot = QRectF(rect()).adjusted(2, 3, -3, -3);
     const QColor color = signalColor(signal);
     QColor grid = color;
-    grid.setAlpha(45);
+    grid.setAlpha(50);
     p.setPen(QPen(grid, 1, Qt::DotLine));
-    p.drawLine(plot.bottomLeft(), plot.bottomRight());
+    for (qreal fraction : {.0, .5, 1.0})
+    {
+        const qreal y = plot.bottom() - plot.height() * fraction;
+        p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
+    }
     if (samples.isEmpty())
         return;
     p.setClipRect(plot.adjusted(0, -2, 2, 2));
@@ -97,11 +101,15 @@ void Sparkline::paintEvent(QPaintEvent *)
         QPolygonF fill = segment;
         fill << QPointF(segment.last().x(), plot.bottom()) << QPointF(segment.first().x(), plot.bottom());
         QColor wash = color;
-        wash.setAlpha(38);
+        wash.setAlpha(66);
+        QLinearGradient fillTone(plot.topLeft(), plot.bottomLeft());
+        fillTone.setColorAt(0, wash);
+        wash.setAlpha(8);
+        fillTone.setColorAt(1, wash);
         p.setPen(Qt::NoPen);
-        p.setBrush(wash);
+        p.setBrush(fillTone);
         p.drawPolygon(fill);
-        p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setPen(QPen(color, 1.9, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPolyline(segment);
         p.setBrush(color);
         p.drawEllipse(segment.last(), 1.6, 1.6);
