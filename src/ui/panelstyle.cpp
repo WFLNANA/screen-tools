@@ -1733,7 +1733,7 @@ QFrame#updateStatusPanel,QPushButton#updateBanner{background:{{control}};border:
 QLabel#updateStatus,QLabel#updatePercent,QLabel#updateBannerText{font-size:14px;color:{{text}};}
 QLabel#updateBannerAction{font-size:14px;font-weight:600;color:{{link}};}
 QLabel#updateWarning{background:{{warnSurface}};color:{{warnInk}};border:1px solid {{warnBorder}};border-radius:{{rControl}};padding:8px 12px;font-size:13px;}
-QFrame#sectionRule,QFrame#updateDivider,QFrame#pluginDivider,QFrame#deskToolBarDivider{background:{{divider}};border:0;}
+QFrame#updateDivider,QFrame#pluginDivider,QFrame#deskToolBarDivider{background:{{divider}};border:0;}
 QPushButton[updateAction="true"]{min-height:30px;}
 QProgressBar#updateProgress{background:{{divider}};border:0;border-radius:3px;}
 QProgressBar#updateProgress::chunk,QSlider::sub-page:horizontal{background:{{highlight}};}
@@ -1764,12 +1764,12 @@ QPushButton#navItem:pressed{background:{{navPressed}};}
 QTabBar[sectionTabs="true"]::tab{background:transparent;color:{{placeholder}};padding:7px 12px;border:0;outline:0;border-radius:7px;}
 QTabBar[sectionTabs="true"]::tab:selected{color:{{link}};background:{{controlHover}};font-weight:600;}
 QTabBar[sectionTabs="true"]::tab:hover{background:{{controlHover}};}
-QTableWidget#dnsResults,QTableWidget#pluginResults{background:transparent;border:0;color:{{text}};selection-color:{{text}};selection-background-color:{{controlHover}};font-size:14px;}
-QTableWidget#dnsResults::item,QTableWidget#pluginResults::item{padding:2px 6px;border:1px solid transparent;}
-QTableWidget#dnsResults::item:selected,QTableWidget#pluginResults::item:selected{background:{{controlHover}};}
-QTableWidget#dnsResults::item:focus,QTableWidget#pluginResults::item:focus{border:1px solid {{link}};}
-QTableWidget#dnsResults QHeaderView,QTableWidget#pluginResults QHeaderView{background:transparent;}
-QTableWidget#dnsResults QHeaderView::section,QTableWidget#pluginResults QHeaderView::section{background:transparent;color:{{placeholder}};border:0;padding:4px 6px;font-size:12px;font-weight:600;border-bottom:1px solid {{divider}};}
+QTableWidget#pluginResults{background:transparent;border:0;color:{{text}};selection-color:{{text}};selection-background-color:{{controlHover}};font-size:14px;}
+QTableWidget#pluginResults::item{padding:2px 6px;border:1px solid transparent;}
+QTableWidget#pluginResults::item:selected{background:{{controlHover}};}
+QTableWidget#pluginResults::item:focus{border:1px solid {{link}};}
+QTableWidget#pluginResults QHeaderView{background:transparent;}
+QTableWidget#pluginResults QHeaderView::section{background:transparent;color:{{placeholder}};border:0;padding:4px 6px;font-size:12px;font-weight:600;border-bottom:1px solid {{divider}};}
 QFrame#deskToolBar{background:{{base}};border:1px solid {{toolbarBorder}};border-radius:{{rControl}};}
 QFrame#deskToolBar QToolButton,QFrame#deskToolBar QPushButton[toolBarAction=true]{background:transparent;color:{{text}};border-radius:7px;}
 QFrame#deskToolBar QToolButton:hover,QFrame#deskToolBar QToolButton:pressed,

@@ -1,6 +1,7 @@
 import type { FormEvent, ReactNode } from 'react';
 import { Boxes, ChevronRight, Filter, Search, UserRound } from 'lucide-react';
 import type { Account, Artifact, AuditEntry, Channel, Plugin, Tab } from './api';
+import { pluginLaunchLabel } from './api';
 import { Cell, Empty, RouteLink, Status, Table } from './components';
 import type { Navigate } from './components';
 
@@ -105,11 +106,12 @@ export function Catalog({ plugins, channel, params, navigate }: RouteProps & { p
     </form>}>
     {items.length === 0 ? <Empty title={plugins.length ? '找不到匹配的插件' : '暂无插件条目'}
       description={plugins.length ? '更换关键词或清除搜索。' : '新建插件后，可从对应条目上传版本。'} /> :
-      <Table headers={['插件', '分类', '目录草稿', '渠道发布版本', '操作']}>
+      <Table headers={['插件', '使用方式 / 分类', '目录草稿', '渠道发布版本', '操作']}>
         {items.map(item => <tr key={item.id} role="row">
           <Cell label="插件"><div className="entity"><span className="entity-icon"><Boxes size={19} aria-hidden="true" /></span>
             <div><strong>{item.name}</strong><small className="mono">{item.id}</small></div></div></Cell>
-          <Cell label="分类">{item.category || '—'}</Cell>
+          <Cell label="使用方式 / 分类"><div>{pluginLaunchLabel(item.launchMode)}</div>
+            {item.category && <small>{item.category}</small>}</Cell>
           <Cell label="目录草稿"><Status tone={item.visible ? 'accent' : 'neutral'}>{item.visible ? '展示' : '隐藏'}</Status></Cell>
           <Cell label="渠道发布版本">{item.latestVersion ? <RouteLink className="text-link mono" aria-label={`查看 ${item.name} 的版本`}
             params={sectionParams('versions', channel, { plugin: item.id })} navigate={navigate}>{item.latestVersion}<ChevronRight size={15} aria-hidden="true" /></RouteLink> : <small>暂无</small>}</Cell>

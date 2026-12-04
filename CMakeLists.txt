@@ -21,7 +21,7 @@ qt_add_executable(ScreenDesk WIN32
 )
 target_compile_definitions(ScreenDesk PRIVATE DESKTOOLS_VERSION="${DESKTOOLS_VERSION}")
 target_link_libraries(ScreenDesk PRIVATE
-    desk_capture desk_display desk_network desk_plugins desk_builtin_plugins
+    desk_capture desk_display desk_plugins desk_builtin_plugins
     desk_recording desk_settings desk_system desk_ui dwmapi user32 wtsapi32
 )
 qt_add_resources(ScreenDesk "theme_artwork" PREFIX "/themes" BASE "package"
@@ -40,9 +40,6 @@ option(DESK_TESTS "Build desktop smoke checks" OFF)
 if(DESK_TESTS)
     add_executable(DeskTests tests/smoke.cpp)
     target_link_libraries(DeskTests PRIVATE desk_capture desk_recording dwmapi user32)
-
-    add_executable(NetworkTests tests/network.cpp)
-    target_link_libraries(NetworkTests PRIVATE desk_network desk_ui)
 
     add_executable(CaptureUiTests tests/capture_ui.cpp)
     target_link_libraries(CaptureUiTests PRIVATE desk_capture desk_recording desk_plugins desk_ui dwmapi user32)

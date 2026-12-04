@@ -18,7 +18,7 @@ class Recorder : public QObject
     QStringList segments;
     int segmentIndex = 0;
     QRect region;
-    QString resolutionFilter;
+    QString videoFilter;
     bool useSpeaker = false, useMic = false, pauseRequested = false, resumePending = false;
     bool speakerMuted = false, micMuted = false, includeAudio = false;
     bool closingSegment = false, joining = false, recovering = false;
@@ -48,7 +48,7 @@ class Recorder : public QObject
     explicit Recorder(QObject *parent = nullptr);
     ~Recorder();
     void start(QRect region, bool speaker, bool mic, const QString &output, const QString &resolution = {},
-               qint64 durationMs = 0);
+               qint64 durationMs = 0, const QList<QRect> &masks = {});
     void stop();
     void setPaused(bool pause);
     void setSources(bool speaker, bool microphone);

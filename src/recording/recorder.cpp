@@ -97,7 +97,7 @@ void Recorder::launch(QStringList args)
     proc.start();
 }
 void Recorder::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution,
-                     qint64 durationMs)
+                     qint64 durationMs, const QList<QRect> &masks)
 {
     if (live)
         return;
@@ -110,7 +110,16 @@ void Recorder::start(QRect r, bool speaker, bool mic, const QString &output, con
     sessionRoot = QDir(output).absoluteFilePath(".desk-recordings/" + stamp);
     outputName = "录屏_" + stamp + ".mp4";
     region = r;
-    resolutionFilter = recordResolution(resolution).encoderFilter(r.size());
+    videoFilter.clear();
+    if (!masks.isEmpty())
+    {
+        // Mask pixels at their original coordinates, before scaling or chroma subsampling.
+        videoFilter = QStringLiteral("format=bgra,");
+        for (const auto &mask : masks)
+            videoFilter += QStringLiteral("drawbox=x=%1:y=%2:w=%3:h=%4:color=black:t=fill,")
+                .arg(mask.x()).arg(mask.y()).arg(mask.width()).arg(mask.height());
+    }
+    videoFilter += recordResolution(resolution).encoderFilter(r.size());
     useSpeaker = speaker;
     useMic = mic;
     speakerMuted = micMuted = includeAudio = false;
@@ -175,7 +184,7 @@ void Recorder::startSegment()
     // Keep the first input wall-clock timestamp in the log to align WASAPI tracks.
     const QString filters = QStringLiteral(
         "[0:v]split=2[main][clock];[clock]select='eq(n,0)',showinfo,nullsink;[main]setpts=PTS-STARTPTS,"
-        "%1[v]").arg(resolutionFilter);
+        "%1[v]").arg(videoFilter);
     QStringList a = {"-hide_banner",
                      "-loglevel",
                      "info",

@@ -1,6 +1,8 @@
 #include "capture/capture.h"
 #include "recording/recorder.h"
 #include "recording/recordresolution.h"
+#include "recording/worker.h"
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <dwmapi.h>
@@ -20,6 +22,11 @@ static void wait(int ms)
 int main(int argc, char **argv)
 {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (argc == 2 && std::strcmp(argv[1], "--record-worker") == 0)
+    {
+        QCoreApplication workerApp(argc, argv);
+        return recordingWorker(workerApp);
+    }
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     try
@@ -68,12 +75,28 @@ int main(int argc, char **argv)
             session.quit();
         };
         r.status = [](QString x) { fprintf(stderr, "%s\n", x.toUtf8().constData()); };
-        r.start(sample, false, false, dir);
-        QTimer::singleShot(3900, &r, &Recorder::stop);
+        RecordingClient masked;
+        masked.done = r.done;
+        masked.status = r.status;
+        // Simulate an unselected middle display within the captured bounding rectangle.
+        masked.start(sample, false, false, dir, {}, 0, {{53, 0, 54, sample.height()}});
+        QTimer::singleShot(3900, &masked, &RecordingClient::stop);
         QTimer::singleShot(30000, &session, &QEventLoop::quit);
         session.exec();
         if (saved.isEmpty())
             throw std::runtime_error(message.toStdString());
+        QProcess frame;
+        frame.start(QCoreApplication::applicationDirPath() + "/ffmpeg.exe",
+                    {"-hide_banner", "-loglevel", "error", "-i", saved, "-frames:v", "1", "-c:v", "png",
+                     "-f", "image2pipe", "pipe:1"});
+        require(frame.waitForFinished(10000) && frame.exitCode() == 0, "decode masked recording");
+        const auto video = QImage::fromData(frame.readAllStandardOutput(), "PNG");
+        require(video.size() == sample.size(), "masked recording keeps its canvas size");
+        const auto middle = video.pixelColor(80, 48);
+        require(middle.red() < 10 && middle.green() < 10 && middle.blue() < 10,
+                "the unselected screen is black in the exported recording");
+        require(video.pixelColor(25, 48).green() > 80 && video.pixelColor(135, 48).green() > 80,
+                "both selected screens stay visible");
         for (const bool withPause : {false, true})
         {
             Recorder limited;

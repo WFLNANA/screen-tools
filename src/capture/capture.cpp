@@ -3,7 +3,6 @@
 #include "ui/panelstyle.h"
 #include "recordingregion.h"
 #include "recording/recordresolution.h"
-#include <QtGui/qscreen_platform.h>
 #include <dwmapi.h>
 #include <algorithm>
 #include <iterator>
@@ -60,21 +59,25 @@ void snapshotWindows(DesktopFrame &frame)
 }
 } // namespace
 
-DesktopFrame freezeDesktop()
+DesktopFrame freezeDesktop(const QList<DesktopDisplay> &selected)
 {
     DesktopFrame f;
     for (auto *screen : QGuiApplication::screens())
     {
-        auto *platform = screen->nativeInterface<QNativeInterface::QWindowsScreen>();
-        MONITORINFO monitor{};
-        monitor.cbSize = sizeof monitor;
-        if (!platform || !GetMonitorInfoW(platform->handle(), &monitor))
-            throw std::runtime_error("无法读取显示器的物理坐标。");
-        const auto &r = monitor.rcMonitor;
-        QRect native(r.left, r.top, r.right - r.left, r.bottom - r.top);
-        f.monitors.append({screen, native});
-        f.bounds = f.bounds.united(native);
+        const auto display = desktopDisplayFor(*screen);
+        if (!display)
+        {
+            if (selected.isEmpty())
+                throw std::runtime_error("无法读取显示器的物理坐标。");
+            continue;
+        }
+        if (!selected.isEmpty() && !displayAvailable(*display, selected))
+            continue;
+        f.monitors.append({screen, display->bounds});
+        f.bounds = f.bounds.united(display->bounds);
     }
+    if (!selected.isEmpty() && f.monitors.size() != selected.size())
+        throw std::runtime_error("显示器布局已变化，请重新截图。");
     snapshotWindows(f);
     f.image = QImage(f.bounds.size(), QImage::Format_RGB32);
     if (f.image.isNull())
@@ -90,6 +93,16 @@ DesktopFrame freezeDesktop()
         painter.drawImage(tile.physical.translated(-f.bounds.topLeft()), shot);
     }
     return f;
+}
+
+QString saveScreenshotPng(const QImage &image, const QString &path)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return file.errorString();
+    if (!image.save(&file, "PNG"))
+        return file.error() == QFileDevice::NoError ? QStringLiteral("无法编码 PNG 图像。") : file.errorString();
+    return file.commit() ? QString{} : file.errorString();
 }
 
 namespace
@@ -109,6 +122,7 @@ enum class Tool
     Ocr,
     Color,
     Undo,
+    Timing,
     Save,
     Cancel,
     Copy
@@ -342,7 +356,10 @@ struct Session
     QString selectionHint = "单击或 Enter 选中 · 拖动框选 · Esc 退出";
     bool accepted = false;
     bool exiting = false;
+    bool timingOpen = false;
     ExtractScreenshotText extractText;
+    std::optional<TimedScreenshotOptions> timing;
+    std::optional<TimedScreenshotSelection> timedSelection;
     std::function<void(const QRect &)> recordingRegionChanged;
 
     Session(const DesktopFrame &f, bool edit, QString dir, ExtractScreenshotText extract = {})
@@ -464,6 +481,10 @@ class Overlay final : public QWidget
     const MonitorTile tile;
     QCursor selector;
     QFrame *bar = nullptr;
+    QWidget *timingRow = nullptr;
+    QToolButton *timingStart = nullptr;
+    std::function<void()> updateTimingControls;
+    QToolButton *timingButton = nullptr;
     QToolButton *undoButton = nullptr;
     int cursorBrushRadius = 0;
     QCursor brushCursor;
@@ -581,11 +602,11 @@ class Overlay final : public QWidget
         dialog.setDefaultSuffix("png");
         if (dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty())
             return;
-        QSaveFile file(dialog.selectedFiles().first());
-        if (file.open(QIODevice::WriteOnly) && s.result().save(&file, "PNG") && file.commit())
+        const auto error = saveScreenshotPng(s.result(), dialog.selectedFiles().first());
+        if (error.isEmpty())
             s.finish(true);
         else
-            PanelStyle::information(this, "保存截图失败", file.errorString(), QMessageBox::Warning);
+            PanelStyle::information(this, "保存截图失败", error, QMessageBox::Warning);
     }
     void copy()
     {
@@ -596,6 +617,15 @@ class Overlay final : public QWidget
     void action(Tool value)
     {
         s.finishText();
+        if (value == Tool::Timing)
+        {
+            s.timingOpen = !s.timingOpen;
+            s.refresh();
+            if (s.timingOpen)
+                timingStart->setFocus(Qt::OtherFocusReason);
+            return;
+        }
+        s.timingOpen = false;
         switch (value)
         {
         case Tool::Scroll:
@@ -647,6 +677,121 @@ class Overlay final : public QWidget
         s.refresh();
     }
 
+    void createTimingRow(QVBoxLayout &rows)
+    {
+        timingRow = new QWidget(bar);
+        timingRow->setObjectName("captureTiming");
+        timingRow->setAccessibleName("定时截图方式");
+        const bool compact = width() < 540;
+        auto *layout = new QBoxLayout(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight, timingRow);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(6);
+        auto *modes = new QHBoxLayout;
+        modes->setSpacing(4);
+        if (compact)
+            layout->addLayout(modes);
+        else
+            layout->addLayout(modes, 0);
+        auto addMode = [&](TimedScreenshotOptions::Mode mode, const QString &title, const QString &name) {
+            auto *button = new QToolButton(timingRow);
+            button->setProperty("timedMode", true);
+            button->setText(title);
+            button->setAccessibleName(name);
+            button->setCheckable(true);
+            button->setFocusPolicy(Qt::StrongFocus);
+            button->setCursor(Qt::PointingHandCursor);
+            button->setMinimumHeight(34);
+            modes->addWidget(button);
+            connect(button, &QToolButton::clicked, this, [this, mode] {
+                s.timing->mode = mode;
+                s.refresh();
+            });
+            return button;
+        };
+        auto *burstMode = addMode(TimedScreenshotOptions::Burst, "连续", "连续截图模式");
+        auto *delayMode = addMode(TimedScreenshotOptions::Delayed, "延时", "延时截图模式");
+        if (compact)
+            modes->addStretch();
+
+        auto *fields = new QStackedWidget(timingRow);
+        layout->addWidget(fields);
+        auto fieldGroup = [fields] {
+            auto *page = new QWidget;
+            auto *row = new QHBoxLayout(page);
+            row->setContentsMargins(0, 0, 0, 0);
+            row->setSpacing(5);
+            fields->addWidget(page);
+            return row;
+        };
+        auto addNumber = [&](QHBoxLayout &row, const QString &label, const QString &name, const QString &unit,
+                             int minimum, int maximum, int TimedScreenshotOptions::*member) {
+            auto *field = new QSpinBox;
+            field->setAccessibleName(name);
+            field->setRange(minimum, maximum);
+            field->setValue((*s.timing).*member);
+            field->setSuffix(unit);
+            field->setKeyboardTracking(false);
+            field->setButtonSymbols(QAbstractSpinBox::NoButtons);
+            field->setMinimumWidth(66);
+            field->setMinimumHeight(30);
+            auto *caption = new QLabel(label);
+            caption->setBuddy(field);
+            row.addWidget(caption);
+            row.addWidget(field);
+            connect(field, &QSpinBox::valueChanged, this, [this, member](int value) { (*s.timing).*member = value; });
+            return field;
+        };
+        auto *burst = fieldGroup();
+        auto *interval = addNumber(*burst, "间隔", "截图间隔", " 秒", 1, TimedScreenshotOptions::maximumInterval,
+                                   &TimedScreenshotOptions::intervalSeconds);
+        auto *count = addNumber(*burst, "次数", "截图次数", " 张", TimedScreenshotOptions::minimumCount,
+                                TimedScreenshotOptions::maximumCount, &TimedScreenshotOptions::count);
+        burst->addStretch();
+        auto *delayed = fieldGroup();
+        auto *delay = addNumber(*delayed, "延时", "延时时间", " 秒", 1, TimedScreenshotOptions::maximumDelay,
+                                &TimedScreenshotOptions::delaySeconds);
+        delayed->addStretch();
+
+        timingStart = new QToolButton(timingRow);
+        timingStart->setObjectName("capturePrimary");
+        timingStart->setCursor(Qt::PointingHandCursor);
+        timingStart->setFocusPolicy(Qt::StrongFocus);
+        timingStart->setMinimumSize(90, 34);
+        layout->addWidget(timingStart, 0, Qt::AlignLeft);
+        connect(timingStart, &QToolButton::clicked, this, [this, interval, count, delay] {
+            for (auto *field : {interval, count, delay})
+                if (field->isVisible())
+                    field->interpretText();
+            s.timedSelection = TimedScreenshotSelection{s.selection, *s.timing};
+            s.finish(true);
+        });
+        updateTimingControls = [this, burstMode, delayMode, fields, interval, count, delay] {
+            const auto &options = *s.timing;
+            const bool isDelayed = options.mode == TimedScreenshotOptions::Delayed;
+            burstMode->setChecked(!isDelayed);
+            delayMode->setChecked(isDelayed);
+            fields->setCurrentIndex(options.mode);
+            if (interval->value() != options.intervalSeconds)
+                interval->setValue(options.intervalSeconds);
+            if (count->value() != options.count)
+                count->setValue(options.count);
+            if (delay->value() != options.delaySeconds)
+                delay->setValue(options.delaySeconds);
+            const auto name = isDelayed ? QStringLiteral("延时截图") : QStringLiteral("连续截图");
+            timingStart->setText(name);
+            timingStart->setAccessibleName(name);
+        };
+        updateTimingControls();
+        rows.addWidget(timingRow);
+        timingRow->hide();
+        QWidget::setTabOrder(timingButton, burstMode);
+        QWidget::setTabOrder(burstMode, delayMode);
+        QWidget::setTabOrder(delayMode, interval);
+        QWidget::setTabOrder(interval, count);
+        QWidget::setTabOrder(count, delay);
+        QWidget::setTabOrder(delay, timingStart);
+    }
+
     void createBar()
     {
         const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
@@ -660,6 +805,9 @@ class Overlay final : public QWidget
             "QToolButton{background:transparent;border:0;outline:0;border-radius:%6px;padding:0;color:%1;}"
             "QToolButton:enabled:hover{background:%2;}"
             "QToolButton:checked,QToolButton:enabled:pressed{background:%3;}"
+            "QToolButton:focus{border:1px solid %1;}"
+            "QToolButton[timedMode=\"true\"]{padding:0 8px;}"
+            "QToolButton[timedMode=\"true\"]:checked{background:%3;}"
             "QToolButton#capturePrimary{background:%7;color:%8;font-weight:600;padding:0 10px;}"
             "QToolButton#capturePrimary:hover{background:%9;}"
             "QToolButton#capturePrimary:pressed{background:%10;}")
@@ -668,7 +816,14 @@ class Overlay final : public QWidget
             .arg(PanelStyle::cssGradient(t.accentFrom, t.accentTo), PanelStyle::cssColor(t.accentInk))
             .arg(PanelStyle::cssColor(t.accentTo), PanelStyle::cssColor(t.accentPressed));
         const QString frameStyle = QString("QFrame#%1{background:%2;border:1px solid %3;border-radius:%4px;}");
-        bar->setStyleSheet(frameStyle.arg("captureTools", surface, border).arg(t.radiusPopup) + buttonStyle);
+        const auto numberStyle = QString("QWidget#captureTiming QLabel{color:%1;}"
+                                         "QWidget#captureTiming QSpinBox{background:%2;color:%1;border:1px solid %3;"
+                                         "border-radius:%4px;padding:2px 4px;}"
+                                         "QWidget#captureTiming QSpinBox:focus{border-color:%5;}")
+            .arg(PanelStyle::cssColor(t.hudInk), surface, border)
+            .arg(t.radiusControl)
+            .arg(PanelStyle::cssColor(t.accentTo));
+        bar->setStyleSheet(frameStyle.arg("captureTools", surface, border).arg(t.radiusPopup) + buttonStyle + numberStyle);
         auto *rows = new QVBoxLayout(bar);
         rows->setContentsMargins(6, 6, 6, 6);
         rows->setSpacing(4);
@@ -689,6 +844,7 @@ class Overlay final : public QWidget
                      {Tool::Scroll, "滚动长截图", true},
                      {Tool::Pin, "贴到桌面", false},
                      {Tool::Ocr, "提取文字", false},
+                     {Tool::Timing, "定时截图", false},
                      {Tool::Save, "保存 PNG (Ctrl+S)", false},
                      {Tool::Cancel, "取消 (Esc)", true},
                      {Tool::Copy, "复制并完成 (Enter)", false}};
@@ -698,19 +854,25 @@ class Overlay final : public QWidget
         {
             if (entry.tool == Tool::Ocr && !s.extractText)
                 continue;
+            if (entry.tool == Tool::Timing && !s.timing)
+                continue;
             auto *b = new QToolButton(bar);
             const bool primary = entry.tool == Tool::Copy;
-            b->setIcon(icon(entry.tool, primary ? t.accentInk : t.hudInk));
+            const bool timing = entry.tool == Tool::Timing;
+            b->setIcon(timing ? PanelStyle::icon(PanelStyle::Glyph::Alarm, false, t.hudInk)
+                              : icon(entry.tool, primary ? t.accentInk : t.hudInk));
             b->setIconSize({19, 19});
             b->setAccessibleName(entry.label);
             b->setToolTip(entry.label);
             b->setFocusPolicy(Qt::StrongFocus);
-            b->setCheckable(entry.tool <= Tool::Sequence);
-            if (entry.tool == Tool::Ocr)
+            b->setCheckable(entry.tool <= Tool::Sequence || timing);
+            if (entry.tool == Tool::Ocr || timing)
             {
-                b->setObjectName("captureExtractText");
                 b->setText(entry.label);
                 b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+                b->setObjectName(timing ? "captureTimingToggle" : "captureExtractText");
+                if (timing)
+                    timingButton = b;
             }
             if (primary)
             {
@@ -719,7 +881,7 @@ class Overlay final : public QWidget
                 b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             }
             const int itemWidth = primary ? qMax(72, b->sizeHint().width()) :
-                                  entry.tool == Tool::Ocr ? b->sizeHint().width() + 6 : 34;
+                                  (entry.tool == Tool::Ocr || timing) ? b->sizeHint().width() + 6 : 34;
             b->setFixedSize(itemWidth, 34);
             constexpr int spacing = 3, dividerWidth = 5;
             if (!commandRow || rowWidth + spacing + (entry.divider ? dividerWidth + spacing : 0) + itemWidth > width() - 28)
@@ -746,6 +908,8 @@ class Overlay final : public QWidget
             if (entry.tool == Tool::Undo)
                 undoButton = b;
         }
+        if (s.timing)
+            createTimingRow(*rows);
         bar->adjustSize();
         options = new QFrame(this);
         options->setObjectName("capturePenOptions");
@@ -826,9 +990,17 @@ class Overlay final : public QWidget
         {
             if (!bar)
                 createBar();
+            if (timingRow && s.timingOpen)
+                updateTimingControls();
+            if (timingRow && timingRow->isHidden() == s.timingOpen)
+            {
+                timingRow->setVisible(s.timingOpen);
+                bar->layout()->activate();
+                bar->adjustSize();
+            }
             for (const auto &button : buttons)
                 if (button.second->isCheckable())
-                    button.second->setChecked(button.first == s.tool);
+                    button.second->setChecked(button.first == Tool::Timing ? s.timingOpen : button.first == s.tool);
             for (const auto &entry : widths)
                 entry.second->setChecked(entry.first == s.strokeWidth);
             for (const auto &entry : colors)
@@ -839,7 +1011,7 @@ class Overlay final : public QWidget
             options->adjustSize();
             undoButton->setEnabled(!s.strokes.isEmpty());
             const QRectF r = local(s.selection.intersected(tile.physical));
-            const bool wantOptions = s.tool != Tool::Select;
+            const bool wantOptions = s.tool != Tool::Select && !s.timingOpen;
             constexpr int margin = 8, gap = 8, optionsGap = 4;
             const int extra = wantOptions ? options->height() + optionsGap : 0;
             const int below = qCeil(r.bottom()) + gap;
@@ -1235,6 +1407,17 @@ class Overlay final : public QWidget
         }
         if (!s.editing || s.selection.isEmpty())
             return;
+        if (enter && timingButton)
+        {
+            auto *button = qobject_cast<QToolButton *>(focusWidget());
+            if (button && (button == timingButton || timingRow->isAncestorOf(button)))
+            {
+                button->click();
+                return;
+            }
+            if (timingRow->isAncestorOf(focusWidget()))
+                return;
+        }
         if (e->matches(QKeySequence::Undo))
             s.undo();
         else if (e->matches(QKeySequence::Save))
@@ -1388,9 +1571,11 @@ void run(Session &s)
 }
 } // namespace
 
-std::optional<QRect> pickRegion(const DesktopFrame &frame)
+std::optional<QRect> pickRegion(const DesktopFrame &frame, const QString &hint)
 {
     Session session(frame, false, {});
+    if (!hint.isEmpty())
+        session.selectionHint = hint;
     run(session);
     if (session.accepted)
         return session.selection;
@@ -1413,7 +1598,7 @@ std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame
             [&](RecordingOptions options) {
                 prepared = PreparedRecordingRegion{session.selection, options};
                 session.finish(true);
-            }, [&] { session.finish(false); }, size, false, [&] {
+            }, [&] { session.finish(false); }, size, {}, [&] {
                 for (auto *view : session.views)
                     view->hide();
             });
@@ -1424,8 +1609,10 @@ std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame
     return prepared;
 }
 
-void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling,
-                       const ExtractScreenshotText &extractText)
+std::optional<TimedScreenshotSelection> captureScreenshot(
+    const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling,
+    const ExtractScreenshotText &extractText, const QRect &initialRegion,
+    const std::optional<TimedScreenshotOptions> &timing, bool openTiming)
 {
     if (scrolling)
     {
@@ -1435,12 +1622,18 @@ void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory
         run(session);
         if (session.accepted)
             runLongShot(frame, session.selection, outputDirectory, {}, extractText);
-        return;
+        return {};
     }
     Session session(frame, true, outputDirectory, extractText);
-    if (fullScreen)
+    session.timing = timing;
+    session.timingOpen = timing.has_value() && openTiming;
+    if (!initialRegion.isEmpty())
+        session.selection = initialRegion.intersected(frame.bounds);
+    else if (fullScreen)
         session.selection = frame.bounds;
     run(session);
+    if (session.timedSelection)
+        return session.timedSelection;
     if (session.scrolling && session.accepted)
     {
         runLongShot(frame, session.selection, outputDirectory,
@@ -1453,4 +1646,5 @@ void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory
                             paintStroke(p, stroke, frame, levels);
                     }, extractText);
     }
+    return {};
 }

@@ -1,4 +1,6 @@
 #include "longshot.h"
+#include "regionreader.h"
+#include "selectionoverlay.h"
 #include "scrollstitch.h"
 #include "ui/panelstyle.h"
 #include <atomic>
@@ -125,55 +127,6 @@ class PreviewTitle final : public QLabel
             window()->windowHandle()->startSystemMove();
     }
 };
-// Capture only the selected physical pixels, including regions crossing monitor boundaries.
-class RegionReader
-{
-    const QRect region;
-    HDC screen = nullptr, memory = nullptr;
-    HBITMAP bitmap = nullptr;
-    HGDIOBJ original = nullptr;
-    void *bits = nullptr;
-
-  public:
-    explicit RegionReader(QRect area) : region(area)
-    {
-        screen = GetDC(nullptr);
-        if (!screen)
-            return;
-        memory = CreateCompatibleDC(screen);
-        BITMAPINFO info{};
-        info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-        info.bmiHeader.biWidth = region.width();
-        info.bmiHeader.biHeight = -region.height();
-        info.bmiHeader.biPlanes = 1;
-        info.bmiHeader.biBitCount = 32;
-        info.bmiHeader.biCompression = BI_RGB;
-        bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-        if (memory && bitmap)
-            original = SelectObject(memory, bitmap);
-    }
-    ~RegionReader()
-    {
-        if (original)
-            SelectObject(memory, original);
-        if (bitmap)
-            DeleteObject(bitmap);
-        if (memory)
-            DeleteDC(memory);
-        if (screen)
-            ReleaseDC(nullptr, screen);
-    }
-    QImage read()
-    {
-        if (!original || !BitBlt(memory, 0, 0, region.width(), region.height(), screen, region.x(), region.y(),
-                                 SRCCOPY | CAPTUREBLT))
-            return {};
-        GdiFlush();
-        return QImage(static_cast<const uchar *>(bits), region.width(), region.height(), region.width() * 4,
-                      QImage::Format_RGB32);
-    }
-};
-
 struct CaptureUpdate
 {
     Match state;
@@ -208,83 +161,6 @@ QRect windowPixels(HWND h)
     return QRect(r.left, r.top, r.right - r.left, r.bottom - r.top);
 }
 
-class SelectionSurface final : public QWidget
-{
-    const QColor color;
-
-  public:
-    SelectionSurface(QColor fill, const char *name, QScreen *screen)
-        : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
-                               Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput |
-                               Qt::NoDropShadowWindowHint), color(fill)
-    {
-        setAttribute(Qt::WA_TranslucentBackground);
-        setAttribute(Qt::WA_ShowWithoutActivating);
-        setObjectName(name);
-        setScreen(screen);
-    }
-
-  protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setCompositionMode(QPainter::CompositionMode_Source);
-        p.fillRect(rect(), color);
-    }
-};
-
-class SelectionOverlay
-{
-    std::vector<std::unique_ptr<SelectionSurface>> surfaces;
-
-    void add(const MonitorTile &tile, QRect area, QColor color, const char *name)
-    {
-        area = area.intersected(tile.physical);
-        if (area.isEmpty())
-            return;
-        auto surface = std::make_unique<SelectionSurface>(color, name, tile.screen);
-        const auto hwnd = reinterpret_cast<HWND>(surface->winId());
-        const auto position = [&] {
-            SetWindowPos(hwnd, HWND_TOPMOST, area.x(), area.y(), area.width(), area.height(), SWP_NOACTIVATE);
-        };
-        position();
-        surface->show();
-        // Windows may adjust the first mapped bounds of a frameless tool window.
-        position();
-        surfaces.push_back(std::move(surface));
-    }
-
-  public:
-    SelectionOverlay(const DesktopFrame &frame, QRect region)
-    {
-        // Split each display around the selection so no shade surface overlaps pixels read by BitBlt.
-        for (const auto &tile : frame.monitors)
-        {
-            const QRect screen = tile.physical;
-            const QRect hole = screen.intersected(region);
-            if (hole.isEmpty())
-            {
-                add(tile, screen, selectionShade, "longShotShade");
-                continue;
-            }
-            for (const QRect shade : {QRect(screen.left(), screen.top(), screen.width(), hole.top() - screen.top()),
-                                      QRect(screen.left(), hole.bottom() + 1, screen.width(), screen.bottom() - hole.bottom()),
-                                      QRect(screen.left(), hole.top(), hole.left() - screen.left(), hole.height()),
-                                      QRect(hole.right() + 1, hole.top(), screen.right() - hole.right(), hole.height())})
-                add(tile, shade, selectionShade, "longShotShade");
-        }
-        for (const auto &tile : frame.monitors)
-        {
-            const int line = qMax(2, qRound(2 * tile.screen->devicePixelRatio()));
-            const QRect outer = region.adjusted(-line, -line, line, line);
-            for (const QRect edge : {QRect(outer.left(), outer.top(), outer.width(), line),
-                                     QRect(outer.left(), region.bottom() + 1, outer.width(), line),
-                                     QRect(outer.left(), region.top(), line, region.height()),
-                                     QRect(region.right() + 1, region.top(), line, region.height())})
-                add(tile, edge, PanelStyle::tokens().overlayEdge, "longShotEdge");
-        }
-    }
-};
 } // namespace
 bool validLongShotRegion(QRect region)
 {
@@ -409,7 +285,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         }
     }
     SetWindowPos(hwnd, HWND_TOPMOST, pos.x(), pos.y(), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-    SelectionOverlay selection(frame, region);
+    SelectionOverlay selection(frame.monitors, region, SelectionOverlay::Mode::Scrolling);
     bar.show();
     SetWindowPos(hwnd, HWND_TOPMOST, pos.x(), pos.y(), 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
     bool excluded = false;
