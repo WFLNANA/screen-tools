@@ -26,7 +26,7 @@ QVBoxLayout *cardContent(QBoxLayout *parent, QString title, PanelStyle::Glyph gl
     parent->addWidget(card);
     auto *box = new QVBoxLayout(card);
     box->setContentsMargins(20, 15, 20, 17);
-    box->setSpacing(9);
+    box->setSpacing(12);
     auto *head = new QHBoxLayout;
     head->setSpacing(7);
     // The leading icon follows the text palette when the user switches themes.
@@ -90,8 +90,9 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *body = new QWidget;
     auto *layout = new QVBoxLayout(body);
-    layout->setContentsMargins(20, 6, 20, 16);
-    layout->setSpacing(12);
+    layout->setContentsMargins(PanelStyle::pageInset, PanelStyle::controlGap, PanelStyle::pageInset, PanelStyle::cardInset);
+    layout->setSpacing(PanelStyle::cardGap);
+    layout->addWidget(label("系统信息", "pageTitle"));
     auto *header = new QHBoxLayout;
     header->addWidget(label("每秒更新", "muted"));
     auto *overview = cardContent(layout, "设备状态", PanelStyle::Glyph::Device, header);

@@ -527,14 +527,14 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     catalogView = new QWidget;
     root->addWidget(catalogView);
     auto *layout = new QVBoxLayout(catalogView);
-    layout->setContentsMargins(20 - shadow.left(), 8, 20 - shadow.right(), 14 - shadow.bottom());
+    layout->setContentsMargins(PanelStyle::pageInset - shadow.left(), 8, PanelStyle::pageInset - shadow.right(), 14 - shadow.bottom());
     layout->setSpacing(12);
     auto *controls = new QVBoxLayout;
     controls->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
     controls->setSpacing(10);
     layout->addLayout(controls);
 
-    controls->addWidget(label("插件中心", "featureName"));
+    controls->addWidget(label("插件中心", "pageTitle"));
 
     auto *toolbar = new QHBoxLayout;
     toolbar->setSpacing(8);
@@ -968,7 +968,18 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     content->setSpacing(8);
     controls.icon = new PluginIconTile(plugin, installed, hasUpdate);
     content->addWidget(controls.icon, 0, Qt::AlignVCenter);
-    content->addWidget(new PluginTitleLabel(name), 1);
+    auto *identity = new QVBoxLayout;
+    identity->setSpacing(2);
+    identity->setAlignment(Qt::AlignVCenter);
+    identity->addWidget(new PluginTitleLabel(name));
+    const QString displayVersion = installed ? plugin.value("installed").toString() : version;
+    if (!displayVersion.isEmpty())
+    {
+        auto *release = label("v" + displayVersion, "metricDetail");
+        release->setAttribute(Qt::WA_TransparentForMouseEvents);
+        identity->addWidget(release);
+    }
+    content->addLayout(identity, 1);
     controls.details = actionButton("详情");
     controls.details->setObjectName("pluginDetail");
     controls.details->setMinimumWidth(48);

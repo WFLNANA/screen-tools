@@ -8,12 +8,12 @@ using System.Windows.Forms;
 internal static class PluginWindow
 {
     private static bool dark;
-    private static Color Background => dark ? Color.FromArgb(32, 32, 32) : Color.FromArgb(244, 249, 253);
-    private static Color Surface => dark ? Color.FromArgb(45, 52, 61) : Color.White;
-    private static Color Ink => dark ? Color.FromArgb(244, 244, 244) : Color.FromArgb(32, 37, 43);
-    private static Color Muted => dark ? Color.FromArgb(195, 195, 195) : Color.FromArgb(88, 101, 112);
-    private static Color Border => dark ? Color.FromArgb(82, 82, 82) : Color.FromArgb(212, 223, 231);
-    private static Color Accent => dark ? Color.FromArgb(60, 104, 216) : Color.FromArgb(48, 53, 59);
+    private static Color Background => dark ? Color.FromArgb(22, 28, 38) : Color.FromArgb(243, 245, 248);
+    private static Color Surface => dark ? Color.FromArgb(35, 45, 60) : Color.White;
+    private static Color Ink => dark ? Color.FromArgb(244, 244, 244) : Color.FromArgb(23, 35, 56);
+    private static Color Muted => dark ? Color.FromArgb(180, 192, 209) : Color.FromArgb(86, 100, 122);
+    private static Color Border => dark ? Color.FromArgb(56, 70, 90) : Color.FromArgb(212, 223, 231);
+    private static Color Accent => dark ? Color.FromArgb(60, 104, 216) : Color.FromArgb(43, 86, 197);
     private static Color FocusColor => dark ? Color.FromArgb(148, 185, 255) : Color.FromArgb(72, 122, 193);
 
     internal static void Run(string id, string title, string[] args, Func<Form> create)
@@ -55,7 +55,7 @@ internal static class PluginWindow
             Icon = Icon.ExtractAssociatedIcon(typeof(PluginWindow).Assembly.Location),
             ShowIcon = false,
             SizeGripStyle = SizeGripStyle.Hide,
-            Padding = new Padding(18, 14, 18, 14),
+            Padding = new Padding(24, 16, 24, 16),
             MinimumSize = new Size(570, 400), StartPosition = FormStartPosition.CenterScreen
         };
     }
@@ -79,7 +79,7 @@ internal static class PluginWindow
             icon.Disposed += (sender, args) => image.Dispose();
             row.Controls.Add(icon);
         }
-        var font = new Font(form.Font, FontStyle.Bold);
+        var font = new Font(form.Font.FontFamily, 13, FontStyle.Bold);
         var title = new Label { Text = form.Text, Font = font, AutoSize = true, Margin = new Padding(0, 11, 12, 0) };
         title.Disposed += (sender, args) => font.Dispose();
         row.Controls.Add(title);

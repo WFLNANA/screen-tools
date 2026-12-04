@@ -1460,7 +1460,7 @@ int main(int argc, char **argv)
     app.setWindowIcon(calendarIcon());
     app.setQuitOnLastWindowClosed(false);
     app.setStyle("Fusion");
-    app.setFont(QFont(QStringLiteral("Microsoft YaHei UI"), 10));
+    app.setFont(PanelStyle::interfaceFont());
     QCommandLineParser parser;
     parser.addHelpOption();
     const QCommandLineOption dataOption("data-dir", QStringLiteral("插件数据目录"), "path");

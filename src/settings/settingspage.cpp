@@ -1,5 +1,6 @@
 #include "settingspage.h"
 #include "ui/panelstyle.h"
+#include <QFontDatabase>
 #include <optional>
 #include <windows.h>
 
@@ -23,7 +24,7 @@ QVBoxLayout *section(QBoxLayout *parent, QString name)
     heading->setObjectName("section");
     heading->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     box->addWidget(heading);
-    parent->addWidget(frame, 1);
+    parent->addWidget(frame);
     return box;
 }
 QHBoxLayout *line(QVBoxLayout *box)
@@ -81,7 +82,7 @@ class AppearanceOption final : public QRadioButton
         p.drawRoundedRect(QRectF(sidebar.left() + 4, sidebar.top() + 24, sidebar.width() - 8, 4), 2, 2);
 
         const QRectF header(sidebar.right() + 5, box.top() + 4, box.right() - sidebar.right() - 9, 23);
-        p.setBrush(t.tintA);
+        p.setBrush(t.bannerFrom);
         p.drawRoundedRect(header, 4, 4);
         if (t.bannerArtwork)
         {
@@ -137,9 +138,7 @@ class AppearanceOption final : public QRadioButton
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         const auto colors = palette();
         const QColor accent = colors.color(QPalette::Link);
-        QColor edge = isChecked() ? accent : colors.color(QPalette::PlaceholderText);
-        if (!isChecked())
-            edge.setAlpha(120);
+        QColor edge = isChecked() ? accent : PanelStyle::tokens().surfaceBorder;
         const QRectF box = QRectF(rect()).adjusted(2, 2, -2, -2);
         p.setPen(QPen(edge, isChecked() ? 1.5 : 1));
         p.setBrush(colors.color(isChecked() || isDown() ? QPalette::Midlight
@@ -208,7 +207,6 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     const auto savedTheme = PanelStyle::themeFromKey(cfg.value("ui/themeStyle").toString());
     themeStyle->button(int(savedTheme))->setChecked(true);
 
-    appearance->addSpacing(2);
     auto options = [&](const QString &label, const QStringList &names, QButtonGroup *&group, int selection) {
         auto *container = new QWidget;
         auto *box = new QVBoxLayout(container);
@@ -255,13 +253,34 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         PanelStyle::setThemeOpacity(value);
         opacity->window()->update();
     });
-    appearance->addSpacing(PanelStyle::textGap);
+    auto *fontRow = line(appearance);
+    auto *fontLabel = new QLabel("界面字体");
+    auto *fontChoice = PanelStyle::choiceBox();
+    fontLabel->setBuddy(fontChoice);
+    fontChoice->setAccessibleName(fontLabel->text());
+    fontChoice->setMinimumContentsLength(12);
+    fontChoice->addItem("默认字体", QString{});
+    for (const auto &family : QFontDatabase::families())
+        if (!QFontDatabase::isPrivateFamily(family))
+            fontChoice->addItem(family, family);
+    fontChoice->setCurrentIndex(qMax(0, fontChoice->findData(cfg.value(PanelStyle::interfaceFontKey).toString())));
+    connect(fontChoice, &QComboBox::currentIndexChanged, this, [this, fontChoice] {
+        const auto family = fontChoice->currentData().toString();
+        if (family.isEmpty())
+            cfg.remove(PanelStyle::interfaceFontKey);
+        else
+            cfg.setValue(PanelStyle::interfaceFontKey, family);
+        qApp->setFont(PanelStyle::interfaceFont(family));
+        // Reapply the stylesheets so styled widgets resolve their fonts again.
+        refreshTheme();
+    });
+    fontRow->addWidget(fontLabel);
+    fontRow->addWidget(fontChoice, 1);
     auto *login = line(appearance);
     login->addWidget(new QLabel("登录 Windows 时启动"));
     login->addStretch();
     startup = PanelStyle::toggle("开机自启动");
     login->addWidget(startup);
-    appearance->addStretch();
     if (startupKey.isEmpty())
         startupKey = runKey;
     QSettings run(startupKey, QSettings::NativeFormat);
@@ -305,23 +324,21 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         if (colorMode->checkedId() == 2 && themeStyle->checkedId() != int(PanelStyle::Theme::Jigui))
             updateTheme();
     });
-    auto *keys = section(top, "全局快捷键");
+    auto *secondary = new QVBoxLayout;
+    secondary->setSpacing(PanelStyle::cardGap);
+    top->addLayout(secondary, 1);
+    top->setAlignment(appearance->parentWidget(), Qt::AlignTop);
     top->setStretch(0, 1);
-    top->setStretch(1, 1);
+    auto *keys = section(secondary, "全局快捷键");
     auto *shortcutGrid = new QGridLayout;
-    shortcutGrid->setSpacing(PanelStyle::cardGap);
-    shortcutGrid->setColumnStretch(0, 1);
+    shortcutGrid->setSpacing(PanelStyle::controlGap);
     shortcutGrid->setColumnStretch(1, 1);
     keys->addLayout(shortcutGrid);
     for (int i = 0; i < ShortcutCount; ++i)
     {
         const auto &option = shortcutOptions[i];
         const QString label = QString::fromUtf8(option.label);
-        auto *field = new QVBoxLayout;
-        field->setSpacing(PanelStyle::textGap);
-        shortcutGrid->addLayout(field, i / 2, i % 2);
-        field->addWidget(new QLabel(label));
-        auto *row = line(field);
+        shortcutGrid->addWidget(new QLabel(label), i, 0);
         auto *edit = new QPushButton;
         editors[i] = edit;
         edit->setCheckable(true);
@@ -329,14 +346,14 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         edit->setAccessibleName(label + "快捷键");
         edit->setProperty("deskAllowTooltip", true);
         edit->installEventFilter(this);
-        row->addWidget(edit, 1);
+        shortcutGrid->addWidget(edit, i, 1);
         auto *clear = new QPushButton("×");
         clear->setFixedWidth(32);
         clear->setAccessibleName("清除" + label + "快捷键");
         clear->setToolTip(clear->accessibleName());
         clear->setProperty("deskAllowTooltip", true);
         clear->setCursor(Qt::PointingHandCursor);
-        row->addWidget(clear);
+        shortcutGrid->addWidget(clear, i, 2);
         sequences[i] = QKeySequence::fromString(
             cfg.value(option.key, QString::fromLatin1(option.defaultSequence)).toString(),
             QKeySequence::PortableText);
@@ -359,15 +376,16 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     }
     keyStatus = statusLabel(keys);
     keyStatus->setText("点击快捷键即可修改。");
-    keys->addStretch();
     auto *power = section(healthLayout, "定时关机");
-    healthLayout->setStretchFactor(power->parentWidget(), 0);
-    auto *controls = line(power);
+    auto *controls = PanelStyle::adaptiveRow(*power, 460, PanelStyle::controlGap);
+    auto *choices = new QHBoxLayout;
+    choices->setSpacing(PanelStyle::controlGap);
+    controls->addLayout(choices);
     repeat = PanelStyle::choiceBox();
     repeat->setAccessibleName("关机频率");
     repeat->setMinimumWidth(104);
     repeat->addItems({"仅一次", "每天"});
-    controls->addWidget(repeat);
+    choices->addWidget(repeat);
     shutdownMode = PanelStyle::choiceBox();
     shutdownMode->setAccessibleName("关机方式");
     shutdownMode->setMinimumWidth(112);
@@ -375,7 +393,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     shutdownMode->addItem("提醒关闭", false);
     shutdownMode->setCurrentIndex(shutdownMode->findData(cfg.value("power/direct", false).toBool()));
     shutdownMode->setToolTip("直接关闭会在到点时关机；提醒关闭会先显示可取消的 60 秒倒计时。");
-    controls->addWidget(shutdownMode);
+    choices->addWidget(shutdownMode);
     when = new QDateTimeEdit;
     when->setAccessibleName("关机时间");
     PanelStyle::styleTimeEditor(when);
@@ -426,20 +444,14 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         proc->start(QDir(QString::fromWCharArray(directory)).filePath("shutdown.exe"), {"/s", "/t", "0"});
     };
     updateScheduleView();
-    auto *monitorBox = section(layout, "系统信息");
-    auto *monitorFields = PanelStyle::adaptiveRow(*monitorBox, 630);
-    auto field = [monitorFields] {
-        auto *group = new QHBoxLayout;
-        group->setSpacing(PanelStyle::controlGap);
-        monitorFields->addLayout(group, 1);
-        return group;
-    };
-    auto *monitorRow = field();
+    auto *monitorBox = section(secondary, "系统信息");
+    auto *monitorRow = line(monitorBox);
     monitorRow->addWidget(new QLabel("启用系统信息"), 1);
     monitor = PanelStyle::toggle("启用系统信息");
     monitorRow->addWidget(monitor);
     monitor->setChecked(cfg.value("monitor/enabled", true).toBool());
-    auto addChoice = [this, field](const QString &title, const QString &key,
+    auto *monitorFields = PanelStyle::adaptiveRow(*monitorBox, 420, PanelStyle::controlGap);
+    auto addChoice = [this, monitorFields](const QString &title, const QString &key,
                                         std::initializer_list<std::pair<QString, int>> options) {
         auto *label = new QLabel(title);
         auto *choice = PanelStyle::choiceBox();
@@ -449,7 +461,9 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
             choice->addItem(text, value);
         choice->setMinimumWidth(96);
         choice->setCurrentIndex(qMax(0, choice->findData(cfg.value(key, 0).toInt())));
-        auto *row = field();
+        auto *row = new QHBoxLayout;
+        row->setSpacing(PanelStyle::controlGap);
+        monitorFields->addLayout(row, 1);
         row->addWidget(label, 1);
         row->addWidget(choice);
         connect(choice, &QComboBox::currentIndexChanged, this, [this, choice, key] {
@@ -489,6 +503,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         cfg.setValue("monitor/enabled", on);
         applyMonitorSettings();
     });
+    secondary->addStretch();
 }
 void SettingsPage::applyMonitorSettings()
 {
