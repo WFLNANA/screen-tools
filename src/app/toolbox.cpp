@@ -618,7 +618,7 @@ QVBoxLayout *utilityCard(QBoxLayout &row, QLabel &icon, const QString &title,
     layout->setSpacing(PanelStyle::cardGap);
     auto *header = new QHBoxLayout;
     header->setSpacing(10);
-    icon.setFixedSize(36, 36);
+    icon.setFixedSize(32, 32);
     header->addWidget(&icon);
     auto *words = new QVBoxLayout;
     words->setSpacing(2);
@@ -628,22 +628,15 @@ QVBoxLayout *utilityCard(QBoxLayout &row, QLabel &icon, const QString &title,
     words->addWidget(description);
     header->addLayout(words, 1);
     action.setCursor(Qt::PointingHandCursor);
-    action.setProperty("toolboxAction", true);
     header->addWidget(&action, 0, Qt::AlignVCenter);
     layout->addLayout(header);
 
-    auto *records = new QFrame;
-    records->setObjectName("toolboxRecords");
-    auto *historyLayout = new QVBoxLayout(records);
-    historyLayout->setContentsMargins(10, 8, 10, 8);
-    historyLayout->setSpacing(PanelStyle::textGap);
-    historyLayout->addWidget(label(history, "toolboxRecordsTitle"));
-    layout->addWidget(records, 1);
-
+    layout->addWidget(PanelStyle::sectionDivider());
     auto *body = new QVBoxLayout;
-    body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(PanelStyle::textGap);
-    historyLayout->addLayout(body, 1);
+    body->setAlignment(Qt::AlignTop);
+    body->addWidget(label(history, "workspaceField"));
+    layout->addLayout(body, 1);
     return body;
 }
 } // namespace
@@ -652,11 +645,9 @@ struct Toolbox::State
 {
     State(Toolbox &owner, QVBoxLayout *page, QSettings &settings, Notification &notifications,
           const std::function<void(Tool)> &launch)
-        : owner(owner), settings(settings), notifications(notifications), alarms(*page, settings, &owner)
+        : owner(owner), settings(settings), notifications(notifications)
     {
-        page->addSpacing(PanelStyle::textGap);
-        page->addWidget(label("桌面工具", "section"));
-        auto *tools = PanelStyle::adaptiveRow(*page, 590);
+        auto *tools = PanelStyle::adaptiveRow(*page, 620);
         auto *pick = new QPushButton("拾取颜色");
         pinList = utilityCard(*tools, *pinIcon, "窗口置顶", "所选窗口保持在前面", *pinButton, "已置顶窗口");
         colorList = utilityCard(*tools, *colorIcon, "颜色拾取", "拾取像素并复制色值", *pick, "最近拾取");
@@ -665,13 +656,9 @@ struct Toolbox::State
         refreshIcons();
 
         emptyPins = label("暂无置顶窗口", "muted");
-        emptyPins->setAlignment(Qt::AlignCenter);
-        emptyPins->setMinimumHeight(ColorSwatch::tileHeight);
-        pinList->addWidget(emptyPins, 1);
+        pinList->addWidget(emptyPins);
         emptyColor = label("暂无拾取记录", "muted");
-        emptyColor->setAlignment(Qt::AlignCenter);
-        emptyColor->setMinimumHeight(ColorSwatch::tileHeight);
-        colorList->addWidget(emptyColor, 1);
+        colorList->addWidget(emptyColor);
         auto *history = new ColorHistory;
         colorList->addWidget(history);
         for (int i = 0; i < recentColorLimit; ++i)
@@ -692,6 +679,7 @@ struct Toolbox::State
                 break;
         }
         refreshColors();
+        alarms = std::make_unique<AlarmPanel>(*page, settings, &owner);
         page->addStretch();
         QObject::connect(&track, &QTimer::timeout, &owner, [this] { updatePins(); });
     }
@@ -714,7 +702,7 @@ struct Toolbox::State
     Toolbox &owner;
     QSettings &settings;
     Notification &notifications;
-    AlarmPanel alarms;
+    std::unique_ptr<AlarmPanel> alarms;
     QTimer track;
     std::vector<PinnedWindow> pins;
     QList<QWidget *> rows;
@@ -730,7 +718,8 @@ struct Toolbox::State
     void refreshIcons()
     {
         for (const auto &[glyph, icon] : {std::pair{Glyph::Pin, pinIcon}, std::pair{Glyph::Pipette, colorIcon}})
-            icon->setPixmap(PanelStyle::icon(glyph, true).pixmap(icon->size(), icon->devicePixelRatioF()));
+            icon->setPixmap(PanelStyle::icon(glyph, false, PanelStyle::tokens().link)
+                                .pixmap(icon->size(), icon->devicePixelRatioF()));
     }
 
     void showError(const QString &message)
@@ -748,7 +737,6 @@ struct Toolbox::State
         }
         rows.clear();
         emptyPins->setVisible(pins.empty());
-        pinList->setAlignment(pins.empty() ? Qt::Alignment{} : Qt::AlignTop);
         for (const auto &pin : pins)
         {
             auto *row = new QFrame;
@@ -996,6 +984,6 @@ void Toolbox::releasePins()
 void Toolbox::refreshTheme()
 {
     state->refreshIcons();
-    state->alarms.refreshTheme();
+    state->alarms->refreshTheme();
     state->rebuildList();
 }
