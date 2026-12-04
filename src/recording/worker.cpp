@@ -79,9 +79,19 @@ int recordingWorker(QCoreApplication &app)
                 if (cmd["op"] == "recover")
                     engine.recover(cmd["path"].toString());
                 else
+                {
+                    QList<QRect> masks;
+                    const auto boxes = cmd["masks"].toArray();
+                    for (const auto &box : boxes)
+                    {
+                        const auto coordinates = box.toArray();
+                        masks.append(QRect(coordinates.at(0).toInt(), coordinates.at(1).toInt(),
+                                           coordinates.at(2).toInt(), coordinates.at(3).toInt()));
+                    }
                     engine.start(QRect(cmd["x"].toInt(), cmd["y"].toInt(), cmd["w"].toInt(), cmd["h"].toInt()),
                                  cmd["speaker"].toBool(), cmd["mic"].toBool(), cmd["path"].toString(),
-                                 cmd["resolution"].toString(), cmd["durationMs"].toInteger());
+                                 cmd["resolution"].toString(), cmd["durationMs"].toInteger(), masks);
+                }
             }
             catch (const std::exception &e)
             {
@@ -133,8 +143,11 @@ void RecordingClient::begin(QJsonObject cmd)
         status("正在准备录屏…");
 }
 void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution,
-                            qint64 limitMs)
+                            qint64 limitMs, const QList<QRect> &masks)
 {
+    QJsonArray boxes;
+    for (const auto &mask : masks)
+        boxes.append(QJsonArray{mask.x(), mask.y(), mask.width(), mask.height()});
     begin({{"op", "start"},
            {"x", r.x()},
            {"y", r.y()},
@@ -144,6 +157,7 @@ void RecordingClient::start(QRect r, bool speaker, bool mic, const QString &outp
            {"mic", mic},
            {"resolution", resolution},
            {"durationMs", limitMs},
+           {"masks", boxes},
            {"path", output}});
 }
 void RecordingClient::recover(QString path)

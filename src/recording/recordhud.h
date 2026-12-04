@@ -17,10 +17,10 @@ class RecordHud final : public QWidget
   public:
     explicit RecordHud(std::function<bool(WId)> captureExclusion = {});
     void prepare(const QRect &physicalRegion, bool speaker, bool microphone, std::function<void(RecordingOptions)> start,
-                 std::function<void()> cancel, QSize outputSize = {}, bool fullScreen = false,
+                 std::function<void()> cancel, QSize outputSize = {}, const QList<QRect> &displays = {},
                  std::function<void()> dismissSelection = {});
     void updatePreparationRegion(const QRect &physicalRegion, QSize outputSize);
-    void beginScheduled(const QRect &physicalRegion, const RecordingOptions &options, bool fullScreen = false);
+    void beginScheduled(const QRect &physicalRegion, const RecordingOptions &options, const QList<QRect> &displays = {});
     void cancelPreparation();
     bool preparing() const;
     void updateRecording(bool ready, bool paused, bool canStop, const QString &message);
@@ -62,7 +62,7 @@ class RecordHud final : public QWidget
     int secondsLeft = 0;
     QPoint drag;
     bool keepOutsideCapture = false;
-    bool fullDesktop = false;
+    QList<QRect> fullScreenDisplays;
     QPoint fullScreenAnchor;
     QRect recordedArea;
     std::vector<std::unique_ptr<QWidget>> edges;
@@ -77,7 +77,7 @@ class RecordHud final : public QWidget
     void styleControls();
     void dock();
     void showControls(bool preparation);
-    void setRecordingArea(const QRect &region, bool fullScreen);
+    void setRecordingArea(const QRect &region, const QList<QRect> &displays);
     void setPreparationSize(QSize outputSize);
     void positionBorder(const QRect &region);
 };

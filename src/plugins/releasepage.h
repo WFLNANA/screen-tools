@@ -13,8 +13,7 @@ class ReleasePage final : public QWidget
 {
   public:
     ReleasePage(QSettings &settings, std::function<bool()> restart,
-                std::function<void(const QString &)> notify, std::function<void()> startScreenshot,
-                QWidget *parent = nullptr);
+                std::function<void(const QString &)> notify, QWidget *parent = nullptr);
     ~ReleasePage() override;
     void activate();
     bool screenshotOcrAvailable() const { return ocrInstalled; }
@@ -42,7 +41,7 @@ class ReleasePage final : public QWidget
         QPushButton *primary = nullptr;
         QPushButton *details = nullptr;
         QString state;
-        bool canOpen = false;
+        bool canLaunch = false;
     };
     struct PluginSection
     {
@@ -96,12 +95,12 @@ class ReleasePage final : public QWidget
     QSettings &settings;
     std::function<bool()> restart;
     std::function<void(const QString &)> notify;
-    std::function<void()> startScreenshot;
     QWidget *catalogView = nullptr;
     QWidget *drawerLayer = nullptr;
     QFrame *drawer = nullptr;
     QToolButton *drawerClose = nullptr;
     QLabel *drawerIcon = nullptr, *drawerName = nullptr, *drawerMetadata = nullptr,
+           *drawerUsage = nullptr, *drawerUsageHeading = nullptr,
            *drawerDescription = nullptr, *drawerDescriptionHeading = nullptr, *drawerNotes = nullptr, *drawerNotesHeading = nullptr,
            *drawerActivity = nullptr;
     QPushButton *drawerAction = nullptr, *drawerRemove = nullptr;

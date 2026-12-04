@@ -326,11 +326,40 @@ QString pluginStateLabel(const QJsonObject &plugin)
     return plugin.value("rollback").toBool() ? "可回退" : "有更新";
 }
 
+bool isHostFeature(const QJsonObject &plugin)
+{
+    return plugin.value("id").toString() == screenshotOcrId || plugin.value("launchMode").toString() == "host-feature";
+}
+
+bool canLaunchPlugin(const QJsonObject &plugin)
+{
+    return !isHostFeature(plugin) && plugin.value("canOpen").toBool();
+}
+
+QString pluginModeLabel(const QJsonObject &plugin)
+{
+    return isHostFeature(plugin) ? "功能扩展" : "独立启动";
+}
+
+QString pluginUsageHint(const QJsonObject &plugin)
+{
+    if (!isHostFeature(plugin))
+        return {};
+    const auto hint = plugin.value("usageHint").toString().trimmed();
+    if (!hint.isEmpty())
+        return hint;
+    return plugin.value("id").toString() == screenshotOcrId ? "截图后，在截图工具栏点击「提取文字」。"
+                                                           : "安装后，从简助手中对应的功能入口使用。";
+}
+
 QString pluginCategoryAndState(const QJsonObject &plugin)
 {
     const auto category = plugin.value("category").toString();
-    const auto state = pluginStateLabel(plugin);
-    return category.isEmpty() ? state : category + "  ·  " + state;
+    QStringList metadata{pluginModeLabel(plugin)};
+    if (!category.isEmpty())
+        metadata << category;
+    metadata << pluginStateLabel(plugin);
+    return metadata.join("  ·  ");
 }
 
 QString pluginVersionSummary(const QJsonObject &plugin)
@@ -516,10 +545,8 @@ class PluginTitleLabel final : public QLabel
 };
 
 ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
-                         std::function<void(const QString &)> notify, std::function<void()> startScreenshot,
-                         QWidget *parent)
-    : QWidget(parent), settings(settings), restart(std::move(restart)), notify(std::move(notify)),
-      startScreenshot(std::move(startScreenshot))
+                         std::function<void(const QString &)> notify, QWidget *parent)
+    : QWidget(parent), settings(settings), restart(std::move(restart)), notify(std::move(notify))
 {
     const auto shadow = PanelStyle::cardShadowMargins;
     auto *root = new QVBoxLayout(this);
@@ -667,6 +694,10 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
     auto *copy = new QVBoxLayout(detailBody);
     copy->setContentsMargins(0, 4, 4, 4);
     copy->setSpacing(9);
+    drawerUsageHeading = label("使用入口", "section");
+    copy->addWidget(drawerUsageHeading);
+    drawerUsage = label({});
+    copy->addWidget(drawerUsage);
     drawerDescriptionHeading = label("插件说明", "section");
     copy->addWidget(drawerDescriptionHeading);
     drawerDescription = label({});
@@ -713,13 +744,13 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<bool()> restart,
         if (cancelPluginDownload(id))
             return;
         const auto version = drawerPlugin.value("available").toString();
-        if (version.isEmpty())
+        if (!version.isEmpty())
+            pluginAction("plugin-install", id, {version});
+        else if (canLaunchPlugin(drawerPlugin))
         {
             closePluginDetails();
             pluginAction("plugin-open", id);
         }
-        else
-            pluginAction("plugin-install", id, {version});
     });
     connect(drawerRemove, &QPushButton::clicked, this, [this] {
         confirmUninstall(drawerPlugin.value("id").toString(), drawerPlugin.value("name").toString());
@@ -867,7 +898,7 @@ void ReleasePage::renderPlugins(bool resetScroll)
     for (const auto &item : plugins)
     {
         const auto plugin = item.toObject();
-        QStringList fields;
+        QStringList fields{pluginModeLabel(plugin)};
         for (const auto *field : {"name", "category", "description", "id"})
             fields.append(plugin.value(field).toString());
         const auto searchable = fields.join(' ');
@@ -945,7 +976,7 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     const auto id = plugin.value("id").toString();
     const auto version = plugin.value("available").toString();
     const bool installed = !plugin.value("installed").toString().isEmpty();
-    const bool canOpen = plugin.value("canOpen").toBool();
+    const bool canLaunch = canLaunchPlugin(plugin);
     const bool hasUpdate = installed && !version.isEmpty() && !plugin.value("rollback").toBool();
     auto *item = PanelStyle::surfaceCard();
     item->setParent(parent);
@@ -955,12 +986,12 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     auto *layers = new QGridLayout(item);
     layers->setContentsMargins(0, 0, 0, 0);
     ItemControls controls;
-    controls.state = pluginStateLabel(plugin);
-    controls.canOpen = canOpen;
+    controls.state = pluginCategoryAndState(plugin);
+    controls.canLaunch = canLaunch;
     controls.primary = actionButton({});
     controls.primary->setObjectName("pluginCardTarget");
     controls.primary->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-    controls.primary->setAccessibleName((canOpen ? "打开 " : "查看详情 ") + name);
+    controls.primary->setAccessibleName((canLaunch ? "打开 " : "查看详情 ") + name);
     layers->addWidget(controls.primary, 0, 0);
 
     auto *content = new QHBoxLayout;
@@ -973,11 +1004,13 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     identity->setAlignment(Qt::AlignVCenter);
     identity->addWidget(new PluginTitleLabel(name));
     const QString displayVersion = installed ? plugin.value("installed").toString() : version;
-    if (!displayVersion.isEmpty())
+    const auto caption = isHostFeature(plugin) ? pluginModeLabel(plugin) :
+                         displayVersion.isEmpty() ? QString{} : "v" + displayVersion;
+    if (!caption.isEmpty())
     {
-        auto *release = label("v" + displayVersion, "metricDetail");
-        release->setAttribute(Qt::WA_TransparentForMouseEvents);
-        identity->addWidget(release);
+        auto *detail = label(caption, "metricDetail");
+        detail->setAttribute(Qt::WA_TransparentForMouseEvents);
+        identity->addWidget(detail);
     }
     content->addLayout(identity, 1);
     controls.details = actionButton("详情");
@@ -990,8 +1023,8 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     QWidget::setTabOrder(controls.primary, controls.details);
 
     connect(controls.details, &QPushButton::clicked, this, [this, plugin] { showPluginDetails(plugin); });
-    connect(controls.primary, &QPushButton::clicked, this, [this, canOpen, id, plugin] {
-        if (canOpen)
+    connect(controls.primary, &QPushButton::clicked, this, [this, canLaunch, id, plugin] {
+        if (canLaunch)
             pluginAction("plugin-open", id);
         else
             showPluginDetails(plugin);
@@ -1014,6 +1047,9 @@ void ReleasePage::showPluginDetails(const QJsonObject &plugin)
 
     updateDrawerArtwork();
     drawerName->setText(plugin.value("name").toString());
+    const auto usage = pluginUsageHint(plugin);
+    drawerUsageHeading->setVisible(!usage.isEmpty());
+    message(drawerUsage, usage);
     const auto description = plugin.value("description").toString().trimmed();
     drawerDescriptionHeading->setVisible(!description.isEmpty());
     message(drawerDescription, description);
@@ -1073,10 +1109,9 @@ void ReleasePage::updateDrawerControls()
     const auto activity = activityByPlugin.value(id);
     const bool busy = !activePlugin.isEmpty();
     const bool canCancel = activePlugin == id && activity.cancel;
-    drawerAction->setText(canCancel ? "取消下载" :
-                          !available ? (id == screenshotOcrId ? "开始截图" : "打开插件") :
+    drawerAction->setText(canCancel ? "取消下载" : !available ? "打开插件" :
                           !installed ? "下载安装" : drawerPlugin.value("rollback").toBool() ? "回退版本" : "更新插件");
-    const bool actionVisible = available || drawerPlugin.value("canOpen").toBool() || canCancel;
+    const bool actionVisible = available || canLaunchPlugin(drawerPlugin) || canCancel;
     const bool actionEnabled = !busy || canCancel;
     if ((drawerAction->hasFocus() && (!actionVisible || !actionEnabled)) || (drawerRemove->hasFocus() && (busy || !installed)))
         drawerClose->setFocus();
@@ -1255,7 +1290,7 @@ void ReleasePage::updatePluginItem(const QString &id)
     if (it == itemControls.cend())
         return;
     const auto activity = activityByPlugin.value(id);
-    it->primary->setEnabled(!it->canOpen || activePlugin.isEmpty());
+    it->primary->setEnabled(!it->canLaunch || activePlugin.isEmpty());
     QString description = activity.text.isEmpty() ? it->state : activity.text;
     if (activity.percent >= 0)
         description += " " + QString::number(activity.percent) + '%';
@@ -1277,11 +1312,8 @@ void ReleasePage::pluginAction(const QString &command, const QString &id, const 
 {
     if (pluginProcess || !activePlugin.isEmpty())
         return;
-    if (id == screenshotOcrId && command == "plugin-open")
-    {
-        startScreenshot();
+    if (command == "plugin-open" && !canLaunchPlugin(pluginRow(plugins, id)))
         return;
-    }
     if (auto *existing = openProcesses.value(id))
     {
         if (command == "plugin-open")
@@ -1343,12 +1375,16 @@ void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QS
             fallback.insert("installed", version);
 
         const auto latest = response.value("plugins").toArray();
-        const auto refreshed = pluginRow(latest, id);
+        auto refreshed = pluginRow(latest, id);
         if (response.value("ok").toBool() && response.value("message").toString().isEmpty())
             plugins = latest;
         else
         {
             // Keep the existing online catalog if refreshing it failed after changing local state.
+            if (!refreshed.isEmpty())
+                for (const auto *field : {"launchMode", "usageHint"})
+                    if (fallback.contains(field))
+                        refreshed.insert(field, fallback.value(field));
             for (qsizetype i = 0; i < plugins.size(); ++i)
                 if (plugins.at(i).toObject().value("id").toString() == id)
                 {

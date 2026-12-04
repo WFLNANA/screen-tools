@@ -1,5 +1,6 @@
 #include "capture/capture.h"
 #include "capture/recordingregion.h"
+#include "capture/timedscreenshot.h"
 #include "ui/panelstyle.h"
 #include "recording/recordhud.h"
 #include "plugins/screenshotocr.h"
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dwmapi.h>
+#include <stdexcept>
 #include <windows.h>
 
 static void check(bool ok, const char *reason)
@@ -353,15 +355,281 @@ static void checkOcrDialog(const QString &program)
     PanelStyle::setTheme(false);
     fprintf(stderr, "Offline simplified Chinese and English OCR, both themes and keyboard passed.\n");
 }
+static void checkDesktopDisplaySelection()
+{
+    const QList<DesktopDisplay> displays{
+        {"left", {-1920, 0, 1920, 1080}},
+        {"main", {0, 0, 1920, 1080}, true},
+        {"right", {1920, -240, 1280, 1024}}
+    };
+    const auto single = defaultCaptureDisplays(displays, QPoint(-300, 300), false);
+    check(single.size() == 1 && single.first().device == "left", "single-screen capture follows the cursor");
+    check(defaultCaptureDisplays(displays, std::nullopt, false).first().primary,
+          "single-screen capture falls back to the primary display");
+    const auto dual = defaultCaptureDisplays(displays.mid(0, 2), QPoint(-300, 300), true);
+    check(dual.size() == 2 && dual[0].device == "left" && dual[1].device == "main",
+          "two displays are both selected in multi-screen mode");
+    const auto initial = defaultCaptureDisplays(displays, QPoint(2200, -50), true);
+    check(initial.size() == 1 && initial.first().device == "right",
+          "the multi-screen picker starts on the monitor under the cursor");
+    for (bool dark : {false, true})
+    {
+        PanelStyle::setTheme(dark);
+        const QString title = dark ? QStringLiteral("选择截图的显示器") : QStringLiteral("选择录制的显示器");
+        QTimer::singleShot(0, [&] {
+            auto *dialog = QApplication::activeModalWidget();
+            check(dialog && dialog->windowTitle() == title, "the multi-screen picker is modal and names the action");
+            auto *list = dialog->findChild<QListWidget *>();
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            check(list && list->count() == 3 && buttons, "all three screens are offered");
+            auto *confirm = buttons->button(QDialogButtonBox::Ok);
+            check(list->item(2)->checkState() == Qt::Checked && confirm->isEnabled(),
+                  "the picker reflects the initial cursor monitor");
+            QKeyEvent space(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+            QApplication::sendEvent(list, &space);
+            check(!confirm->isEnabled(), "an empty screen selection cannot be confirmed");
+            list->setCurrentRow(0);
+            QApplication::sendEvent(list, &space);
+            list->setCurrentRow(2);
+            QApplication::sendEvent(list, &space);
+            check(confirm->isEnabled(), "keyboard selection re-enables confirmation");
+            confirm->click();
+        });
+        const auto selected = chooseCaptureDisplays(displays, initial, title, nullptr);
+        check(selected.size() == 2 && selected[0].device == "left" && selected[1].device == "right",
+              "the picker returns the checked monitors only");
+        const auto bounds = displayBounds(selected);
+        const auto area = bounds[0].united(bounds[1]);
+        QRegion masks;
+        for (const auto &mask : displayMasks(area, bounds))
+            masks += mask;
+        check(masks.contains(QPoint(2400, 400)), "an unselected screen inside the bounding box is masked");
+        check(!masks.contains(QPoint(100, 400)) && !masks.contains(QPoint(4000, 100)),
+              "selected displays stay visible at negative desktop coordinates and mixed heights");
+        check(displayMasks(bounds.first(), {bounds.first()}).isEmpty(),
+              "a single display needs no mask");
+        auto changed = displays;
+        changed[2].bounds.translate(0, 100);
+        check(selectedDisplaysAvailable(selected, displays) &&
+              !selectedDisplaysAvailable(selected, changed),
+              "scheduled recording checks that the selected displays retain their positions");
+    }
+    PanelStyle::setTheme(false);
+    QTimer::singleShot(0, [] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        check(dialog != nullptr, "the screen picker opens before cancelling");
+        dialog->reject();
+    });
+    check(chooseCaptureDisplays(displays, initial, "选择截图的显示器", nullptr).isEmpty(),
+          "cancelling returns no screens");
+    puts("Full-screen display selection, keyboard controls and mask geometry passed.");
+}
+
+static void checkScopedScreenshot()
+{
+    const auto display = desktopDisplayFor(*QGuiApplication::primaryScreen());
+    check(display.has_value(), "physical screenshot display is available");
+    const auto frame = freezeDesktop({*display});
+    check(frame.bounds == display->bounds && frame.image.size() == display->bounds.size() &&
+              frame.monitors.size() == 1 && frame.monitors.first().screen == QGuiApplication::primaryScreen(),
+          "the full-screen screenshot freezes just the selected screen");
+    auto disconnected = *display;
+    disconnected.device += "-disconnected";
+    bool rejected = false;
+    try
+    {
+        freezeDesktop({disconnected});
+    }
+    catch (const std::runtime_error &)
+    {
+        rejected = true;
+    }
+    check(rejected, "a missing selected screen cannot fall back to a different screenshot");
+    puts("Full-screen screenshot display filtering passed.");
+}
+
+static void checkTimedScreenshots()
+{
+    QTemporaryDir output;
+    check(output.isValid(), "timed screenshot output directory");
+    QWidget chart(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+    chart.setAttribute(Qt::WA_StyledBackground);
+    chart.resize(180, 120);
+    chart.move(QGuiApplication::primaryScreen()->availableGeometry().center() - QPoint(90, 60));
+    const QColor red("#c83228"), green("#28694d"), blue("#264bc0");
+    auto paintChart = [&](QColor color) {
+        chart.setStyleSheet("background: " + color.name());
+        chart.repaint();
+        DwmFlush();
+    };
+    chart.show();
+    paintChart(red);
+    wait(100);
+    const auto region = windowBounds(chart).adjusted(12, 12, -12, -12);
+    const auto display = desktopDisplayFor(*chart.screen());
+    check(display.has_value() && display->bounds.contains(region), "the sample region lies on a real screen");
+    QWidget owner;
+    TimedScreenshot shots(owner);
+    TimedScreenshotOptions options;
+    options.intervalSeconds = 1;
+    options.count = 2;
+    QString batchPath, result;
+    bool failed = false;
+    QEventLoop finished;
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&deadline, &QTimer::timeout, &finished, &QEventLoop::quit);
+    shots.completed = [&](const QString &message, const QString &path, bool warning) {
+        result = message;
+        batchPath = path;
+        failed = warning;
+        finished.quit();
+    };
+    auto waitForFinish = [&] {
+        deadline.start(7000);
+        finished.exec();
+        deadline.stop();
+        check(!shots.busy() && !failed, "timed screenshot completes without a timeout or error");
+    };
+    auto readImage = [&](const QString &name) { return QImage(QDir(batchPath).filePath(name)); };
+    shots.changed = [&] {
+        if (shots.status().contains("已保存 1 / 2"))
+            paintChart(green);
+    };
+    shots.startBurst(region, {*display}, output.path(), options);
+    wait(350);
+    check(shots.busy() && QDir(output.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
+          "the first screenshot waits for the configured interval");
+    waitForFinish();
+    const auto first = readImage("0001.png"), second = readImage("0002.png");
+    check(!batchPath.isEmpty() && QDir(batchPath).entryList({"*.png"}, QDir::Files).size() == 2 &&
+              first.size() == region.size() && second.size() == region.size(),
+          "exactly two PNGs are saved at the selected region size");
+    check(first.pixelColor(first.rect().center()) == red && second.pixelColor(second.rect().center()) == green,
+          "each frame is captured live at its own interval");
+
+    shots.changed = [&] {
+        if (shots.status().contains("已保存 1 / 2"))
+            shots.cancel();
+    };
+    shots.startBurst(region, {*display}, output.path(), options);
+    waitForFinish();
+    wait(1100);
+    check(result.contains("取消") && QDir(batchPath).entryList({"*.png"}, QDir::Files).size() == 1,
+          "cancelling stops the next screenshot and preserves the saved PNG");
+    shots.changed = {};
+
+    bool elapsed = false;
+    QImage delayed;
+    const QList<MonitorTile> monitors{{chart.screen(), display->bounds}};
+    shots.startDelay(region, monitors, 2, [&] {
+        elapsed = true;
+        check(!surface("timedScreenshotCountdown") && !surface("timedScreenshotOutline"),
+              "the countdown and outline are removed before the desktop is grabbed");
+        const auto frame = freezeDesktop({*display});
+        QTimer::singleShot(120, [&] {
+            auto *overlay = surface("captureOverlay");
+            check(overlay, "the delayed screenshot opens the editor");
+            button(overlay, "复制并完成 (Enter)")->click();
+        });
+        captureScreenshot(frame, output.path(), false, false, {}, region);
+        delayed = QGuiApplication::clipboard()->image();
+        finished.quit();
+    });
+    auto *badge = surface("timedScreenshotCountdown");
+    auto *outline = surface("timedScreenshotOutline");
+    check(badge && outline && outline->windowFlags().testFlag(Qt::WindowTransparentForInput) &&
+              region.contains(windowBounds(*outline)), "the selected region keeps a click-through outline");
+    auto *number = badge->findChild<QLabel *>("timedScreenshotSeconds");
+    check(number && number->text() == "2 秒", "the countdown starts at the configured duration");
+    wait(350);
+    check(!elapsed, "the delayed capture does not grab the initial selection frame");
+    paintChart(blue);
+    wait(850);
+    check(!elapsed && number->text() == "1 秒" && surface("timedScreenshotOutline"),
+          "the countdown updates while the outline stays visible");
+    deadline.start(7000);
+    finished.exec();
+    deadline.stop();
+    check(elapsed && delayed.size() == region.size() && delayed.pixelColor(delayed.rect().center()) == blue,
+          "the existing editor exports the preselected region captured after the delay");
+    bool cancelledDelayRan = false;
+    shots.startDelay(region, monitors, 1, [&] { cancelledDelayRan = true; });
+    button(surface("timedScreenshotCountdown"), "取消延时截图")->click();
+    wait(1100);
+    check(!cancelledDelayRan && !shots.busy() && !surface("timedScreenshotOutline") &&
+              !surface("timedScreenshotCountdown"), "cancelling removes the outline and prevents the screenshot");
+    puts("Timed screenshots, interval saving, fixed delayed region and cancellation passed.");
+}
+
+static void checkTimedScreenshotToolbar()
+{
+    QTemporaryDir output;
+    check(output.isValid(), "timed toolbar screenshot output directory");
+    const auto display = desktopDisplayFor(*QGuiApplication::primaryScreen());
+    check(display.has_value(), "the timed toolbar has a physical display");
+    const auto frame = freezeDesktop({*display});
+    const auto region = QRect(display->bounds.center() - QPoint(94, 50), QSize(188, 100));
+    const TimedScreenshotOptions options{TimedScreenshotOptions::Delayed, 4, 7, 6};
+    for (const auto mode : {TimedScreenshotOptions::Burst, TimedScreenshotOptions::Delayed})
+    {
+        QTimer::singleShot(120, [&] {
+            auto *overlay = surface("captureOverlay");
+            check(overlay, "the selected screenshot shows its toolbar");
+            auto *timing = overlay->findChild<QWidget *>("captureTiming");
+            check(timing && !timing->isVisible(), "timing choices are collapsed in the screenshot toolbar");
+            auto *toggle = button(overlay, "定时截图");
+            toggle->click();
+            check(timing->isVisible() && !QApplication::activeModalWidget(),
+                  "the timing controls expand inside the toolbar without a dialog");
+            auto *burstMode = button(timing, "连续截图模式");
+            auto *delayMode = button(timing, "延时截图模式");
+            auto number = [&](const QString &name) -> QSpinBox * {
+                for (auto *field : timing->findChildren<QSpinBox *>())
+                    if (field->accessibleName() == name)
+                        return field;
+                return nullptr;
+            };
+            auto *interval = number("截图间隔"), *count = number("截图次数"), *seconds = number("延时时间");
+            check(interval && count && seconds && interval->value() == 4 && count->value() == 7 &&
+                      seconds->value() == 6 && seconds->isVisible() && !interval->isVisible() && !count->isVisible() &&
+                      delayMode->isChecked() && overlay->focusWidget() == button(timing, "延时截图"),
+                  "the initial toolbar only shows the preferred delayed mode");
+            seconds->setValue(2);
+            burstMode->click();
+            check(!seconds->isVisible() && interval->isVisible() && count->isVisible(),
+                  "continuous screenshots show only interval and count");
+            if (mode == TimedScreenshotOptions::Delayed)
+            {
+                delayMode->click();
+                check(seconds->isVisible() && !interval->isVisible() && !count->isVisible() && seconds->value() == 2,
+                      "switching back restores the one-time delay");
+            }
+            button(timing, mode == TimedScreenshotOptions::Burst ? "连续截图" : "延时截图")->setFocus();
+            QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(overlay->focusWidget(), &enter);
+        });
+        const auto selection = captureScreenshot(frame, output.path(), false, false, {}, region, options);
+        check(selection && selection->area == region && selection->options.mode == mode &&
+                  selection->options.intervalSeconds == 4 && selection->options.count == 7 &&
+                  selection->options.delaySeconds == 2 && options.delaySeconds == 6,
+              "the toolbar returns the region and its one-time timing options");
+    }
+    puts("Inline timed screenshot toolbar, saved defaults and keyboard activation passed.");
+}
+
 static void checkRecordingControlsWithoutExclusion()
 {
     const auto desktop = freezeDesktop();
+    QList<QRect> displays;
+    for (const auto &monitor : desktop.monitors)
+        displays.append(monitor.physical);
     RecordHud hud([](WId) { return false; });
     bool started = false, stopped = false;
     int pauseClicks = 0;
     hud.togglePause = [&] { ++pauseClicks; };
     hud.stopRequested = [&] { stopped = true; };
-    hud.prepare(desktop.bounds, false, false, [&](RecordingOptions) { started = true; }, [] {}, {}, true);
+    hud.prepare(desktop.bounds, false, false, [&](RecordingOptions) { started = true; }, [] {}, {}, displays);
     button(&hud, "开始录制")->click();
     auto *card = hud.findChild<QWidget *>("recordingCountdown");
     auto *number = hud.findChild<QLabel *>("recordingCountdownNumber");
@@ -385,8 +653,17 @@ static void checkRecordingControlsWithoutExclusion()
     check(pauseClicks == 2 && stopped, "pause, resume and stop still work without capture exclusion");
     hud.finish();
 
+    const auto selected = displays.first().adjusted(20, 20, -20, -20);
     bool cancelled = false;
-    hud.prepare(desktop.bounds, false, false, [](RecordingOptions) {}, [&] { cancelled = true; }, {}, true);
+    hud.prepare(selected, false, false, [](RecordingOptions) {}, [&] { cancelled = true; }, {}, {selected});
+    int selectedEdges = 0;
+    for (auto *edge : QApplication::topLevelWidgets())
+        if (edge->objectName() == "recordingEdge" && edge->isVisible())
+        {
+            check(selected.contains(windowBounds(*edge)), "outlines stay inside the selected display");
+            ++selectedEdges;
+        }
+    check(selectedEdges == 4, "only the selected display is outlined");
     button(&hud, "开始录制")->click();
     QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QApplication::sendEvent(&hud, &escape);
@@ -402,13 +679,29 @@ int main(int argc, char **argv)
     app.setStyle("Fusion");
     PanelStyle::setTheme(false);
     const auto args = app.arguments();
+    if (args.value(1) == "--recording-displays" || args.value(1) == "--capture-displays")
+    {
+        checkDesktopDisplaySelection();
+        checkScopedScreenshot();
+        return 0;
+    }
     if (args.value(1) == "--recording-controls")
     {
         checkRecordingControlsWithoutExclusion();
         return 0;
     }
+    if (args.value(1) == "--timed-screenshots")
+    {
+        checkTimedScreenshots();
+        checkTimedScreenshotToolbar();
+        return 0;
+    }
     if (args.value(1) == "--ocr-program")
         checkOcrDialog(args.value(2));
+    checkDesktopDisplaySelection();
+    checkScopedScreenshot();
+    checkTimedScreenshots();
+    checkTimedScreenshotToolbar();
     checkRecordingControlsWithoutExclusion();
     checkDocumentStitching();
     QTemporaryDir temp;
@@ -567,7 +860,10 @@ int main(int argc, char **argv)
         hud.finish();
         check(!badge->isVisible(), "stop removes recording pointer");
         QCursor::setPos(a);
-        hud.prepare(frame.bounds, false, false, [](RecordingOptions) {}, [] {}, {}, true);
+        QList<QRect> displays;
+        for (const auto &monitor : frame.monitors)
+            displays.append(monitor.physical);
+        hud.prepare(frame.bounds, false, false, [](RecordingOptions) {}, [] {}, {}, displays);
         check(badge->isVisible() && visibleInDesktopCapture(badge) && visibleInDesktopCapture(&hud),
               "starting another preparation restores visibility to the controls and pointer");
         const auto point = physical(a);
@@ -588,7 +884,7 @@ int main(int argc, char **argv)
         check(recordingEdges == frame.monitors.size() * 4, "each full-screen monitor is outlined");
         hud.cancelPreparation();
         check(!badge->isVisible(), "cancel removes recording pointer");
-        hud.beginScheduled(frame.bounds, {}, true);
+        hud.beginScheduled(frame.bounds, {}, displays);
         recordingEdges = 0;
         for (auto *edge : QApplication::topLevelWidgets())
             if (edge->objectName() == "recordingEdge" && edge->isVisible())
@@ -717,6 +1013,9 @@ int main(int argc, char **argv)
         dialog.exec();
         check(owner.isVisible(), "closing OCR leaves its capture open");
     };
+    const auto screenshotDisplay = desktopDisplayFor(*tile.screen);
+    check(screenshotDisplay.has_value(), "the OCR test can select its display");
+    const auto scopedFrame = freezeDesktop({*screenshotDisplay});
     for (const bool fullScreen : {false, true})
     {
         PanelStyle::setTheme(fullScreen);
@@ -726,9 +1025,7 @@ int main(int argc, char **argv)
             auto *overlay = fullScreen ? surface("captureOverlay") : select(false);
             check(overlay != nullptr, "capture overlay for OCR");
             if (fullScreen)
-                for (auto *top : QApplication::topLevelWidgets())
-                    if (top->isVisible() && top->findChild<QToolButton *>("captureExtractText"))
-                        overlay = top;
+                check(windowBounds(*overlay) == screenshotDisplay->bounds, "full-screen overlay uses the selected display");
             if (!fullScreen)
             {
                 button(overlay, "矩形")->click();
@@ -752,11 +1049,11 @@ int main(int argc, char **argv)
                 button(overlay, "保存 PNG (Ctrl+S)")->click();
             }
         });
-        captureScreenshot(frame, temp.path(), fullScreen, false, [&](QImage image, QWidget &owner) {
+        captureScreenshot(fullScreen ? scopedFrame : frame, temp.path(), fullScreen, false, [&](QImage image, QWidget &owner) {
             received = image;
             checkResultOwner(std::move(image), owner);
         });
-        const auto expected = fullScreen ? frame.image : frame.image.copy(region.translated(-frame.bounds.topLeft()));
+        const auto expected = fullScreen ? scopedFrame.image : frame.image.copy(region.translated(-frame.bounds.topLeft()));
         const auto exported = fullScreen ? QGuiApplication::clipboard()->image() : QImage(saved);
         check(received.size() == expected.size() && samePixels(exported, received),
               "OCR and the subsequent screenshot output contain identical pixels");

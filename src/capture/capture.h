@@ -1,4 +1,6 @@
 #pragma once
+#include "displayselection.h"
+#include "timedscreenshot.h"
 #include <QtWidgets>
 #include <functional>
 #include <optional>
@@ -24,8 +26,16 @@ struct DesktopFrame
     QList<DesktopWindow> windows;
     QRect foregroundWindow;
 };
-DesktopFrame freezeDesktop();
-std::optional<QRect> pickRegion(const DesktopFrame &frame);
+DesktopFrame freezeDesktop(const QList<DesktopDisplay> &selected = {});
+std::optional<QRect> pickRegion(const DesktopFrame &frame, const QString &hint = {});
+QString saveScreenshotPng(const QImage &image, const QString &path);
 using ExtractScreenshotText = std::function<void(QImage, QWidget &)>;
-void captureScreenshot(const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen = false,
-                       bool scrolling = false, const ExtractScreenshotText &extractText = {});
+struct TimedScreenshotSelection
+{
+    QRect area;
+    TimedScreenshotOptions options;
+};
+std::optional<TimedScreenshotSelection> captureScreenshot(
+    const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen = false, bool scrolling = false,
+    const ExtractScreenshotText &extractText = {}, const QRect &initialRegion = {},
+    const std::optional<TimedScreenshotOptions> &timing = {}, bool openTiming = false);

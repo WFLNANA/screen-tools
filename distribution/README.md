@@ -40,7 +40,7 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 
 ### 截图 OCR 插件
 
-目录 ID 使用 `screenshot-ocr`，名称使用「截图 OCR」。客户端从 1.0.8 开始支持截图工具栏中的「提取文字」。发布时先提供兼容的主程序版本，再在插件中心发布此插件。
+目录 ID 使用 `screenshot-ocr`，名称使用「截图 OCR」，使用方式为「功能扩展」。客户端从 1.0.8 开始支持截图工具栏中的「提取文字」。安装后从截图工具栏使用，点击插件卡片可查看入口说明。发布时先提供兼容的主程序版本，再在插件中心发布此插件。
 
 将 Windows x64 Tesseract 的 `tesseract.exe` 和运行所需的 DLL 放在同一个目录，将 `chi_sim.traineddata` 和 `eng.traineddata` 放入其 `tessdata` 子目录，并把引擎、依赖和模型的再分发材料放入 `licenses` 子目录。可使用 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 语言模型。
 

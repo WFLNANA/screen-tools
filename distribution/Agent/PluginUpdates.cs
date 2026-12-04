@@ -115,7 +115,8 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
             local != null && !open ? Range(local.Manifest.MinHost, local.Manifest.MaxHost) :
                 local == null && latest == null && listing.Versions.Length > 0
                     ? Range(listing.Versions[0].MinHost, listing.Versions[0].MaxHost) : null,
-            open, rollback, latest?.Notes, iconFile, listing.IconColor, listing.IconBackgroundColor);
+            open, rollback, latest?.Notes, iconFile, listing.IconColor, listing.IconBackgroundColor,
+            PluginUsage.Mode(listing.Id, listing.LaunchMode), PluginUsage.Hint(listing.Id, listing.UsageHint));
     }
 
     private static string Range(string min, string? max) => max == null ? min + " 或更高版本" : min + " 至 " + max;
@@ -176,7 +177,8 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
             Write(Path.Combine(folder, "install-state.json"), new PluginLocal(listing with { Versions = [] }, release), Json.PluginLocal);
         }
         finally { LocalPaths.RemoveStage(stage); }
-        return new(Message: "已安装，可以打开插件。");
+        return new(Message: PluginUsage.Mode(id, listing.LaunchMode) == PluginUsage.HostFeature
+            ? "已安装，可在简助手对应的功能入口使用。" : "已安装，可以打开插件。");
     }
 
     public Response Open(string id)

@@ -287,9 +287,14 @@ def admin_pages(environment, signed_plugin, new_plugin, tool_bundle, icon):
             listing = {"id": "sample", "edit": "sample", "name": "不同的草稿名称", "order": "0", "visible": "true",
                        "iconColor": "#117744", "iconBackgroundColor": "#f2dfaa"}
             post("operations/listing", dict(listing, iconColor="green"), csrf, status=400)
-            post("operations/listing", listing, csrf, files={"icon": icon})
+            post("operations/listing", dict(listing, launchMode="invalid"), csrf, status=400)
+            post("operations/listing", dict(listing, launchMode="host-feature"), csrf, status=400)
+            post("operations/listing", dict(listing, launchMode="host-feature", usageHint="从工具箱使用扩展。"),
+                 csrf, files={"icon": icon})
             sample = next(item for item in read("workspace?tab=catalog")["plugins"] if item["id"] == "sample")
             assert (sample["hasIcon"], sample["iconColor"], sample["iconBackgroundColor"]) == (True, "#117744", "#F2DFAA")
+            assert (sample["launchMode"], sample["usageHint"]) == ("host-feature", "从工具箱使用扩展。")
+            assert read("catalog-preview?channel=stable")[0]["launchMode"] == "host-feature"
             with session.open(host + "/api/plugins/sample/icon", timeout=15) as response:
                 assert response.headers.get_content_type() == "image/png" and response.read() == icon.read_bytes()
             post("operations/listing", dict(listing, iconColor="", iconBackgroundColor=""), csrf)
@@ -317,6 +322,7 @@ def checked_plugin_appearance(temp, public, icon):
             trust.write_text(json.dumps(settings))
             row = result("plugins", "1.0.0", "online")["plugins"][0]
             assert (row["iconColor"], row["iconBackgroundColor"]) == ("#117744", "#F2DFAA")
+            assert (row["launchMode"], row["usageHint"]) == ("host-feature", "从工具箱使用扩展。")
             cached = Path(row["iconFile"])
             assert cached.is_relative_to(app / "Data/Cache/plugin-icons") and cached.read_bytes() == icon.read_bytes()
             cached.write_bytes(bytes(len(icon.read_bytes())))
@@ -327,6 +333,7 @@ def checked_plugin_appearance(temp, public, icon):
             server.shutdown()
     offline = result("plugins", "1.0.0", "offline")["plugins"][0]
     assert offline["iconFile"] == str(cached) and offline["iconBackgroundColor"] == "#F2DFAA"
+    assert offline["launchMode"] == "host-feature" and offline["usageHint"] == "从工具箱使用扩展。"
 
 
 with TemporaryDirectory(prefix="desktools-release-") as workspace:
@@ -394,7 +401,8 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
     command("listing", "sample", "不同的草稿名称", "描述", "文件工具")
     command("publish-tool", "stable", "1.1.0")
     index = json.loads(base64.b64decode(json.loads((public / "catalog/stable.json").read_bytes())["payload"]))
-    assert json.loads((public / index["plugins"]["path"]).read_bytes())["plugins"][0]["name"] == "样例插件"
+    published = json.loads((public / index["plugins"]["path"]).read_bytes())["plugins"][0]
+    assert published["name"] == "样例插件" and published["launchMode"] == "standalone"
     command("backup", temp / "backup.db")
     assert (temp / "backup.db").is_file()
     checked_installation(temp, public, temp / "1.0.0", plugin, command)

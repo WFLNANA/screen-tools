@@ -19,7 +19,7 @@ class RecordingClient : public QObject
     std::function<void(QString, QString)> done;
     RecordingClient();
     void start(QRect r, bool speaker, bool mic, const QString &output, const QString &resolution = {},
-               qint64 limitMs = 0);
+               qint64 limitMs = 0, const QList<QRect> &masks = {});
     void stop();
     void setPaused(bool pause);
     void setSources(bool speaker, bool microphone);

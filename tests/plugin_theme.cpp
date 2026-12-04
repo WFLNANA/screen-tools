@@ -45,6 +45,8 @@ int main(int argc, char **argv)
     {
         puts(R"({"ok":true,"plugins":[{"id":"batch-rename","name":"Rename","installed":"1.0.1","canOpen":true},)"
              R"({"id":"file-search","name":"Search","available":"1.0.1"},)"
+             R"({"id":"screenshot-ocr","name":"截图 OCR","installed":"1.0.0","canOpen":true},)"
+             R"({"id":"host-extension","name":"Extension","installed":"1.0.0","available":"1.0.1","canOpen":true,"launchMode":"host-feature","usageHint":"从工具箱使用扩展。"},)"
              R"({"id":"custom","name":"Custom","installed":"1.0.1","iconColor":"#117744","iconBackgroundColor":"#F2DFAA"}]})");
         return 0;
     }
@@ -56,7 +58,7 @@ int main(int argc, char **argv)
     QTemporaryDir files;
     check(files.isValid(), "temporary plugin settings");
     QSettings cfg(files.filePath("plugin.ini"), QSettings::IniFormat);
-    ReleasePage page(cfg, [] { return false; }, [](const QString &) {}, [] {});
+    ReleasePage page(cfg, [] { return false; }, [](const QString &) {});
     using PanelStyle::Theme;
     auto applyTheme = [&](Theme theme, bool dark = false) {
         PanelStyle::setTheme(dark, theme);
@@ -106,5 +108,49 @@ int main(int argc, char **argv)
     check(tileColor(installed) != jigui && tileColor(installed) != qinglan, "Classic uses its own tile palette");
     applyTheme(Theme::Jigui);
     check(tileColor(installed) == jigui && drawerColor(page) != qinglanDrawer, "returning to Jigui restores icon colors");
-    puts("Plugin card and drawer icon colors follow Classic, Qinglan and Jigui.");
+    auto *drawer = page.findChild<QFrame *>("pluginDrawer");
+    auto hasVisibleText = [&](const QString &text) {
+        for (auto *label : drawer->findChildren<QLabel *>())
+            if (label->isVisible() && label->text().contains(text))
+                return true;
+        for (auto *button : drawer->findChildren<QPushButton *>())
+            if (button->isVisible() && button->text() == text)
+                return true;
+        return false;
+    };
+    auto closeDetails = [&] {
+        auto *close = drawer->findChild<QToolButton *>();
+        check(close, "drawer close control");
+        close->click();
+        wait.restart();
+        while (drawer->isVisible() && wait.elapsed() < 1000)
+        {
+            app.processEvents();
+            QThread::msleep(10);
+        }
+        check(!drawer->isVisible(), "details drawer closes");
+    };
+    check(detailsButton(page, "打开 Rename") && hasVisibleText("打开插件"), "standalone plugin can be launched");
+    closeDetails();
+
+    applyTheme(Theme::Qinglan, true);
+    auto *ocrCard = detailsButton(page, "查看详情 截图 OCR");
+    check(ocrCard && page.screenshotOcrAvailable(), "legacy OCR is available as a screenshot feature");
+    ocrCard->setFocus();
+    QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+    QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
+    QApplication::sendEvent(ocrCard, &press);
+    QApplication::sendEvent(ocrCard, &release);
+    check(drawer->isVisible() && hasVisibleText("提取文字") && hasVisibleText("卸载插件"),
+          "keyboard activation opens OCR details with the screenshot entry");
+    check(!hasVisibleText("开始截图") && !hasVisibleText("打开插件"), "OCR has no launch action");
+    closeDetails();
+
+    applyTheme(Theme::Qinglan);
+    auto *extension = detailsButton(page, "查看详情 Extension");
+    check(extension, "catalog metadata makes an installed extension open details");
+    extension->click();
+    check(hasVisibleText("从工具箱使用扩展。") && hasVisibleText("更新插件") && !hasVisibleText("打开插件"),
+          "extension uses its catalog hint and keeps the update action");
+    puts("Plugin usage, keyboard details, lifecycle actions and theme colors verified.");
 }

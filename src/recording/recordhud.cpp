@@ -407,7 +407,7 @@ void RecordHud::refreshTheme()
     update();
 }
 void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::function<void(RecordingOptions)> callback,
-                        std::function<void()> onCancel, QSize outputSize, bool fullScreen,
+                        std::function<void()> onCancel, QSize outputSize, const QList<QRect> &displays,
                         std::function<void()> closeSelection)
 {
     if (stage != Stage::Idle)
@@ -422,7 +422,7 @@ void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::fun
     SetWindowDisplayAffinity(reinterpret_cast<HWND>(pointerBadge.winId()), WDA_NONE);
     positionPointerBadge();
     followPointer.start();
-    setRecordingArea(region, fullScreen);
+    setRecordingArea(region, displays);
     options = {};
     begin = std::move(callback);
     cancelled = std::move(onCancel);
@@ -454,11 +454,11 @@ void RecordHud::prepare(const QRect &region, bool sys, bool microphone, std::fun
     activateWindow();
     start->setFocus();
 }
-void RecordHud::setRecordingArea(const QRect &region, bool fullScreen)
+void RecordHud::setRecordingArea(const QRect &region, const QList<QRect> &displays)
 {
     recordedArea = region;
-    fullDesktop = fullScreen;
-    if (fullDesktop)
+    fullScreenDisplays = displays;
+    if (!fullScreenDisplays.isEmpty())
     {
         fullScreenAnchor = physicalCursor();
         if (auto *display = QGuiApplication::screenAt(QCursor::pos()))
@@ -485,13 +485,14 @@ void RecordHud::dock()
     mode->setToolTip({});
     RECT target{region.left(), region.top(), region.right() + 1, region.bottom() + 1}, bar;
     MONITORINFO m{sizeof(m)};
-    const auto monitor = fullDesktop
+    const bool fullScreen = !fullScreenDisplays.isEmpty();
+    const auto monitor = fullScreen
         ? MonitorFromPoint(POINT{fullScreenAnchor.x(), fullScreenAnchor.y()}, MONITOR_DEFAULTTONEAREST)
         : MonitorFromRect(&target, MONITOR_DEFAULTTONEAREST);
     if (GetMonitorInfoW(monitor, &m) && GetWindowRect(handle, &bar))
     {
         const int w = bar.right - bar.left, h = bar.bottom - bar.top;
-        if (fullDesktop)
+        if (fullScreen)
         {
             const auto work = asRectangle(m.rcWork);
             const int x = qMax(work.left(), work.left() + (work.width() - w) / 2);
@@ -525,10 +526,11 @@ void RecordHud::positionBorder(const QRect &area)
         strips.emplace_back(r.left() - line, r.top(), line, r.height());
         strips.emplace_back(r.right() + 1, r.top(), line, r.height());
     };
-    if (fullDesktop)
+    const bool fullScreen = !fullScreenDisplays.isEmpty();
+    if (fullScreen)
     {
-        for (const auto &monitor : monitorInfo())
-            append(asRectangle(monitor.rcMonitor).adjusted(line, line, -line, -line));
+        for (const auto &display : fullScreenDisplays)
+            append(display.adjusted(line, line, -line, -line));
     }
     else
         append(area);
@@ -553,11 +555,11 @@ void RecordHud::positionBorder(const QRect &area)
             continue;
         }
         HWND h = reinterpret_cast<HWND>(edge->winId());
-        if (!fullDesktop || stage != Stage::Recording)
+        if (!fullScreen || stage != Stage::Recording)
             SetWindowDisplayAffinity(h, WDA_NONE);
         edge->show();
         SetWindowPos(h, HWND_TOPMOST, r.x(), r.y(), r.width(), r.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        if (fullDesktop && stage == Stage::Recording)
+        if (fullScreen && stage == Stage::Recording)
             captureExclusion(edge->winId());
     }
     for (size_t i = strips.size(); i < edges.size(); ++i)
@@ -633,12 +635,12 @@ void RecordHud::updateCountdownNumber()
     countdownNumber->setNum(secondsLeft);
     countdownNumber->setAccessibleName(QString("剩余 %1 秒").arg(secondsLeft));
 }
-void RecordHud::beginScheduled(const QRect &region, const RecordingOptions &settings, bool fullScreen)
+void RecordHud::beginScheduled(const QRect &region, const RecordingOptions &settings, const QList<QRect> &displays)
 {
     if (stage != Stage::Idle)
         return;
     styleControls();
-    setRecordingArea(region, fullScreen);
+    setRecordingArea(region, displays);
     options = settings;
     speaker->setChecked(options.speaker);
     mic->setChecked(options.microphone);
@@ -670,7 +672,7 @@ void RecordHud::enterRecording()
     stage = Stage::Recording;
     cancelled = {};
     show();
-    if (fullDesktop)
+    if (!fullScreenDisplays.isEmpty())
         dock();
     if (!keepOutsideCapture && !captureExclusion(winId()))
         mode->setToolTip("当前桌面无法排除录屏控件，操作栏可能出现在录像中。也可从录屏页或托盘控制。");

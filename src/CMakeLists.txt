@@ -13,8 +13,11 @@ target_link_libraries(desk_recording
 
 add_library(desk_capture STATIC
     capture/capture.cpp
+    capture/displayselection.cpp
     capture/longshot.cpp
     capture/scrollstitch.cpp
+    capture/selectionoverlay.cpp
+    capture/timedscreenshot.cpp
 )
 target_link_libraries(desk_capture
     PUBLIC Qt6::Widgets
@@ -23,14 +26,6 @@ target_link_libraries(desk_capture
 
 add_library(desk_display STATIC display/eyes.cpp)
 target_link_libraries(desk_display PUBLIC Qt6::Core PRIVATE advapi32 gdi32 user32)
-
-add_library(desk_network STATIC network/networkpage.cpp)
-target_link_libraries(desk_network PUBLIC Qt6::Widgets PRIVATE desk_ui iphlpapi ws2_32 user32)
-qt_add_resources(desk_network "network_scripts"
-    PREFIX "/network"
-    BASE "network"
-    FILES network/networkprobe.ps1 network/networkchange.ps1
-)
 
 add_library(desk_builtin_plugins STATIC plugins/builtinplugins.cpp)
 target_link_libraries(desk_builtin_plugins PUBLIC Qt6::Widgets PRIVATE desk_ui user32)
