@@ -13,6 +13,15 @@ QString startupCommand()
     const QString path = qEnvironmentVariable("DESKTOOLS_LAUNCHER_PATH", QCoreApplication::applicationFilePath());
     return QStringLiteral("\"%1\" --startup").arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()));
 }
+
+bool hasStartupLauncher(const QString &command)
+{
+    const QString trimmed = command.trimmed();
+    const auto closingQuote = trimmed.indexOf('"', 1);
+    const auto path = trimmed.startsWith('"') && closingQuote > 1
+        ? trimmed.mid(1, closingQuote - 1) : trimmed.section(" --startup", 0, 0);
+    return QFileInfo(path).isFile();
+}
 QVBoxLayout *section(QBoxLayout *parent, QString name)
 {
     auto *frame = PanelStyle::surfaceCard();
@@ -54,9 +63,9 @@ constexpr std::array<ShortcutOption, SettingsPage::ShortcutCount> shortcutOption
     {"置顶其它应用", "keys/pinWindow", "Ctrl+Alt+T"},
     {"颜色拾取", "keys/pickColor", "Ctrl+Alt+C"},
 }};
-QString opacityKey(PanelStyle::Theme theme)
+QString themeSetting(PanelStyle::Theme theme, const char *suffix)
 {
-    return QStringLiteral("ui/") + PanelStyle::themeKey(theme) + QStringLiteral("Opacity");
+    return QStringLiteral("ui/") + PanelStyle::themeKey(theme) + QString::fromLatin1(suffix);
 }
 
 class AppearanceOption final : public QRadioButton
@@ -174,9 +183,10 @@ class AppearanceOption final : public QRadioButton
 SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSettings &settings, WId handle, QObject *parent,
                            std::function<void()> themeChanged, std::function<void()> keysChanged,
                            std::function<bool()> recording, std::function<void(QString)> notification,
-                           QString startupKey)
-    : QObject(parent), cfg(settings), window(handle), refreshTheme(themeChanged), refreshBadges(keysChanged),
-      busy(recording), notify(notification)
+                           QString startupKey, std::function<void()> surfacesChanged)
+    : QObject(parent), cfg(settings), window(handle), refreshTheme(std::move(themeChanged)),
+      refreshBadges(std::move(keysChanged)), refreshSurfaces(surfacesChanged ? std::move(surfacesChanged) : refreshTheme),
+      busy(std::move(recording)), notify(std::move(notification))
 {
     auto *top = PanelStyle::adaptiveRow(*layout, 760);
     auto *appearance = section(top, "外观与启动");
@@ -227,24 +237,47 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     colorOptions->setVisible(savedTheme != PanelStyle::Theme::Jigui);
     glowOptions->setVisible(savedTheme == PanelStyle::Theme::Jigui);
 
-    opacityRow = new QWidget;
-    auto *opacityLayout = new QHBoxLayout(opacityRow);
-    opacityLayout->setContentsMargins(0, 0, 0, 0);
-    opacityLayout->setSpacing(PanelStyle::controlGap);
-    auto *opacityLabel = new QLabel("窗口边框不透明度");
+    auto *transparency = new QGridLayout;
+    transparency->setContentsMargins(0, 0, 0, 0);
+    transparency->setSpacing(PanelStyle::controlGap);
+    transparency->setColumnStretch(1, 1);
+    appearance->addLayout(transparency);
+    auto addTransparency = [&](int row, const QString &name, const char *suffix, QLabel *&valueLabel) {
+        auto *label = new QLabel(name);
+        auto *slider = new QSlider(Qt::Horizontal);
+        slider->setRange(0, 100);
+        slider->setPageStep(10);
+        slider->setAccessibleName(name);
+        label->setBuddy(slider);
+        valueLabel = new QLabel;
+        valueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        valueLabel->setMinimumWidth(valueLabel->fontMetrics().horizontalAdvance("100%"));
+        transparency->addWidget(label, row, 0);
+        transparency->addWidget(slider, row, 1);
+        transparency->addWidget(valueLabel, row, 2);
+        connect(slider, &QSlider::valueChanged, this, [this, suffix](int value) {
+            const auto theme = PanelStyle::Theme(themeStyle->checkedId());
+            cfg.setValue(themeSetting(theme, suffix), value);
+            applyTransparency();
+            refreshSurfaces();
+        });
+        return slider;
+    };
+    backgroundTransparency = addTransparency(0, "整体背景透明度", "BackgroundTransparency", backgroundTransparencyValue);
+    cardTransparency = addTransparency(1, "卡片透明度", "CardTransparency", cardTransparencyValue);
+
+    opacityLabel = new QLabel("窗口边框不透明度");
     opacity = new QSlider(Qt::Horizontal);
     opacityLabel->setBuddy(opacity);
     opacity->setAccessibleName(opacityLabel->text());
     opacityValue = new QLabel;
     opacityValue->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     opacityValue->setMinimumWidth(opacityValue->fontMetrics().horizontalAdvance("100%"));
-    opacityLayout->addWidget(opacityLabel);
-    opacityLayout->addWidget(opacity, 1);
-    opacityLayout->addWidget(opacityValue);
-    appearance->addWidget(opacityRow);
-    opacityRow->setVisible(savedTheme != PanelStyle::Theme::Classic);
+    transparency->addWidget(opacityLabel, 2, 0);
+    transparency->addWidget(opacity, 2, 1);
+    transparency->addWidget(opacityValue, 2, 2);
     connect(opacity, &QSlider::valueChanged, this, [this](int value) {
-        cfg.setValue(opacityKey(PanelStyle::Theme(themeStyle->checkedId())), value);
+        cfg.setValue(themeSetting(PanelStyle::Theme(themeStyle->checkedId()), "Opacity"), value);
         opacityValue->setText(QString::number(value) + '%');
         PanelStyle::setThemeOpacity(value);
         opacity->window()->update();
@@ -282,8 +315,11 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     QSettings run(startupKey, QSettings::NativeFormat);
     startup->setChecked(run.contains(runName));
     if (startup->isChecked() && !qEnvironmentVariableIsEmpty("DESKTOOLS_LAUNCHER_PATH") &&
-        run.value(runName).toString() != startupCommand())
+        !hasStartupLauncher(run.value(runName).toString()))
+    {
         run.setValue(runName, startupCommand());
+        run.sync();
+    }
     connect(startup, &QCheckBox::toggled, this, [this, startupKey](bool on) {
         QSettings registry(startupKey, QSettings::NativeFormat);
         if (on)
@@ -372,6 +408,13 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     }
     keyStatus = statusLabel(keys);
     keyStatus->setText("点击快捷键即可修改。");
+    connect(&shortcutRetry, &QTimer::timeout, this, [this] {
+        if (listening >= 0)
+            return;
+        const auto attempts = unavailableShortcuts;
+        for (int index : attempts)
+            applyShortcut(index, sequences[index], false);
+    });
     auto *power = section(healthLayout, "定时关机");
     auto *controls = PanelStyle::adaptiveRow(*power, 460, PanelStyle::controlGap);
     auto *choices = new QHBoxLayout;
@@ -414,6 +457,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     connect(cancel, &QPushButton::clicked, this, [this] {
         dismissCountdown();
         cfg.setValue("power/enabled", false);
+        cfg.sync();
         scheduleMessage = "关机计划已取消";
         updateScheduleView();
     });
@@ -522,6 +566,17 @@ void SettingsPage::restore()
     updateTheme();
     for (int i = 0; i < ShortcutCount; ++i)
         applyShortcut(i, sequences[i], false);
+    if (!unavailableShortcuts.isEmpty())
+        shortcutRetry.start(1000);
+
+    const auto now = QDateTime::currentDateTime();
+    const auto due = cfg.value("power/next").toDateTime();
+    if (cfg.value("power/enabled", false).toBool() && (!due.isValid() || due < now))
+    {
+        advanceShutdownPlan(now, due);
+        scheduleMessage = due.isValid() ? "关机时间已过，已跳过本次" : "关机计划的时间无效，已跳过本次";
+        updateScheduleView();
+    }
 }
 void SettingsPage::updateTheme()
 {
@@ -530,18 +585,35 @@ void SettingsPage::updateTheme()
     const bool jigui = theme == PanelStyle::Theme::Jigui;
     colorOptions->setVisible(!jigui);
     glowOptions->setVisible(jigui);
-    opacityRow->setVisible(theme != PanelStyle::Theme::Classic);
-    if (theme != PanelStyle::Theme::Classic)
+    const bool showFrameOpacity = theme != PanelStyle::Theme::Classic;
+    opacityLabel->setVisible(showFrameOpacity);
+    opacity->setVisible(showFrameOpacity);
+    opacityValue->setVisible(showFrameOpacity);
+    if (showFrameOpacity)
     {
         const QSignalBlocker lock(opacity);
         opacity->setRange(jigui ? 75 : 65, 100);
-        opacity->setValue(cfg.value(opacityKey(theme), jigui ? 88 : 84).toInt());
+        opacity->setValue(cfg.value(themeSetting(theme, "Opacity"), jigui ? 88 : 84).toInt());
         opacityValue->setText(QString::number(opacity->value()) + '%');
         PanelStyle::setThemeOpacity(opacity->value());
     }
+    else
+        PanelStyle::setThemeOpacity(100);
+    const QSignalBlocker blockBackground(backgroundTransparency), blockCards(cardTransparency);
+    backgroundTransparency->setValue(cfg.value(themeSetting(theme, "BackgroundTransparency"), 0).toInt());
+    cardTransparency->setValue(cfg.value(themeSetting(theme, "CardTransparency"), 0).toInt());
+    applyTransparency();
     PanelStyle::setTheme(mode == 1 || (mode == 2 && qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark),
                          theme, glowMode->checkedId() == 1);
     refreshTheme();
+}
+void SettingsPage::applyTransparency()
+{
+    const int background = backgroundTransparency->value();
+    const int cards = cardTransparency->value();
+    backgroundTransparencyValue->setText(QString::number(background) + '%');
+    cardTransparencyValue->setText(QString::number(cards) + '%');
+    PanelStyle::setThemeTransparency(background, cards);
 }
 SettingsPage::~SettingsPage()
 {
@@ -558,6 +630,7 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
         return;
     int next = 0;
     QString error;
+    const bool retrying = !save && unavailableShortcuts.contains(i);
     if (!candidate.isEmpty())
     {
         auto combo = candidate[0];
@@ -586,12 +659,19 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
         if (!vk || (!fn && !(flags & (MOD_CONTROL | MOD_ALT | MOD_WIN))))
             error = "请使用 Ctrl、Alt 或 Win 搭配字母或数字，也可使用功能键。";
         else if (assigned || !RegisterHotKey(h, next, flags | MOD_NOREPEAT, vk))
+        {
+            if (!save && !assigned && GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED)
+                unavailableShortcuts.insert(i);
             error = "快捷键 " + candidate.toString() + " 已被占用，请换一个。";
+        }
     }
     if (!error.isEmpty())
     {
-        showShortcut(i);
-        keyStatus->setText(error);
+        if (!retrying)
+        {
+            showShortcut(i);
+            keyStatus->setText(error);
+        }
         return;
     }
     if (old)
@@ -599,6 +679,13 @@ void SettingsPage::applyShortcut(int i, const QKeySequence &candidate, bool save
     registrations[i] = next;
     sequences[i] = candidate;
     showShortcut(i);
+    unavailableShortcuts.remove(i);
+    if (unavailableShortcuts.isEmpty())
+    {
+        shortcutRetry.stop();
+        if (retrying)
+            keyStatus->setText("已恢复保存的快捷键。");
+    }
     if (save)
     {
         cfg.setValue(shortcutOptions[i].key, candidate.toString(QKeySequence::PortableText));
@@ -709,8 +796,18 @@ void SettingsPage::armSchedule()
     cfg.setValue("power/direct", shutdownMode->currentData().toBool());
     cfg.setValue("power/time", time);
     cfg.setValue("power/enabled", true);
+    cfg.sync();
     scheduleMessage.clear();
     updateScheduleView();
+}
+void SettingsPage::advanceShutdownPlan(const QDateTime &now, const QDateTime &due)
+{
+    const auto time = cfg.value("power/time", due.time()).toTime();
+    if (cfg.value("power/daily").toBool() && time.isValid())
+        cfg.setValue("power/next", nextDaily(now, time));
+    else
+        cfg.setValue("power/enabled", false);
+    cfg.sync();
 }
 void SettingsPage::updateScheduleView()
 {
@@ -767,11 +864,7 @@ void SettingsPage::tick(QDateTime now)
     auto due = cfg.value("power/next").toDateTime();
     if (!due.isValid() || now < due)
         return;
-    if (cfg.value("power/daily").toBool())
-        cfg.setValue("power/next", nextDaily(now, cfg.value("power/time", due.time()).toTime()));
-    else
-        cfg.setValue("power/enabled", false);
-    cfg.sync();
+    advanceShutdownPlan(now, due);
     if (busy() || due.secsTo(now) >= 60)
     {
         report(busy() ? "录制或截图进行中，已跳过本次关机" : "关机时间已过，已跳过本次");

@@ -41,12 +41,13 @@ li{margin:4px 0}
 .bad{color:var(--p0);font-weight:600}
 .good{color:#1f7a52;font-weight:600}
 .shots{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:12px 0}
+.shots.current{grid-template-columns:repeat(2, minmax(0, 1fr))}
 .shots figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .shots img{width:100%;display:block}
 .shots figcaption{padding:8px 10px;font-size:12px;color:var(--ink-2)}
 a{color:var(--accent)}
 .note{background:#fff8e6;border:1px solid #f0dfb4;border-radius:10px;padding:12px 14px;font-size:13px}
-@media (max-width:820px){.dim,.shots{grid-template-columns:1fr}}
+@media (max-width:820px){.dim,.shots,.shots.current{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -58,6 +59,15 @@ a{color:var(--accent)}
 </header>
 
 <div class="card">
+  <h3 style="margin-top:0">当前版本实拍</h3>
+  <p>当前版本已将「截图」和「录屏」拆为独立页面，原评审和改版示例保留在下方，供对照。其他页面实拍见<a href="../界面与操作.md">界面与操作</a>。</p>
+  <div class="shots current">
+    <figure><img src="../images/pages-preview.png" alt="当前截图页"><figcaption>截图页的全屏范围、定时方式和定时参数</figcaption></figure>
+    <figure><img src="../images/recording.png" alt="当前录屏页"><figcaption>录屏页的录制设置、录制状态和保存位置</figcaption></figure>
+  </div>
+</div>
+
+<div class="card">
   <h3 style="margin-top:0">评审依据</h3>
   <p class="kv">本项目是 Qt 6 桌面应用，界面全部由 C++ 布局 + <code>PanelStyle</code> 的 QSS 驱动，项目内<b>没有</b>可复用的桌面页面 HTML（<code>distribution/Admin</code> 下的两个 HTML 属于发布后台，与桌面端无共享样式）。因此评审直接基于源码，改版示例按源码 1:1 还原现状后再叠加改动。</p>
   <ul>
@@ -65,7 +75,6 @@ a{color:var(--accent)}
     <li><code>src/ui/panelstyle.cpp</code>（1424 行）/ <code>panelstyle.h</code> — 调色板、间距令牌、卡片 / 开关 / 按钮样式、<code>AdaptiveRow</code> 断点、<code>CardShadow</code> 动效</li>
     <li><code>src/ui/motion.cpp</code>（233 行）— 全局 hover 染色层</li>
     <li><code>src/settings/settingspage.cpp</code>、<code>src/system/systeminfopage.cpp</code>、<code>src/network/networkpage.cpp</code>、<code>src/plugins/releasepage.cpp</code>、<code>src/app/toolbox.cpp</code> — 其余页面结构</li>
-    <li><code>docs/images/pages-preview.png</code> — 官方页面预览图（6 个面板）</li>
   </ul>
 </div>
 

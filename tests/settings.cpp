@@ -136,11 +136,84 @@ static void checkScreenEdges(QApplication &app)
         app.processEvents();
     }
 }
+
+static void checkStartupRecovery()
+{
+    QTemporaryDir files;
+    check(files.isValid(), "temporary startup settings");
+    QSettings cfg(files.filePath("startup.ini"), QSettings::IniFormat);
+    cfg.setValue("keys/capture", "Ctrl+Alt+F24");
+    cfg.setValue("keys/record", "");
+    cfg.setValue("keys/pinWindow", "");
+    cfg.setValue("keys/pickColor", "");
+    cfg.setValue("power/enabled", true);
+    cfg.setValue("power/direct", true);
+    cfg.setValue("power/daily", true);
+    const auto missed = QDateTime::currentDateTime().addSecs(-5);
+    cfg.setValue("power/next", missed);
+    cfg.setValue("power/time", missed.time());
+
+    const QString branch = "Software\\DeskTools.Test." + QUuid::createUuid().toString(QUuid::Id128);
+    const QString path = "HKEY_CURRENT_USER\\" + branch;
+    const auto cleanup = qScopeGuard([&] { RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(branch.utf16())); });
+    QSettings startup(path, QSettings::NativeFormat);
+    const auto launcher = QStringLiteral("\"%1\" --startup")
+        .arg(QDir::toNativeSeparators(QCoreApplication::applicationFilePath()));
+    startup.setValue("DeskTools.ScreenDesk", launcher);
+    startup.sync();
+
+    QWidget host;
+    QWidget health;
+    QWidget hotkeyOwner;
+    const auto owner = reinterpret_cast<HWND>(hotkeyOwner.winId());
+    check(RegisterHotKey(owner, 91, MOD_CONTROL | MOD_ALT, VK_F24), "simulate shortcut held by another app at login");
+    const auto oldLauncher = qgetenv("DESKTOOLS_LAUNCHER_PATH");
+    qputenv("DESKTOOLS_LAUNCHER_PATH", QFile::encodeName(files.filePath("alternate launcher.exe")));
+    SettingsPage prefs(new QVBoxLayout(&host), new QVBoxLayout(&health), cfg, host.winId(), &host,
+                       [] {}, [] {}, [] { return false; }, [](QString) {}, path);
+    if (oldLauncher.isNull())
+        qunsetenv("DESKTOOLS_LAUNCHER_PATH");
+    else
+        qputenv("DESKTOOLS_LAUNCHER_PATH", oldLauncher);
+    startup.sync();
+    const bool keptLauncher = startup.value("DeskTools.ScreenDesk").toString() == launcher;
+
+    int shutdowns = 0;
+    prefs.setPowerAction([&] { ++shutdowns; });
+    prefs.restore();
+    prefs.tick(QDateTime::currentDateTime());
+    const bool skippedMissedShutdown = shutdowns == 0 && cfg.value("power/enabled").toBool() &&
+        cfg.value("power/next").toDateTime().date() == missed.date().addDays(1);
+    check(prefs.shortcutText(SettingsPage::CaptureShortcut).isEmpty(), "busy shortcut has no registration yet");
+    UnregisterHotKey(owner, 91);
+    QEventLoop wait;
+    QTimer::singleShot(2200, &wait, &QEventLoop::quit);
+    wait.exec();
+    const bool restoredShortcut = prefs.shortcutText(SettingsPage::CaptureShortcut) == "Ctrl+Alt+F24" &&
+        prefs.actionForRegistration(SettingsPage::CaptureShortcut) == SettingsPage::CaptureShortcut;
+    if (skippedMissedShutdown)
+    {
+        const auto next = cfg.value("power/next").toDateTime();
+        prefs.tick(next.addSecs(-1));
+        check(shutdowns == 0, "the next shutdown stays armed until its scheduled time");
+        prefs.tick(next);
+        check(shutdowns == 1, "the next daily shutdown still runs on schedule");
+    }
+    if (!keptLauncher)
+        fputs("FAIL: opening another build changed the saved startup launcher\n", stderr);
+    if (!skippedMissedShutdown)
+        fputs("FAIL: an overdue shutdown fired when the app started\n", stderr);
+    if (!restoredShortcut)
+        fputs("FAIL: saved global shortcut did not recover after the other app released it\n", stderr);
+    check(keptLauncher && skippedMissedShutdown && restoredShortcut, "startup recovery");
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setStyle("Fusion");
     PanelStyle::setTheme(false);
+    checkStartupRecovery();
     checkScreenEdges(app);
     const QString customFamily = "Georgia";
     check(QFontDatabase::hasFamily(customFamily), "Windows test font installed");
@@ -199,6 +272,8 @@ int main(int argc, char **argv)
         auto *standard = named<QRadioButton>(host, "标准辉光");
         auto *soft = named<QRadioButton>(host, "柔和辉光");
         auto *opacity = named<QSlider>(host, "窗口边框不透明度");
+        auto *background = named<QSlider>(host, "整体背景透明度");
+        auto *cards = named<QSlider>(host, "卡片透明度");
         auto *fonts = named<QComboBox>(host, "界面字体");
         auto *on = button(host, "开机自启动");
         auto *edit = button(host, "区域截图快捷键");
@@ -212,6 +287,8 @@ int main(int argc, char **argv)
             check(jigui->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Jigui &&
                       PanelStyle::darkTheme() && PanelStyle::softGlow() && opacity->value() == 80,
                   "jigui theme, soft glow and window opacity restored");
+            check(background->value() == 24 && cards->value() == 37 && qFuzzyCompare(PanelStyle::backgroundOpacity(), .76),
+                  "independent jigui transparency values restored after restart");
             check(fonts->currentIndex() == 0 && !saved.contains(PanelStyle::interfaceFontKey) &&
                       edit->font().family() == defaultFont.family(),
                   "default font restored after restart");
@@ -241,6 +318,8 @@ int main(int argc, char **argv)
             check(qinglan->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Qinglan && PanelStyle::darkTheme() &&
                       opacity->isVisible() && opacity->value() == 72,
                   "theme style and opacity restored independently of color mode");
+            check(background->value() == 42 && cards->value() == 65 && qFuzzyCompare(PanelStyle::backgroundOpacity(), .58),
+                  "qinglan transparency values restored after restart");
             on->click();
             startup.sync();
             check(!startup.contains("DeskTools.ScreenDesk"), "startup disabled");
@@ -248,6 +327,8 @@ int main(int argc, char **argv)
             continue;
         }
         check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
+        check(background->isVisible() && cards->isVisible() && background->value() == 0 && cards->value() == 0,
+              "both transparency controls start at their original appearance in classic");
         check(fonts->currentText() == "默认字体" && edit->font().family() == defaultFont.family(), "default interface font");
         const int customIndex = fonts->findData(customFamily);
         check(customIndex > 0, "installed font listed in settings");
@@ -279,6 +360,13 @@ int main(int argc, char **argv)
                   PanelStyle::theme() == PanelStyle::Theme::Qinglan && opacity->isVisible() && opacity->value() == 84,
               "qinglan applies immediately while keeping dark mode");
         opacity->setValue(72);
+        background->setValue(42);
+        check(cards->value() == 0 && qFuzzyCompare(PanelStyle::backgroundOpacity(), .58),
+              "background transparency applies without changing the cards");
+        const auto opaqueCards = host.styleSheet();
+        cards->setValue(65);
+        check(host.styleSheet() != opaqueCards && qFuzzyCompare(PanelStyle::backgroundOpacity(), .58),
+              "card transparency restyles cards without changing the background");
         light->click();
         check(!PanelStyle::darkTheme() && PanelStyle::theme() == PanelStyle::Theme::Qinglan, "qinglan light mode");
         jigui->click();
@@ -286,6 +374,9 @@ int main(int argc, char **argv)
                   standard->isVisible() && standard->isChecked() && !light->isVisible() && opacity->value() == 88 &&
                   opacity->minimum() == 75,
               "jigui uses its own dark appearance, glow controls and opacity range");
+        check(background->value() == 0 && cards->value() == 0, "jigui starts with its own transparency defaults");
+        background->setValue(24);
+        cards->setValue(37);
         const auto standardAccent = app.palette().color(QPalette::Link);
         soft->click();
         opacity->setValue(80);
@@ -293,7 +384,7 @@ int main(int argc, char **argv)
               "soft glow changes the active palette immediately");
         qinglan->click();
         check(light->isVisible() && light->isChecked() && !standard->isVisible() && !PanelStyle::darkTheme() &&
-                  !PanelStyle::softGlow() && opacity->value() == 72,
+                  !PanelStyle::softGlow() && opacity->value() == 72 && background->value() == 42 && cards->value() == 65,
               "leaving jigui restores the previous color mode and independent opacity");
         follow->click();
         check(follow->isChecked() && !light->isChecked() && !dark->isChecked() && cfg.value("ui/theme").toInt() == 2 &&
@@ -304,7 +395,8 @@ int main(int argc, char **argv)
         QKeyEvent left(QEvent::KeyPress, Qt::Key_Left, Qt::NoModifier);
         QApplication::sendEvent(qinglan, &left);
         check(PanelStyle::darkTheme() && PanelStyle::theme() == PanelStyle::Theme::Classic && !opacity->isVisible() &&
-                  classic->hasFocus() && PanelStyle::stylesheet() == classicStyle,
+                  classic->hasFocus() && background->value() == 0 && cards->value() == 0 &&
+                  PanelStyle::stylesheet() == classicStyle,
               "switching back restores unmodified classic styling");
         qinglan->click();
         check(cfg.value("ui/themeStyle") == "qinglan" && cfg.value("ui/qinglanOpacity").toInt() == 72,

@@ -42,6 +42,17 @@ void setThemeOpacity(int percent)
 {
     qApp->setProperty("deskThemeOpacity", qBound(65, percent, 100));
 }
+void setThemeTransparency(int backgroundPercent, int cardPercent)
+{
+    qApp->setProperty("deskBackgroundTransparency", qBound(0, backgroundPercent, 100));
+    qApp->setProperty("deskCardTransparency", qBound(0, cardPercent, 100));
+}
+
+qreal backgroundOpacity()
+{
+    return 1. - qApp->property("deskBackgroundTransparency").toInt() / 100.;
+}
+
 QString cssColor(const QColor &color)
 {
     if (color.alpha() >= 255)
@@ -55,6 +66,17 @@ QString cssGradient(const QColor &from, const QColor &to)
 
 namespace
 {
+qreal cardOpacity()
+{
+    return 1. - qApp->property("deskCardTransparency").toInt() / 100.;
+}
+
+QColor withOpacity(QColor color, qreal opacity)
+{
+    color.setAlphaF(color.alphaF() * opacity);
+    return color;
+}
+
 QColor mixColor(const QColor &a, const QColor &b, double ratio)
 {
     return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * ratio,
@@ -907,7 +929,7 @@ class CardShadow final : public QGraphicsEffect
     void draw(QPainter *p) override
     {
         const ThemeTokens &t = tokens();
-        const int alpha = qRound(t.shadowAlpha + (t.shadowAlphaHover - t.shadowAlpha) * level);
+        const int alpha = qRound((t.shadowAlpha + (t.shadowAlphaHover - t.shadowAlpha) * level) * cardOpacity());
         drawShadow(*p, QRectF(card->rect()), t.radiusCard, qRound(6 + level * 3), qRound(2 + level), alpha);
         drawSource(p);
     }
@@ -1471,21 +1493,29 @@ class RoundedSurface final : public QObject
         p.setPen(Qt::NoPen);
         if (panel)
         {
-            const QVariant opacity = qApp->property("deskThemeOpacity");
-            const qreal alpha = opacity.isValid() ? opacity.toInt() / 100. : t.frameAlpha;
-            p.setOpacity(alpha);
+            const QVariant frameOpacity = qApp->property("deskThemeOpacity");
+            p.setOpacity(frameOpacity.isValid() ? frameOpacity.toInt() / 100. : t.frameAlpha);
             p.setPen(t.frameRim);
             p.setBrush(surface);
             p.drawRoundedRect(box, shapeRadius, shapeRadius);
-            p.setOpacity(1);
+            p.setOpacity(1.);
             p.setPen(Qt::NoPen);
         }
 
-        // Keep desktop contents out of the title bar, navigation, and reading surfaces.
         const int frameInset = panel ? 4 : 0;
         const auto interior = box.adjusted(frameInset, frameInset, -frameInset, -frameInset);
+        if (panel)
+        {
+            // Replace the inner fill so the frame does not show through it.
+            // Keep a nearly clear hit surface for dragging and resizing on Windows.
+            const qreal opacity = qMax(1. / 255., backgroundOpacity());
+            surface.setColorAt(0, withOpacity(t.frameTop, opacity));
+            surface.setColorAt(1, withOpacity(t.frameBottom, opacity));
+            p.setCompositionMode(QPainter::CompositionMode_Source);
+        }
         p.setBrush(surface);
         p.drawRoundedRect(interior, shapeRadius - frameInset, shapeRadius - frameInset);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         if (panel && t.frameAccentLine)
         {
             const QPointF start = box.topLeft() + QPointF(shapeRadius + 6, 0);
@@ -1620,6 +1650,8 @@ QString themedStylesheet()
     const ThemeTokens &t = tokens();
     const bool dark = darkTheme();
     const QColor surface = cardFill(t, dark);
+    const QColor inset = mixColor(t.window, t.alternateBase, dark ? .52 : .78);
+    const qreal opacity = cardOpacity();
     QString style = QStringLiteral(R"(
 QWidget#panel{color:{{text}};background:transparent;border:0;}
 QFrame#sidebar{background:{{sidebar}};border-right:1px solid {{sidebarBorder}};border-bottom-left-radius:16px;}
@@ -1638,7 +1670,7 @@ QFrame#workspaceSurface,QFrame#whiteCard,QFrame#pluginItem{
 }
 QLabel#workspaceField{font-size:14px;font-weight:600;}
 QLabel#recordClock{font-family:"Consolas";font-size:19px;font-weight:600;}
-QFrame#recordStatusInset,QFrame#alarmQueue{background:{{workspaceInset}};border:0;border-radius:{{rControl}};}
+QFrame#recordStatusInset,QFrame#alarmQueue{background:{{cardInset}};border:0;border-radius:{{rControl}};}
 QWidget[deskWorkspace="true"] QPushButton:focus{border:1px solid {{link}};}
 QLabel#muted,QLabel#pathLabel{font-size:13px;color:{{placeholder}};}
 QFrame#pinnedWindowRow{background:transparent;border:0;}
@@ -1760,15 +1792,16 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
         {QStringLiteral("{{captureHeading}}"), cssColor(theme() == Theme::Classic ? t.bannerMarkA : t.text)},
         {QStringLiteral("{{captureCaption}}"), cssColor(theme() == Theme::Classic ?
             mixColor(t.bannerMarkA, t.bannerMarkB, .4) : t.placeholder)},
-        {QStringLiteral("{{cardFill}}"), cssColor(surface)},
+        {QStringLiteral("{{cardFill}}"), cssColor(withOpacity(surface, opacity))},
         {QStringLiteral("{{cardCaption}}"), cssColor(mixColor(t.text, t.placeholder, .55))},
-        {QStringLiteral("{{cardHover}}"), cssColor(mixColor(surface, t.link, dark ? .055 : .045))},
-        {QStringLiteral("{{primaryCard}}"), cssColor(mixColor(surface, t.link, dark ? .065 : .035))},
-        {QStringLiteral("{{primaryCardHover}}"), cssColor(mixColor(surface, t.link, dark ? .11 : .075))},
-        {QStringLiteral("{{cardPressed}}"), cssColor(mixColor(surface, t.link, dark ? .15 : .11))},
-        {QStringLiteral("{{cardFocus}}"), cssColor(mixColor(surface, t.link, dark ? .23 : .16))},
-        {QStringLiteral("{{cardDisabled}}"), cssColor(mixColor(surface, t.window, .35))},
-        {QStringLiteral("{{workspaceInset}}"), cssColor(mixColor(t.window, t.alternateBase, dark ? .52 : .78))},
+        {QStringLiteral("{{cardHover}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .055 : .045), qMax(.15, opacity)))},
+        {QStringLiteral("{{primaryCard}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .065 : .035), opacity))},
+        {QStringLiteral("{{primaryCardHover}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .11 : .075), qMax(.15, opacity)))},
+        {QStringLiteral("{{cardPressed}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .15 : .11), qMax(.15, opacity)))},
+        {QStringLiteral("{{cardFocus}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .23 : .16), qMax(.25, opacity)))},
+        {QStringLiteral("{{cardDisabled}}"), cssColor(withOpacity(mixColor(surface, t.window, .35), opacity))},
+        {QStringLiteral("{{workspaceInset}}"), cssColor(inset)},
+        {QStringLiteral("{{cardInset}}"), cssColor(withOpacity(inset, opacity))},
         {QStringLiteral("{{accentChip}}"), cssColor(t.midlight)},
         {QStringLiteral("{{window}}"), cssColor(t.window)},
         {QStringLiteral("{{base}}"), cssColor(t.base)},
@@ -1782,7 +1815,7 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
         {QStringLiteral("{{border}}"), cssColor(t.surfaceBorder)},
         {QStringLiteral("{{divider}}"), cssColor(t.divider)},
         {QStringLiteral("{{scrollbar}}"), cssColor(t.scrollbar)},
-        {QStringLiteral("{{sidebar}}"), cssColor(t.sidebar)},
+        {QStringLiteral("{{sidebar}}"), cssColor(withOpacity(t.sidebar, backgroundOpacity()))},
         {QStringLiteral("{{sidebarBorder}}"), cssColor(t.sidebarBorder)},
         {QStringLiteral("{{tintAGradient}}"), cssGradient(t.tintA, t.surface)},
         {QStringLiteral("{{tintBGradient}}"), cssGradient(t.tintB, t.surface)},

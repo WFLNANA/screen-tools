@@ -18,11 +18,13 @@ class SettingsPage final : public QObject
     std::array<QKeySequence, ShortcutCount> sequences;
     std::array<QPushButton *, ShortcutCount> editors{};
     int listening = -1;
+    QTimer shortcutRetry;
+    QSet<int> unavailableShortcuts;
     QButtonGroup *themeStyle, *colorMode, *glowMode;
     QComboBox *repeat, *shutdownMode;
-    QWidget *opacityRow, *colorOptions, *glowOptions;
-    QSlider *opacity;
-    QLabel *opacityValue;
+    QWidget *colorOptions, *glowOptions;
+    QSlider *opacity, *backgroundTransparency, *cardTransparency;
+    QLabel *opacityLabel, *opacityValue, *backgroundTransparencyValue, *cardTransparencyValue;
     QCheckBox *startup;
     QCheckBox *monitor;
     QComboBox *taskbarRows;
@@ -35,7 +37,8 @@ class SettingsPage final : public QObject
     QPointer<QMessageBox> warning;
     QDateTime warningEnds;
     QString scheduleMessage;
-    std::function<void()> refreshTheme, refreshBadges;
+    std::function<void()> refreshTheme, refreshBadges, refreshSurfaces;
+    void applyTransparency();
     std::function<bool()> busy;
     std::function<void(QString)> notify;
     std::function<void()> powerOff;
@@ -44,6 +47,7 @@ class SettingsPage final : public QObject
     void showShortcut(int index);
     bool eventFilter(QObject *target, QEvent *event) override;
     void armSchedule();
+    void advanceShutdownPlan(const QDateTime &now, const QDateTime &due);
     void updateScheduleView();
     void dismissCountdown();
     void report(QString text);
@@ -51,7 +55,8 @@ class SettingsPage final : public QObject
   public:
     SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSettings &settings, WId handle, QObject *parent,
                  std::function<void()> themeChanged, std::function<void()> keysChanged, std::function<bool()> recording,
-                 std::function<void(QString)> notification, QString startupKey = {});
+                 std::function<void(QString)> notification, QString startupKey = {},
+                 std::function<void()> surfacesChanged = {});
     ~SettingsPage();
     void restore();
     std::function<void(bool, QList<TaskMetric>, TaskbarRows, TaskbarPosition)> monitorChanged;
