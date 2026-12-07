@@ -112,6 +112,8 @@ void installHoverMotion();
 void styleTimeEditor(QDateTimeEdit *editor);
 void setTheme(bool dark, Theme theme = Theme::Classic, bool softGlow = false);
 void setThemeOpacity(int percent);
+void setThemeTransparency(int backgroundPercent, int cardPercent);
+qreal backgroundOpacity();
 inline constexpr auto interfaceFontKey = "ui/fontFamily";
 QFont interfaceFont(const QString &family = {});
 QString fieldStylesheet();

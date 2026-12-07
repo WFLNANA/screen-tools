@@ -65,14 +65,12 @@ class WorkspaceBanner final : public QWidget
         setMinimumHeight(76);
     }
 
-  protected:
-    void paintEvent(QPaintEvent *) override
+    void paintBackdrop(QPainter &p)
     {
         const auto &t = PanelStyle::tokens();
         const QRectF bounds(rect());
         QPainterPath shape;
         shape.addRoundedRect(bounds, t.radiusCard, t.radiusCard);
-        QPainter p(this);
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         p.setClipPath(shape);
         p.fillRect(bounds, t.bannerFrom);
@@ -114,6 +112,29 @@ class WorkspaceBanner final : public QWidget
             const auto icon = PanelStyle::icon(glyph, false, ink);
             icon.paint(&p, QRect(viewfinder.center().toPoint() - QPoint(22, 22), QSize(44, 44)));
         }
+    }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const qreal opacity = PanelStyle::backgroundOpacity();
+        if (opacity <= 0 || size().isEmpty())
+            return;
+        QPainter painter(this);
+        if (opacity >= 1.)
+        {
+            paintBackdrop(painter);
+            return;
+        }
+        QPixmap backdrop(size() * devicePixelRatioF());
+        backdrop.setDevicePixelRatio(devicePixelRatioF());
+        backdrop.fill(Qt::transparent);
+        {
+            QPainter layer(&backdrop);
+            paintBackdrop(layer);
+        }
+        painter.setOpacity(opacity);
+        painter.drawPixmap(0, 0, backdrop);
     }
 };
 
@@ -477,8 +498,6 @@ class Panel final : public QWidget
     }
     void startRecording(const RecordingPlan &plan)
     {
-        speaker->setChecked(plan.options.speaker);
-        mic->setChecked(plan.options.microphone);
         activeRecordingDisplays = plan.fullScreenDisplays;
         QList<QRect> masks;
         if (!activeRecordingDisplays.isEmpty())
@@ -556,6 +575,9 @@ class Panel final : public QWidget
             say("显示器布局已变化，请重新发起全屏录制。", Notification::Tone::Warning);
             return;
         }
+        speaker->setChecked(plan.options.speaker);
+        mic->setChecked(plan.options.microphone);
+        cfg.sync();
         if (plan.options.startAt.isValid())
         {
             recordingPlan = std::move(plan);
@@ -859,6 +881,9 @@ class Panel final : public QWidget
         green->setChecked(eyes.hasGreen());
         lastActive = blue->isChecked();
         greenActive = green->isChecked();
+        cfg.setValue("eyes/blue", blue->isChecked());
+        cfg.setValue("eyes/green", green->isChecked());
+        cfg.sync();
         applyEyes(false);
         say(msg.isEmpty() ? "已恢复原色" : msg,
             msg.isEmpty() ? Notification::Tone::Success : Notification::Tone::Warning);
@@ -1394,6 +1419,7 @@ class Panel final : public QWidget
         auto *outer = PanelStyle::adaptiveRow(*healthLayout, 650);
         auto *filter = card(outer);
         toggleRow(filter, "防蓝光模式", blue);
+        blue->setChecked(cfg.value("eyes/blue", false).toBool());
 
         filter->addSpacing(PanelStyle::textGap);
         filter->addWidget(text("强度设置", "section"));
@@ -1462,6 +1488,7 @@ class Panel final : public QWidget
         button(eyeActions, "系统夜间模式", [] { QDesktopServices::openUrl(QUrl("ms-settings:nightlight")); });
         auto *doc = card(outer);
         toggleRow(doc, "豆沙绿护眼", green);
+        green->setChecked(cfg.value("eyes/green", false).toBool());
         doc->addWidget(text("将使用系统底色的文档背景调为豆沙绿。"));
         doc->addSpacing(7);
         doc->addWidget(docSample);
@@ -1476,8 +1503,14 @@ class Panel final : public QWidget
             if (enabled)
                 eyes.allowGammaRetry();
             guard([this] { applyEyes(true); });
+            cfg.setValue("eyes/blue", blue->isChecked());
+            cfg.sync();
         });
-        connect(green, &QCheckBox::toggled, this, [this] { guard([this] { applyEyes(false); }); });
+        connect(green, &QCheckBox::toggled, this, [this] {
+            guard([this] { applyEyes(false); });
+            cfg.setValue("eyes/green", green->isChecked());
+            cfg.sync();
+        });
         connect(fullPause, &QCheckBox::toggled, this, [this](bool b) {
             cfg.setValue("fullPause", b);
             guard([this] { applyEyes(false); });
@@ -1486,10 +1519,14 @@ class Panel final : public QWidget
         for (auto *w : {from, until})
             connect(w, &QTimeEdit::timeChanged, this, [this] { guard([this] { saveSchedule(); }); });
         auto *settingsLayout = page("设置");
+        auto refreshSurfaces = [this] {
+            setStyleSheet(PanelStyle::stylesheet());
+            update();
+        };
         preferences = new SettingsPage(
             settingsLayout, healthLayout, cfg, winId(), this,
-            [this, titleBar, folderMarks] {
-                setStyleSheet(PanelStyle::stylesheet());
+            [this, titleBar, folderMarks, refreshSurfaces] {
+                refreshSurfaces();
                 PanelStyle::styleMenu(trayMenu);
                 const QColor normal = PanelStyle::tokens().iconInk;
                 openLast->setIcon(PanelStyle::icon(Glyph::Play, false, normal));
@@ -1506,7 +1543,6 @@ class Panel final : public QWidget
                 hud.refreshTheme();
                 if (toolbox)
                     toolbox->refreshTheme();
-                update();
             },
             [this] {
                 for (int i : {SettingsPage::CaptureShortcut, SettingsPage::RecordShortcut})
@@ -1519,7 +1555,7 @@ class Panel final : public QWidget
                 }
             },
             [this] { return rec.busy() || hud.preparing() || selecting || timedScreenshot.busy(); },
-            [this](QString msg) { say(msg); });
+            [this](QString msg) { say(msg); }, {}, refreshSurfaces);
         healthLayout->addStretch();
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
@@ -1590,7 +1626,12 @@ class Panel final : public QWidget
             if (!e.isEmpty())
                 say(e);
         });
-        connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        const auto flushSettings = [this] { cfg.sync(); };
+#if QT_CONFIG(sessionmanager)
+        connect(qApp, &QGuiApplication::commitDataRequest, this, flushSettings);
+#endif
+        connect(qApp, &QCoreApplication::aboutToQuit, this, [this, flushSettings] {
+            flushSettings();
             toolbox->releasePins();
             try
             {
@@ -1623,6 +1664,11 @@ class Panel final : public QWidget
             displayPowerNotification =
                 RegisterPowerSettingNotification(hwnd, &GUID_SESSION_DISPLAY_STATUS, DEVICE_NOTIFY_WINDOW_HANDLE);
         }
+        guard([this] {
+            applyEyes(false, true);
+            if (lastActive && !eyes.hasGamma())
+                queueEyeRecovery();
+        });
     }
     ~Panel()
     {
