@@ -94,7 +94,15 @@ enum class Glyph
     Warning,
     Alarm,
     Timer,
-    Calendar
+    Calendar,
+    Memo,
+    Key,
+    Identity,
+    BankCard,
+    MemberCard,
+    Copy,
+    Add,
+    EyeOff
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};

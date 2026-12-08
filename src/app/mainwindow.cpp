@@ -4,6 +4,7 @@
 #include "capture/recordingregion.h"
 #include "capture/timedscreenshot.h"
 #include "display/eyes.h"
+#include "memo/memopage.h"
 #include "plugins/releasepage.h"
 #include "recording/recordhud.h"
 #include "recording/recordresolution.h"
@@ -267,7 +268,8 @@ class Panel final : public QWidget
         Settings,
         SystemInfo,
         Plugins,
-        ToolboxTools
+        ToolboxTools,
+        PersonalMemo
     };
 
     struct RecordingPlan
@@ -321,6 +323,7 @@ class Panel final : public QWidget
     SettingsPage *preferences = nullptr;
     ReleasePage *releases = nullptr;
     Toolbox *toolbox = nullptr;
+    MemoPage *memo = nullptr;
     QHash<int, QPushButton *> shortcutTiles;
     void guard(std::function<void()> fn)
     {
@@ -453,9 +456,15 @@ class Panel final : public QWidget
         w->setWordWrap(true);
         l->addWidget(w);
     }
+    void updateMemoCaptureState()
+    {
+        if (memo)
+            memo->setCaptureActive(selecting || rec.busy() || hud.preparing() || timedScreenshot.busy());
+    }
     void recordingUI()
     {
         const bool busy = rec.busy(), pending = recordingPlan.has_value();
+        updateMemoCaptureState();
         startArea->setEnabled(!busy && !pending && !timedScreenshot.busy());
         startFull->setEnabled(!busy && !pending && !timedScreenshot.busy());
         resolution->setEnabled(!busy && !pending && !hud.preparing());
@@ -498,6 +507,7 @@ class Panel final : public QWidget
     }
     void startRecording(const RecordingPlan &plan)
     {
+        memo->lock();
         activeRecordingDisplays = plan.fullScreenDisplays;
         QList<QRect> masks;
         if (!activeRecordingDisplays.isEmpty())
@@ -685,11 +695,13 @@ class Panel final : public QWidget
         if (quitting || sessionLocked || suspended)
             return;
         selecting = true;
+        updateMemoCaptureState();
         const bool restorePanel = reopen || (isVisible() && !isMinimized());
         notifications.dismiss();
         hide();
         const auto restore = qScopeGuard([this, restorePanel] {
             selecting = false;
+            updateMemoCaptureState();
             if (restorePanel && !quitting && !sessionLocked && !suspended)
                 showPanel();
         });
@@ -742,12 +754,18 @@ class Panel final : public QWidget
             showPanel();
             return;
         }
+        if (!memo->allowCapture())
+            return;
         POINT cursor;
         std::optional<QPoint> pointer;
         if (full && GetCursorPos(&cursor))
             pointer.emplace(cursor.x, cursor.y);
         selecting = true;
-        auto clear = qScopeGuard([this] { selecting = false; });
+        updateMemoCaptureState();
+        auto clear = qScopeGuard([this] {
+            selecting = false;
+            updateMemoCaptureState();
+        });
         notifications.dismiss();
         hud.cancelPreparation();
         const bool reopen = isVisible();
@@ -956,6 +974,7 @@ class Panel final : public QWidget
             clearRecordingPlan("已取消录屏计划");
         }
         quitting = true;
+        memo->lock();
         timedScreenshot.cancel();
         toolbox->releasePins();
         qApp->quit();
@@ -1008,6 +1027,10 @@ class Panel final : public QWidget
         trayMenu.addSeparator();
         trayAction(Glyph::Toolbox, "工具箱", this, [this] {
             go(ToolboxTools);
+            showPanel();
+        });
+        trayAction(Glyph::Memo, "备忘录", this, [this] {
+            go(PersonalMemo);
             showPanel();
         });
         auto *pinAction = trayAction(Glyph::Pin, "置顶其它应用", this, [this] {
@@ -1204,6 +1227,7 @@ class Panel final : public QWidget
         navItem(Screenshots, Glyph::Screenshot, "截图");
         navItem(Recording, Glyph::Video, "录屏");
         navItem(ToolboxTools, Glyph::Toolbox, "工具箱");
+        navItem(PersonalMemo, Glyph::Memo, "备忘录");
         navItem(Health, Glyph::Eye, "健康助手");
         navItem(SystemInfo, Glyph::Activity, "系统信息");
         navItem(Plugins, Glyph::Device, "插件中心");
@@ -1543,6 +1567,8 @@ class Panel final : public QWidget
                 hud.refreshTheme();
                 if (toolbox)
                     toolbox->refreshTheme();
+                if (memo)
+                    memo->refreshTheme();
             },
             [this] {
                 for (int i : {SettingsPage::CaptureShortcut, SettingsPage::RecordShortcut})
@@ -1565,6 +1591,7 @@ class Panel final : public QWidget
                 !ReleasePage::restartForUpdate())
                 return false;
             quitting = true;
+            memo->lock();
             qApp->quit();
             return true;
         }, [this](const QString &text) { tray.showMessage("简助手", text); }, tabs);
@@ -1573,6 +1600,8 @@ class Panel final : public QWidget
         toolboxPage->addWidget(new WorkspaceBanner("工具箱", "窗口置顶、颜色拾取和闹钟", Glyph::Toolbox));
         toolbox = new Toolbox(toolboxPage, cfg, notifications, this,
                               [this](Toolbox::Tool tool) { runToolbox(tool); });
+        memo = new MemoPage(tabs);
+        tabs->addWidget(memo);
         releases->addUpdateSettings(settingsLayout,
             [this, updateNotice, updateBanner, updateMessage, updateLink](const QString &version, bool ready) {
                 updateNotice->setVisible(!version.isEmpty());
@@ -1687,6 +1716,7 @@ class Panel final : public QWidget
         }
         if (tray.isSystemTrayAvailable())
         {
+            memo->lock();
             hide();
             e->ignore();
         }
@@ -1695,6 +1725,12 @@ class Panel final : public QWidget
             e->ignore();
             requestExit();
         }
+    }
+    void changeEvent(QEvent *event) override
+    {
+        if (event->type() == QEvent::WindowStateChange && isMinimized() && memo)
+            memo->lock();
+        QWidget::changeEvent(event);
     }
     bool nativeEvent(const QByteArray &kind, void *message, qintptr *result) override
     {
@@ -1742,6 +1778,9 @@ class Panel final : public QWidget
         }
         if (m->message == WM_WTSSESSION_CHANGE)
         {
+            if (memo && (m->wParam == WTS_SESSION_LOCK || m->wParam == WTS_CONSOLE_DISCONNECT ||
+                         m->wParam == WTS_REMOTE_DISCONNECT))
+                memo->lock();
             if (m->wParam == WTS_SESSION_LOCK)
             {
                 sessionLocked = true;
@@ -1769,6 +1808,8 @@ class Panel final : public QWidget
                 suspended = m->wParam == PBT_APMSUSPEND;
                 if (suspended)
                 {
+                    if (memo)
+                        memo->lock();
                     timedScreenshot.cancel("电脑已进入睡眠，定时截图已停止");
                     if (toolbox)
                         toolbox->cancelSelection();

@@ -670,6 +670,80 @@ QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage
         p.drawLine(18, 29, 21, 32);
         p.drawLine(21, 32, 29, 26);
     }
+    else if (g == Glyph::Memo)
+    {
+        p.drawRoundedRect(QRectF(12, 6, 28, 36), 4, 4);
+        for (int y : {15, 24, 33})
+        {
+            p.drawLine(7, y, 15, y);
+            p.drawLine(21, y, 32, y);
+        }
+    }
+    else if (g == Glyph::Key)
+    {
+        QPainterPath key;
+        key.moveTo(21, 21);
+        key.arcTo(QRectF(18, 6, 23, 23), 207, -258);
+        key.lineTo(18, 36);
+        key.lineTo(13, 36);
+        key.lineTo(13, 41);
+        key.lineTo(7, 41);
+        key.lineTo(7, 34);
+        key.closeSubpath();
+        p.drawPath(key);
+        p.drawEllipse(QPointF(32, 15), 2, 2);
+    }
+    else if (g == Glyph::Identity || g == Glyph::BankCard || g == Glyph::MemberCard)
+    {
+        p.drawRoundedRect(QRectF(5, 11, 38, 26), 4, 4);
+        if (g == Glyph::Identity)
+        {
+            p.drawEllipse(QPointF(16, 20), 3.5, 3.5);
+            p.drawArc(QRectF(10, 25, 12, 10), 0, 16 * 180);
+            p.drawLine(28, 20, 36, 20);
+            p.drawLine(28, 28, 36, 28);
+        }
+        else if (g == Glyph::BankCard)
+        {
+            p.drawLine(5, 20, 43, 20);
+            p.drawLine(12, 29, 22, 29);
+        }
+        else
+        {
+            p.drawPolygon(QPolygonF{{16, 17}, {18, 22}, {23, 22}, {19, 26}, {20, 31},
+                                     {16, 28}, {12, 31}, {13, 26}, {9, 22}, {14, 22}});
+            p.drawLine(28, 22, 36, 22);
+            p.drawLine(28, 27, 36, 27);
+        }
+    }
+    else if (g == Glyph::Copy)
+    {
+        p.drawRoundedRect(QRectF(17, 17, 23, 23), 3, 3);
+        QPainterPath back;
+        back.moveTo(32, 12);
+        back.lineTo(32, 9);
+        back.lineTo(9, 9);
+        back.lineTo(9, 32);
+        back.lineTo(12, 32);
+        p.drawPath(back);
+    }
+    else if (g == Glyph::Add)
+    {
+        p.drawLine(12, 24, 36, 24);
+        p.drawLine(24, 12, 24, 36);
+    }
+    else if (g == Glyph::EyeOff)
+    {
+        QPainterPath eye;
+        eye.moveTo(17, 16);
+        eye.cubicTo(27, 11, 36, 15, 43, 24);
+        eye.quadTo(40, 28, 37, 30);
+        eye.moveTo(30, 34);
+        eye.cubicTo(21, 37, 12, 32, 5, 24);
+        eye.quadTo(8, 20, 11, 18);
+        p.drawPath(eye);
+        p.drawLine(8, 8, 40, 40);
+    }
     else if (g == Glyph::Folder)
     {
         QPainterPath path;
@@ -1673,6 +1747,15 @@ QLabel#recordClock{font-family:"Consolas";font-size:19px;font-weight:600;}
 QFrame#recordStatusInset,QFrame#alarmQueue{background:{{cardInset}};border:0;border-radius:{{rControl}};}
 QWidget[deskWorkspace="true"] QPushButton:focus{border:1px solid {{link}};}
 QLabel#muted,QLabel#pathLabel{font-size:13px;color:{{placeholder}};}
+QListWidget#memoRecords{border:0;background:transparent;outline:0;}
+QFrame#memoFields{background:{{workspaceInset}};border:1px solid {{divider}};border-radius:{{rControl}};}
+QPushButton#memoFilter,QPushButton#memoIconButton{background:transparent;padding:5px 8px;border:1px solid transparent;}
+QPushButton#memoFilter:checked{background:{{accentChip}};color:{{link}};}
+QPushButton#memoFilter:hover,QPushButton#memoIconButton:hover{background:{{controlHover}};}
+QPushButton#memoFilter:focus,QPushButton#memoIconButton:focus{border-color:{{link}};}
+QLabel#memoStatus{color:{{link}};font-size:13px;}
+QLabel#memoError{color:{{dangerInk}};font-size:13px;}
+QLabel#memoDetailTitle{font-size:17px;font-weight:650;}
 QFrame#pinnedWindowRow{background:transparent;border:0;}
 QToolButton#unpinWindow{background:transparent;border:1px solid transparent;border-radius:6px;padding:0;}
 QToolButton#unpinWindow:hover,QToolButton#unpinWindow:pressed{background:{{controlHover}};}

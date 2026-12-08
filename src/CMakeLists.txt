@@ -1,5 +1,9 @@
 add_subdirectory(ui)
 
+add_library(desk_memo STATIC memo/memovault.cpp memo/memowindows.cpp memo/memopage.cpp)
+target_compile_features(desk_memo PRIVATE cxx_std_20)
+target_link_libraries(desk_memo PUBLIC Qt6::Widgets PRIVATE desk_ui crypt32 credui secur32 advapi32 ole32 runtimeobject user32)
+
 add_library(desk_recording STATIC
     recording/audio.cpp
     recording/recorder.cpp

@@ -18,7 +18,7 @@ set(DESK_PANEL_SOURCES
     src/app/alarm.cpp
 )
 set(DESK_PANEL_LIBRARIES
-    desk_capture desk_display desk_plugins desk_builtin_plugins
+    desk_capture desk_display desk_plugins desk_builtin_plugins desk_memo
     desk_recording desk_settings desk_system desk_ui dwmapi user32 wtsapi32
 )
 qt_add_executable(ScreenDesk WIN32 src/app/main.cpp ${DESK_PANEL_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
@@ -38,6 +38,12 @@ endif()
 
 option(DESK_TESTS "Build desktop smoke checks" OFF)
 if(DESK_TESTS)
+    add_executable(MemoVaultTests tests/memo_vault.cpp)
+    target_link_libraries(MemoVaultTests PRIVATE desk_memo)
+
+    add_executable(MemoUiTests tests/memo_ui.cpp)
+    target_link_libraries(MemoUiTests PRIVATE desk_memo desk_ui)
+
     add_executable(DeskTests tests/smoke.cpp)
     target_link_libraries(DeskTests PRIVATE desk_capture desk_recording dwmapi user32)
 
