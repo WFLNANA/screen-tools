@@ -8,13 +8,15 @@
 
 便携版和安装版使用同一份 Qt 暂存目录。构建时传入 `-ReleaseTrust` 会给便携版加入插件助手和发布公钥配置，便携版的插件存放在 `%LOCALAPPDATA%\DeskTools\Portable`。
 
+本地环境配置、后台凭据、数据库备份及发布私钥放在仓库根目录的 `.local-env/`（已被 Git 忽略），不得加入提交。请限制该目录的访问和备份范围。
+
 先在仓库以外生成两套信任材料。产物私钥保留在受控构建机，服务器使用产物公钥和独立的目录私钥。以下为从仓库根目录执行的命令。
 
 ```powershell
 dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\artifact
 dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 @{
-  origin = 'https://likeme.cc/desktools/downloads/'
+  origin = 'https://example.com/desktools/downloads/'
   artifactKey = Get-Content -Raw C:\DeskToolsRelease\artifact.pub.pem
   catalogKey = Get-Content -Raw C:\DeskToolsRelease\catalog.pub.pem
   channel = 'preview'

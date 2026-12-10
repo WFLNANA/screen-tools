@@ -78,3 +78,9 @@ distribution/Admin/wwwroot/ui/
 *.key.pem
 *.pfx
 release-trust.local.json
+
+# Local credentials, signing keys, and environment configuration
+/.local-env/
+.env
+.env.*
+!.env.example
