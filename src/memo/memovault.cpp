@@ -19,8 +19,7 @@ namespace Memo
 namespace
 {
 const Template templates[]{
-    {"account", "账号密码", {{"platform", "平台"}, {"login", "登录账号", Mask::Login},
-                             {"password", "密码", Mask::Hidden}, {"site", "网站"}}},
+    {"account", "账号密码", {{"platform", "平台"}, {"site", "网站"}}},
     {"identity", "身份证", {{"holder", "姓名", Mask::Hidden}, {"number", "身份证号", Mask::Tail},
                             {"expiry", "有效期", Mask::Hidden}}},
     {"bank", "银行卡", {{"platform", "银行"}, {"holder", "持卡人", Mask::Hidden},
@@ -29,19 +28,27 @@ const Template templates[]{
                           {"level", "会员等级"}, {"expiry", "有效期"}}},
 };
 constexpr qsizetype maxFileSize = 8 * 1024 * 1024;
-constexpr int vaultVersion = 1;
+constexpr int vaultVersion = 2;
 
 QJsonObject serialize(const Record &record)
 {
     QJsonObject fields;
     for (const auto &field : recordTemplate(record.type).fields)
         fields.insert(QLatin1StringView(field.key), record.fields.value(QLatin1StringView(field.key)));
-    return {{"id", record.id.toString(QUuid::WithoutBraces)}, {"type", recordTemplate(record.type).key},
+    QJsonObject entry{{"id", record.id.toString(QUuid::WithoutBraces)}, {"type", recordTemplate(record.type).key},
             {"title", record.title}, {"notes", record.notes}, {"fields", fields},
             {"updated", record.updated.toUTC().toString(Qt::ISODateWithMs)}};
+    if (record.type == Type::Account)
+    {
+        QJsonArray credentials;
+        for (const auto &credential : record.credentials)
+            credentials.append(QJsonObject{{"login", credential.login}, {"password", credential.password}});
+        entry.insert("credentials", credentials);
+    }
+    return entry;
 }
 
-bool deserialize(const QJsonValue &value, Record &record)
+bool deserialize(const QJsonValue &value, int version, Record &record)
 {
     const auto object = value.toObject();
     record.id = QUuid(object.value("id").toString());
@@ -67,6 +74,30 @@ bool deserialize(const QJsonValue &value, Record &record)
                 return false;
             record.fields.insert(key, entry.toString());
         }
+        if (record.type != Type::Account)
+            return true;
+        if (version == 1)
+        {
+            const auto login = fields.value("login");
+            const auto password = fields.value("password");
+            if (!login.isString() || !password.isString())
+                return false;
+            if (!login.toString().isEmpty() || !password.toString().isEmpty())
+                record.credentials.append({login.toString(), password.toString()});
+            return true;
+        }
+        const auto credentials = object.value("credentials");
+        if (!credentials.isArray())
+            return false;
+        for (const auto &item : credentials.toArray())
+        {
+            const auto pair = item.toObject();
+            const auto login = pair.value("login");
+            const auto password = pair.value("password");
+            if (!login.isString() || !password.isString())
+                return false;
+            record.credentials.append({login.toString(), password.toString()});
+        }
         return true;
     }
     return false;
@@ -90,12 +121,6 @@ QString maskedValue(const QString &value, Mask mask)
         if (compact.size() > 4)
             return QStringLiteral("•••• ") + compact.right(4);
     }
-    if (mask == Mask::Login)
-    {
-        const auto at = value.lastIndexOf(u'@');
-        if (at > 0 && at < value.size() - 1)
-            return (at > 2 ? value.left(2) : QString{}) + QStringLiteral("•••") + value.mid(at);
-    }
     return QStringLiteral("••••••••");
 }
 
@@ -105,10 +130,11 @@ Vault::Vault(QString filePath) : path(std::move(filePath))
 
 Vault::~Vault() = default;
 
-bool Vault::open(QString &error)
+bool Vault::open(QString &error, bool emptyOnly)
 {
+    error.clear();
     if (sessionLock)
-        return true;
+        return !emptyOnly || items.isEmpty();
     if (path.isEmpty() || !QDir().mkpath(QFileInfo(path).absolutePath()))
     {
         error = "无法创建备忘录存储目录，请检查当前 Windows 用户的目录权限。";
@@ -132,6 +158,9 @@ bool Vault::open(QString &error)
         error = "无法读取备忘录文件，请检查文件权限和完整性。";
         return false;
     }
+    // An empty store has a small envelope. Larger stores can wait until verification.
+    if (emptyOnly && file.size() > 1024)
+        return false;
     auto encrypted = file.read(maxFileSize + 1);
     if (file.error() != QFileDevice::NoError || encrypted.isEmpty() || encrypted.size() > maxFileSize)
     {
@@ -150,17 +179,21 @@ bool Vault::open(QString &error)
     });
     const auto view = QByteArray::fromRawData(reinterpret_cast<char *>(plaintext.pbData), plaintext.cbData);
     const auto root = QJsonDocument::fromJson(view).object();
-    if (root.value("version").toInt() != vaultVersion || !root.value("records").isArray())
+    const int version = root.value("version").toInt();
+    if ((version != 1 && version != vaultVersion) || !root.value("records").isArray())
     {
         error = "备忘录格式无法识别，请使用兼容版本打开原文件。";
         return false;
     }
+    const auto entries = root.value("records").toArray();
+    if (emptyOnly && !entries.isEmpty())
+        return false;
     QSet<QUuid> ids;
     QList<Record> loaded;
-    for (const auto &value : root.value("records").toArray())
+    for (const auto &value : entries)
     {
         Record entry;
-        if (!deserialize(value, entry) || ids.contains(entry.id))
+        if (!deserialize(value, version, entry) || ids.contains(entry.id))
         {
             error = "备忘录中有无法读取的记录，原文件已保留。";
             return false;
@@ -231,7 +264,7 @@ bool Vault::commit(QList<Record> replacement, QString &error)
         return false;
     }
     DATA_BLOB input{DWORD(plaintext.size()), reinterpret_cast<BYTE *>(plaintext.data())}, encrypted{};
-    if (!CryptProtectData(&input, L"Jian Assistant Memo v1", nullptr, nullptr, nullptr,
+    if (!CryptProtectData(&input, L"Jian Assistant Memo v2", nullptr, nullptr, nullptr,
                           CRYPTPROTECT_UI_FORBIDDEN, &encrypted))
     {
         error = "Windows 无法加密备忘录，请重试。";

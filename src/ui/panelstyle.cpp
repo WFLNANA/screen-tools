@@ -716,6 +716,14 @@ QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage
             p.drawLine(28, 27, 36, 27);
         }
     }
+    else if (g == Glyph::Delete)
+    {
+        p.drawLine(10, 13, 38, 13);
+        p.drawPolyline(QPolygonF{{18, 13}, {19, 9}, {29, 9}, {30, 13}});
+        p.drawPolyline(QPolygonF{{14, 17}, {16, 39}, {32, 39}, {34, 17}});
+        p.drawLine(21, 20, 21, 34);
+        p.drawLine(27, 20, 27, 34);
+    }
     else if (g == Glyph::Copy)
     {
         p.drawRoundedRect(QRectF(17, 17, 23, 23), 3, 3);
@@ -1288,6 +1296,12 @@ class Switch final : public QCheckBox
         p.drawRoundedRect(QRectF(2, 2, 40, 20), 10, 10);
         p.setBrush(t.switchKnob);
         p.drawEllipse(QPointF(12 + 20 * level, 12), 7, 7);
+        if (property("deskFocusRing").toBool() && hasFocus())
+        {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(t.link, 1.4));
+            p.drawRoundedRect(QRectF(0.8, 0.8, 42.4, 22.4), 11, 11);
+        }
     }
 };
 QCheckBox *toggle(const QString &name)
@@ -1554,8 +1568,8 @@ class RoundedSurface final : public QObject
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         const ThemeTokens &t = tokens();
         const bool panel = w->objectName() == "panel";
-        const bool control = w->objectName() == "choicePopup" || w->objectName() == "timePopup" ||
-                             w->objectName() == "updatePopup";
+        const bool opaquePanel = panel && w->property("deskOpaquePanel").toBool();
+        const bool control = w->objectName() == "choicePopup" || w->objectName() == "timePopup";
         const int margin = panel ? panelShadowMargin : (menu || control) ? 8 : 0;
         const QRectF box = QRectF(w->rect()).adjusted(margin, margin, -margin, -margin);
         const int shapeRadius = panel ? t.radiusPanel : radius;
@@ -1568,7 +1582,8 @@ class RoundedSurface final : public QObject
         if (panel)
         {
             const QVariant frameOpacity = qApp->property("deskThemeOpacity");
-            p.setOpacity(frameOpacity.isValid() ? frameOpacity.toInt() / 100. : t.frameAlpha);
+            if (!opaquePanel)
+                p.setOpacity(frameOpacity.isValid() ? frameOpacity.toInt() / 100. : t.frameAlpha);
             p.setPen(t.frameRim);
             p.setBrush(surface);
             p.drawRoundedRect(box, shapeRadius, shapeRadius);
@@ -1582,7 +1597,7 @@ class RoundedSurface final : public QObject
         {
             // Replace the inner fill so the frame does not show through it.
             // Keep a nearly clear hit surface for dragging and resizing on Windows.
-            const qreal opacity = qMax(1. / 255., backgroundOpacity());
+            const qreal opacity = opaquePanel ? 1. : qMax(1. / 255., backgroundOpacity());
             surface.setColorAt(0, withOpacity(t.frameTop, opacity));
             surface.setColorAt(1, withOpacity(t.frameBottom, opacity));
             p.setCompositionMode(QPainter::CompositionMode_Source);
@@ -1748,13 +1763,18 @@ QFrame#recordStatusInset,QFrame#alarmQueue{background:{{cardInset}};border:0;bor
 QWidget[deskWorkspace="true"] QPushButton:focus{border:1px solid {{link}};}
 QLabel#muted,QLabel#pathLabel{font-size:13px;color:{{placeholder}};}
 QListWidget#memoRecords{border:0;background:transparent;outline:0;}
-QFrame#memoFields{background:{{workspaceInset}};border:1px solid {{divider}};border-radius:{{rControl}};}
-QPushButton#memoFilter,QPushButton#memoIconButton{background:transparent;padding:5px 8px;border:1px solid transparent;}
+QFrame#memoFields,QFrame#memoCredentialEntry{background:{{workspaceInset}};border:1px solid {{divider}};border-radius:{{rControl}};}
+QPushButton#memoRemoveCredential{padding:2px 8px;min-height:22px;}
+QPushButton#memoFilter,QPushButton#memoIconButton,QPushButton#memoDeleteSelected{background:transparent;padding:5px 8px;border:1px solid transparent;}
 QPushButton#memoFilter:checked{background:{{accentChip}};color:{{link}};}
-QPushButton#memoFilter:hover,QPushButton#memoIconButton:hover{background:{{controlHover}};}
-QPushButton#memoFilter:focus,QPushButton#memoIconButton:focus{border-color:{{link}};}
+QPushButton#memoFilter:hover,QPushButton#memoIconButton:hover,QPushButton#memoDeleteSelected:hover{background:{{controlHover}};}
+QPushButton#memoFilter:focus,QPushButton#memoIconButton:focus,QPushButton#memoDeleteSelected:focus{border-color:{{link}};}
+QDialog[memoRole="memoEditor"] QLineEdit,QDialog[memoRole="memoEditor"] QPlainTextEdit{
+    background:palette(base);border-color:{{divider}};
+}
+QDialog[memoRole="memoEditor"] QLineEdit:focus,QDialog[memoRole="memoEditor"] QPlainTextEdit:focus{border-color:{{link}};}
 QLabel#memoStatus{color:{{link}};font-size:13px;}
-QLabel#memoError{color:{{dangerInk}};font-size:13px;}
+QLabel#memoError,QLabel#memoTitleError{color:{{dangerInk}};font-size:13px;}
 QLabel#memoDetailTitle{font-size:17px;font-weight:650;}
 QFrame#pinnedWindowRow{background:transparent;border:0;}
 QToolButton#unpinWindow{background:transparent;border:1px solid transparent;border-radius:6px;padding:0;}
@@ -1804,8 +1824,7 @@ QPushButton[destructive="true"]{color:{{dangerInk}};}
 QToolButton{background:transparent;border-radius:7px;}
 QToolButton#pluginIcon{border-radius:12px;}
 QToolButton#pluginIcon:hover,QToolButton#pluginIcon:pressed,
-QPushButton#pluginDetail:enabled:hover,QPushButton#pluginDetail:enabled:pressed,
-QPushButton#updateBanner:hover,QPushButton#updateBanner:pressed{background:{{controlHover}};}
+QPushButton#pluginDetail:enabled:hover,QPushButton#pluginDetail:enabled:pressed{background:{{controlHover}};}
 QLineEdit#pluginSearch,QPushButton#pluginReload{padding:6px 12px;min-height:26px;max-height:26px;}
 QPushButton#pluginCardTarget{background:transparent;border:0;border-radius:{{rCard}};padding:0;}
 QPushButton#pluginCardTarget:focus{background:{{cardFocus}};}
@@ -1815,9 +1834,8 @@ QPushButton#pluginDetail:enabled{color:{{link}};}
 QFrame#pluginDrawer{background:{{window}};border:0;border-radius:{{rCard}};}
 QFrame#pluginDrawer QPushButton{min-height:28px;}
 QPushButton#pluginDrawerScrim,QPushButton#pluginDrawerScrim:hover,QPushButton#pluginDrawerScrim:pressed{background:{{scrim}};border:0;border-radius:12px;}
-QFrame#updateStatusPanel,QPushButton#updateBanner{background:{{control}};border:0;border-radius:{{rControl}};}
-QLabel#updateStatus,QLabel#updatePercent,QLabel#updateBannerText{font-size:14px;color:{{text}};}
-QLabel#updateBannerAction{font-size:14px;font-weight:600;color:{{link}};}
+QFrame#updateStatusPanel{background:{{control}};border:0;border-radius:{{rControl}};}
+QLabel#updateStatus,QLabel#updatePercent{font-size:14px;color:{{text}};}
 QLabel#updateWarning{background:{{warnSurface}};color:{{warnInk}};border:1px solid {{warnBorder}};border-radius:{{rControl}};padding:8px 12px;font-size:13px;}
 QFrame#workspaceDivider,QFrame#updateDivider,QFrame#pluginDivider,QFrame#deskToolBarDivider{background:{{divider}};border:0;}
 QPushButton[updateAction="true"]{min-height:30px;}
@@ -1839,6 +1857,11 @@ QPushButton#workspaceAction QLabel#keycap{background:{{workspaceInset}};border:0
 QToolButton#folderShortcut,QToolButton#lockWindow,QToolButton#windowControl,QToolButton#closeWindow{border-radius:6px;}
 QToolButton#folderShortcut:pressed,QToolButton#lockWindow:pressed,QToolButton#windowControl:pressed{background:{{controlPressed}};}
 QToolButton#closeWindow:pressed{background:{{closePressed}};}
+QToolButton#updateShortcut{background:{{control}};color:{{link}};border:1px solid transparent;border-radius:6px;padding:0 7px;font-size:13px;}
+QToolButton#updateShortcut:enabled:hover{background:{{controlHover}};}
+QToolButton#updateShortcut:enabled:pressed{background:{{controlPressed}};}
+QToolButton#updateShortcut:focus{border-color:{{link}};}
+QToolButton#updateShortcut:disabled{color:{{text}};}
 QToolButton#level{color:{{placeholder}};background:{{control}};border-radius:7px;padding:4px 0;font-size:12px;}
 QToolButton#level:checked{background:{{controlHover}};color:{{link}};font-weight:700;}
 QScrollArea{border:0;background:transparent;}

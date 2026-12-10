@@ -8,20 +8,18 @@
 class QProcess;
 class PluginIconTile;
 class ScreenshotOcrDialog;
-class UpdatePopup;
 class ReleasePage final : public QWidget
 {
   public:
-    ReleasePage(QSettings &settings, std::function<bool()> restart,
-                std::function<void(const QString &)> notify, QWidget *parent = nullptr);
+    ReleasePage(QSettings &settings, std::function<QString()> restart,
+                std::function<void(const QString &, bool warning)> notify, QWidget *parent = nullptr);
     ~ReleasePage() override;
     void activate();
     bool screenshotOcrAvailable() const { return ocrInstalled; }
     void extractScreenshotText(QImage image, QWidget &owner);
     bool hasOpenPlugins() const { return !openProcesses.isEmpty(); }
     bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess && !catalogLoading && activePlugin.isEmpty(); }
-    void addUpdateSettings(QVBoxLayout *layout, std::function<void(const QString &, bool ready)> availabilityChanged);
-    void reviewUpdate(QWidget &anchor);
+    void addUpdateSettings(QVBoxLayout *layout, QToolButton &button);
     static void acknowledgeStartup();
     static bool restartForUpdate();
 
@@ -58,8 +56,8 @@ class ReleasePage final : public QWidget
         QWidget *notesSection, *progressRow, *spinner;
         QPushButton *check, *apply;
         QProgressBar *progress;
-        QScrollArea *notesScroll = nullptr;
     };
+    enum class UpdateOperation { Idle, Checking, Downloading, ConfirmingRestart };
     QProcess *run(const QStringList &args, Completion done, Progress progress = {});
     void readInstalledScreenshotOcr();
     void refresh();
@@ -81,11 +79,13 @@ class ReleasePage final : public QWidget
     void pluginAction(const QString &command, const QString &id, const QStringList &extra = {});
     void openPlugin(const QString &id, const QJsonObject &response);
     void verifyScreenshotOcr(ScreenshotOcrDialog *dialog);
-    QFrame *makeUpdateCard(UpdateView &view, bool details);
-    void checkUpdate(bool automatic = false);
+    QFrame *makeUpdateCard();
+    void checkStartupUpdate();
+    void checkUpdate(bool automatic = false, bool resumeAction = false);
     void showUpdate(const QJsonObject &response);
-    void updateAction(QWidget *owner);
-    void setUpdateBusy(bool busy);
+    void updateAction();
+    void setUpdateOperation(UpdateOperation operation);
+    void refreshUpdateButton();
     void setUpdateStatus(const QString &text);
     void message(QLabel *target, const QString &text);
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -93,8 +93,8 @@ class ReleasePage final : public QWidget
     void resizeEvent(QResizeEvent *event) override;
 
     QSettings &settings;
-    std::function<bool()> restart;
-    std::function<void(const QString &)> notify;
+    std::function<QString()> restart;
+    std::function<void(const QString &, bool warning)> notify;
     QWidget *catalogView = nullptr;
     QWidget *drawerLayer = nullptr;
     QFrame *drawer = nullptr;
@@ -123,8 +123,12 @@ class ReleasePage final : public QWidget
     quint64 pluginRevision = 0;
     int pluginColumns = 0;
     QPushButton *reload = nullptr;
-    UpdateView settingsUpdate{}, detailUpdate{};
-    UpdatePopup *updatePopup = nullptr;
+    UpdateView settingsUpdate{};
+    QToolButton *updateButton = nullptr;
+    UpdateOperation updateOperation = UpdateOperation::Idle;
+    QString updateVersion;
+    bool updateReady = false;
+    int updatePercent = -1;
     QPointer<QProcess> pluginProcess;
     QString activePlugin;
     QHash<QString, Activity> activityByPlugin;
@@ -132,5 +136,4 @@ class ReleasePage final : public QWidget
     QHash<QString, QProcess *> openProcesses;
     QJsonArray plugins;
     QJsonObject pendingUpdate;
-    std::function<void(const QString &, bool ready)> updateAvailabilityChanged;
 };

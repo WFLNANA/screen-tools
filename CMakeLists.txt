@@ -62,6 +62,9 @@ if(DESK_TESTS)
     add_executable(HealthRestartTests tests/health_restart.cpp ${DESK_PANEL_SOURCES})
     target_link_libraries(HealthRestartTests PRIVATE ${DESK_PANEL_LIBRARIES})
 
+    add_executable(UpdateFlowTests tests/update_flow.cpp ${DESK_PANEL_SOURCES})
+    target_link_libraries(UpdateFlowTests PRIVATE ${DESK_PANEL_LIBRARIES})
+
     add_executable(PluginThemeTests tests/plugin_theme.cpp)
     target_link_libraries(PluginThemeTests PRIVATE desk_plugins desk_ui)
 

@@ -58,7 +58,7 @@ int main(int argc, char **argv)
     QTemporaryDir files;
     check(files.isValid(), "temporary plugin settings");
     QSettings cfg(files.filePath("plugin.ini"), QSettings::IniFormat);
-    ReleasePage page(cfg, [] { return false; }, [](const QString &) {});
+    ReleasePage page(cfg, [] { return QString{}; }, [](const QString &, bool) {});
     using PanelStyle::Theme;
     auto applyTheme = [&](Theme theme, bool dark = false) {
         PanelStyle::setTheme(dark, theme);

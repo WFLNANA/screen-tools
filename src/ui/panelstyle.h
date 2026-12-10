@@ -101,6 +101,7 @@ enum class Glyph
     BankCard,
     MemberCard,
     Copy,
+    Delete,
     Add,
     EyeOff
 };

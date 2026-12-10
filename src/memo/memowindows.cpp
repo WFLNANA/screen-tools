@@ -102,31 +102,49 @@ Verification verifyWindowsPassword(WId owner)
     const auto leaveApartment = qScopeGuard([] { CoUninitialize(); });
     CREDUI_INFOW info{sizeof(CREDUI_INFOW), reinterpret_cast<HWND>(owner),
                      L"请输入当前已登录 Windows 账户的密码。", L"解锁简助手备忘录", nullptr};
-    std::array<wchar_t, CREDUI_MAX_USERNAME_LENGTH + 1> user{};
-    std::array<wchar_t, CREDUI_MAX_PASSWORD_LENGTH + 1> password{};
-    const auto erasePassword = qScopeGuard([&] { SecureZeroMemory(password.data(), sizeof password); });
-    ULONG accountSize = ULONG(user.size());
-    if (!GetUserNameExW(NameSamCompatible, user.data(), &accountSize))
-        user.fill(L'\0');
-    const DWORD result = CredUIPromptForCredentialsW(&info, L"DeskTools.ScreenDesk.MemoUnlock", nullptr, 0,
-        user.data(), ULONG(user.size()), password.data(), ULONG(password.size()), nullptr,
-        CREDUI_FLAGS_GENERIC_CREDENTIALS | CREDUI_FLAGS_ALWAYS_SHOW_UI | CREDUI_FLAGS_DO_NOT_PERSIST);
+    ULONG package = 0;
+    void *credentials = nullptr;
+    ULONG credentialBytes = 0;
+    std::array<wchar_t, CREDUI_MAX_USERNAME_LENGTH + 1> account{};
+    ULONG accountSize = ULONG(account.size());
+    std::array<BYTE, 4096> input{};
+    DWORD inputSize = DWORD(input.size());
+    wchar_t emptyPassword[] = L"";
+    if (!GetUserNameExW(NameSamCompatible, account.data(), &accountSize) ||
+        !CredPackAuthenticationBufferW(0, account.data(), emptyPassword, input.data(), &inputSize))
+        inputSize = 0;
+    const DWORD result = CredUIPromptForWindowsCredentialsW(&info, 0, &package,
+        inputSize ? input.data() : nullptr, inputSize, &credentials, &credentialBytes, nullptr, CREDUIWIN_GENERIC);
+    const auto freeCredentials = qScopeGuard([&] {
+        if (credentials)
+        {
+            SecureZeroMemory(credentials, credentialBytes);
+            CoTaskMemFree(credentials);
+        }
+    });
     if (result == ERROR_CANCELLED)
         return Verification::Cancelled;
-    if (result != ERROR_SUCCESS)
+    if (result != ERROR_SUCCESS || !credentials)
         return Verification::Unavailable;
-    if (!user.front() || !password.front())
+
+    std::array<wchar_t, CREDUI_MAX_USERNAME_LENGTH + 1> user{}, domain{};
+    std::array<wchar_t, CREDUI_MAX_PASSWORD_LENGTH + 1> password{};
+    const auto erasePassword = qScopeGuard([&] { SecureZeroMemory(password.data(), sizeof password); });
+    DWORD userSize = DWORD(user.size()), domainSize = DWORD(domain.size()), passwordSize = DWORD(password.size());
+    if (!CredUnPackAuthenticationBufferW(0, credentials, credentialBytes,
+            user.data(), &userSize, domain.data(), &domainSize, password.data(), &passwordSize) ||
+        !user.front() || !password.front())
         return Verification::Rejected;
 
     wchar_t *username = user.data();
-    const wchar_t *authority = L".";
+    const wchar_t *authority = domain.front() ? domain.data() : L".";
     if (auto *separator = std::wcschr(username, L'\\'))
     {
         *separator = L'\0';
         authority = username;
         username = separator + 1;
     }
-    else if (std::wcschr(username, L'@'))
+    else if (std::wcschr(username, L'@') && !domain.front())
         authority = nullptr;
 
     HANDLE token = nullptr;

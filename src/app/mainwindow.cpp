@@ -507,7 +507,7 @@ class Panel final : public QWidget
     }
     void startRecording(const RecordingPlan &plan)
     {
-        memo->lock();
+        memo->setCaptureActive(true);
         activeRecordingDisplays = plan.fullScreenDisplays;
         QList<QRect> masks;
         if (!activeRecordingDisplays.isEmpty())
@@ -1187,6 +1187,17 @@ class Panel final : public QWidget
         auto *titleRow = static_cast<QHBoxLayout *>(titleBar->layout());
         titleRow->setContentsMargins(18, 0, 12, 0);
         titleRow->insertWidget(0, brand);
+        auto *updateButton = new QToolButton(titleBar);
+        updateButton->setObjectName("updateShortcut");
+        updateButton->setProperty("deskGlyph", int(Glyph::Refresh));
+        updateButton->setProperty("deskAllowTooltip", true);
+        updateButton->setIconSize({18, 18});
+        updateButton->setMinimumWidth(34);
+        updateButton->setFixedHeight(26);
+        updateButton->setFocusPolicy(Qt::StrongFocus);
+        updateButton->setCursor(Qt::PointingHandCursor);
+        updateButton->hide();
+        titleRow->insertWidget(2, updateButton);
         shell->addWidget(titleBar);
         notifications.attachTo(*titleBar);
 
@@ -1239,25 +1250,6 @@ class Panel final : public QWidget
         auto *root = new QVBoxLayout(body);
         root->setContentsMargins(0, 0, 0, 8);
         root->setSpacing(0);
-        auto *updateNotice = new QWidget;
-        auto *noticeInset = new QHBoxLayout(updateNotice);
-        noticeInset->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, 6);
-        auto *updateBanner = new QPushButton;
-        updateBanner->setObjectName("updateBanner");
-        updateBanner->setCursor(Qt::PointingHandCursor);
-        updateBanner->setMinimumHeight(42);
-        noticeInset->addWidget(updateBanner);
-        auto *updateRow = new QHBoxLayout(updateBanner);
-        updateRow->setContentsMargins(12, 4, 12, 4);
-        auto *updateMessage = text({}, "updateBannerText");
-        updateMessage->setTextFormat(Qt::PlainText);
-        updateRow->addWidget(updateMessage, 1);
-        auto *updateLink = text({}, "updateBannerAction");
-        for (auto *caption : {updateMessage, updateLink})
-            caption->setAttribute(Qt::WA_TransparentForMouseEvents);
-        updateRow->addWidget(updateLink);
-        root->addWidget(updateNotice);
-        updateNotice->hide();
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
         auto *screenshotPage = page("截图", true, false);
@@ -1585,45 +1577,35 @@ class Panel final : public QWidget
         healthLayout->addStretch();
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
-        releases = new ReleasePage(cfg, [this] {
+        releases = new ReleasePage(cfg, [this]() -> QString {
             if (rec.busy() || hud.preparing() || recordingPlan || selecting || timedScreenshot.busy() ||
-                !releases->canRestart() ||
-                !ReleasePage::restartForUpdate())
-                return false;
+                !releases->canRestart())
+                return "请完成当前截图、录制或关闭插件窗口后，再试一次。";
+            cfg.sync();
+            if (cfg.status() != QSettings::NoError)
+                return "无法保存当前配置。请确认设置存储可写，再重启安装。";
+            if (!ReleasePage::restartForUpdate())
+                return "无法启动更新助手，请重新打开简助手后重试。";
             quitting = true;
             memo->lock();
             qApp->quit();
-            return true;
-        }, [this](const QString &text) { tray.showMessage("简助手", text); }, tabs);
+            return {};
+        }, [this](const QString &text, bool warning) {
+            if (warning && isVisible())
+                say(text, Notification::Tone::Warning);
+            else
+                tray.showMessage("简助手", text);
+        }, tabs);
         tabs->addWidget(releases);
         auto *toolboxPage = page("工具箱", true, false);
         toolboxPage->addWidget(new WorkspaceBanner("工具箱", "窗口置顶、颜色拾取和闹钟", Glyph::Toolbox));
         toolbox = new Toolbox(toolboxPage, cfg, notifications, this,
                               [this](Toolbox::Tool tool) { runToolbox(tool); });
-        memo = new MemoPage(tabs);
+        memo = new MemoPage(cfg, tabs);
         tabs->addWidget(memo);
-        releases->addUpdateSettings(settingsLayout,
-            [this, updateNotice, updateBanner, updateMessage, updateLink](const QString &version, bool ready) {
-                updateNotice->setVisible(!version.isEmpty());
-                const QString message = version.isEmpty() ? QString{} :
-                    (ready ? QStringLiteral("简助手 %1 已下载") : QStringLiteral("简助手有可用版本 %1")).arg(version);
-                if (message == updateMessage->text())
-                    return;
-                const QString action = ready ? QStringLiteral("重启安装") : QStringLiteral("查看更新");
-                updateMessage->setText(message);
-                updateLink->setText(action);
-                updateBanner->setAccessibleName(message + "，" + action);
-                if (updateMessage->isVisible() && tabs->currentIndex() != Settings &&
-                    !QApplication::activePopupWidget() && !QApplication::activeModalWidget())
-                {
-                    QAccessibleEvent announcement(updateBanner, QAccessible::Alert);
-                    QAccessible::updateAccessibility(&announcement);
-                }
-            });
+        memo->addLockSettings(*settingsLayout);
+        releases->addUpdateSettings(settingsLayout, *updateButton);
         settingsLayout->addStretch();
-        connect(updateBanner, &QPushButton::clicked, releases, [this, updateBanner] {
-            releases->reviewUpdate(*updateBanner);
-        });
         systemInfo->sampleReady = [this](const SystemSample &sample) { taskbarMetrics.setSample(sample); };
         preferences->monitorChanged = [this, systemInfo](bool enabled, QList<TaskMetric> items, TaskbarRows rows,
                                                         TaskbarPosition position) {
@@ -1716,7 +1698,6 @@ class Panel final : public QWidget
         }
         if (tray.isSystemTrayAvailable())
         {
-            memo->lock();
             hide();
             e->ignore();
         }
@@ -1725,12 +1706,6 @@ class Panel final : public QWidget
             e->ignore();
             requestExit();
         }
-    }
-    void changeEvent(QEvent *event) override
-    {
-        if (event->type() == QEvent::WindowStateChange && isMinimized() && memo)
-            memo->lock();
-        QWidget::changeEvent(event);
     }
     bool nativeEvent(const QByteArray &kind, void *message, qintptr *result) override
     {
