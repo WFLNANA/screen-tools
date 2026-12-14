@@ -26,9 +26,8 @@ QVBoxLayout *section(QBoxLayout *parent, QString name)
 {
     auto *frame = PanelStyle::surfaceCard();
     auto *box = new QVBoxLayout(frame);
-    box->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
-                             PanelStyle::cardInset, PanelStyle::cardGap);
-    box->setSpacing(PanelStyle::controlGap);
+    box->setContentsMargins(20, 18, 20, 18);
+    box->setSpacing(12);
     auto *heading = new QLabel(name);
     heading->setObjectName("section");
     heading->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -91,7 +90,7 @@ class AppearanceOption final : public QRadioButton
         p.drawRoundedRect(QRectF(sidebar.left() + 4, sidebar.top() + 24, sidebar.width() - 8, 4), 2, 2);
 
         const QRectF header(sidebar.right() + 5, box.top() + 4, box.right() - sidebar.right() - 9, 23);
-        p.setBrush(t.bannerFrom);
+        p.setBrush(t.accentFrom);
         p.drawRoundedRect(header, 4, 4);
         if (t.bannerArtwork)
         {
@@ -106,10 +105,15 @@ class AppearanceOption final : public QRadioButton
                 p.setClipPath(clip);
                 p.drawPixmap(header, art, QRectF(art.rect()));
                 if (dark)
-                    p.fillRect(header, t.bannerMid);
+                    p.fillRect(header, QColor(12, 18, 50, 75));
                 p.restore();
             }
         }
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(t.accentInk, 1.5));
+        const auto center = header.center();
+        p.drawRoundedRect(QRectF(center.x() - 10, center.y() - 6, 20, 12), 2, 2);
+        p.setPen(Qt::NoPen);
         const qreal tileWidth = (header.width() - 4) / 2;
         p.setBrush(PanelStyle::cardFill(t, dark));
         for (int tile = 0; tile < 2; ++tile)
@@ -188,7 +192,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
       refreshBadges(std::move(keysChanged)), refreshSurfaces(surfacesChanged ? std::move(surfacesChanged) : refreshTheme),
       busy(std::move(recording)), notify(std::move(notification))
 {
-    auto *top = PanelStyle::adaptiveRow(*layout, 760);
+    auto *top = PanelStyle::adaptiveRow(*layout, 760, 16);
     auto *appearance = section(top, "外观与启动");
     appearance->addWidget(new QLabel("主题样式"));
     auto *styles = new QGridLayout;
@@ -357,7 +361,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
             updateTheme();
     });
     auto *secondary = new QVBoxLayout;
-    secondary->setSpacing(PanelStyle::cardGap);
+    secondary->setSpacing(16);
     top->addLayout(secondary, 1);
     top->setAlignment(appearance->parentWidget(), Qt::AlignTop);
     top->setStretch(0, 1);
@@ -373,6 +377,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         shortcutGrid->addWidget(new QLabel(label), i, 0);
         auto *edit = new QPushButton;
         editors[i] = edit;
+        edit->setObjectName("shortcutEditor");
         edit->setCheckable(true);
         edit->setCursor(Qt::PointingHandCursor);
         edit->setAccessibleName(label + "快捷键");
@@ -380,6 +385,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         edit->installEventFilter(this);
         shortcutGrid->addWidget(edit, i, 1);
         auto *clear = new QPushButton("×");
+        clear->setObjectName("clearShortcut");
         clear->setFixedWidth(32);
         clear->setAccessibleName("清除" + label + "快捷键");
         clear->setToolTip(clear->accessibleName());

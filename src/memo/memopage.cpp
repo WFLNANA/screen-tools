@@ -862,13 +862,8 @@ MemoPage::MemoPage(QString file, QSettings &preferences, Verifier authenticate, 
     viewport()->setAutoFillBackground(false);
     setWidget(body);
     auto *main = new QVBoxLayout(body);
-    main->setContentsMargins(16, 8, 16, 16);
-    main->setSpacing(12);
-    auto *heading = new QVBoxLayout;
-    heading->setSpacing(3);
-    heading->addWidget(label("备忘录", "pageTitle"));
-    heading->addWidget(label("管理常用的账号、证件与卡片", "muted"));
-    main->addLayout(heading);
+    main->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, PanelStyle::workspaceInset);
+    main->setSpacing(16);
 
     auto *locked = PanelStyle::workspaceSurface(*main, 1);
     lockedPane = locked->parentWidget();
@@ -898,7 +893,7 @@ MemoPage::MemoPage(QString file, QSettings &preferences, Verifier authenticate, 
     unlockedPane = new QWidget;
     auto *workspace = new QVBoxLayout(unlockedPane);
     workspace->setContentsMargins(0, 0, 0, 0);
-    workspace->setSpacing(10);
+    workspace->setSpacing(14);
     main->addWidget(unlockedPane, 1);
     auto *toolbar = PanelStyle::adaptiveRow(*workspace, 444, 8);
     search = new QLineEdit;
@@ -946,12 +941,12 @@ MemoPage::MemoPage(QString file, QSettings &preferences, Verifier authenticate, 
     });
 
     auto *columns = new QHBoxLayout;
-    columns->setSpacing(12);
+    columns->setSpacing(16);
     workspace->addLayout(columns, 1);
     auto *list = PanelStyle::workspaceSurface(*columns, 3);
     listCard = list->parentWidget();
     listCard->setMinimumWidth(180);
-    list->setContentsMargins(8, 8, 8, 8);
+    list->setContentsMargins(12, 14, 12, 14);
     list->setSpacing(5);
     auto *listHeader = new QHBoxLayout;
     count = label({}, "muted");
@@ -998,19 +993,29 @@ MemoPage::MemoPage(QString file, QSettings &preferences, Verifier authenticate, 
         if (removeFromMenu->data().toUuid() == selected)
             deleteRecord(records);
     });
-    empty = label({}, "muted");
+    emptyPane = new QWidget;
+    list->addWidget(emptyPane, 1);
+    auto *welcome = new QVBoxLayout(emptyPane);
+    welcome->setSpacing(14);
+    welcome->addStretch();
+    auto *badge = label({});
+    badge->setProperty("memoBadge", int(Glyph::Memo));
+    badge->setPixmap(PanelStyle::icon(Glyph::Memo, true).pixmap({56, 56}));
+    welcome->addWidget(badge, 0, Qt::AlignHCenter);
+    empty = label({}, "cardName");
     empty->setAlignment(Qt::AlignCenter);
-    list->addWidget(empty, 1);
+    welcome->addWidget(empty);
     clearSearch = new QPushButton("清除搜索");
-    addEmpty = new QPushButton("新建记录");
-    list->addWidget(clearSearch, 0, Qt::AlignHCenter);
-    list->addWidget(addEmpty, 0, Qt::AlignHCenter);
+    addEmpty = action("新建记录", Glyph::Add, true);
+    welcome->addWidget(clearSearch, 0, Qt::AlignHCenter);
+    welcome->addWidget(addEmpty, 0, Qt::AlignHCenter);
+    welcome->addStretch();
     connect(clearSearch, &QPushButton::clicked, this, [this] { search->clear(); search->setFocus(); });
     connect(addEmpty, &QPushButton::clicked, this, [this] { editRecord(true); });
 
     auto *detail = PanelStyle::workspaceSurface(*columns, 7);
     detailCard = detail->parentWidget();
-    detail->setContentsMargins(14, 12, 14, 10);
+    detail->setContentsMargins(20, 18, 20, 16);
     detail->setSpacing(8);
     back = action("返回列表", Glyph::Previous);
     detail->addWidget(back, 0, Qt::AlignLeft);
@@ -1606,7 +1611,7 @@ void MemoPage::populateList()
     const bool hasRecords = records->count() > 0;
     records->setVisible(hasRecords);
     deleteSelected->setVisible(hasRecords);
-    empty->setVisible(!hasRecords);
+    emptyPane->setVisible(!hasRecords);
     empty->setText(!query.isEmpty() ? "没有匹配的记录" :
         vault.records().isEmpty() ? "还没有记录" : "这一分类还没有记录");
     clearSearch->setVisible(!hasRecords && !query.isEmpty());
@@ -1618,7 +1623,7 @@ void MemoPage::updateLayoutMode()
 {
     if (!back)
         return;
-    narrow = viewport()->width() < 565;
+    narrow = viewport()->width() < 610;
     const bool details = !selected.isNull();
     listCard->setVisible(!narrow || !showingDetails || !details);
     detailCard->setVisible(details && (!narrow || showingDetails));

@@ -90,9 +90,8 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *body = new QWidget;
     auto *layout = new QVBoxLayout(body);
-    layout->setContentsMargins(PanelStyle::workspaceInset, PanelStyle::controlGap, PanelStyle::workspaceInset, PanelStyle::cardInset);
-    layout->setSpacing(PanelStyle::cardGap);
-    layout->addWidget(label("系统信息", "pageTitle"));
+    layout->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, PanelStyle::workspaceInset);
+    layout->setSpacing(16);
     auto *header = new QHBoxLayout;
     header->addWidget(label("每秒更新", "muted"));
     auto *overview = cardContent(layout, "设备状态", PanelStyle::Glyph::Device, header);
@@ -118,7 +117,7 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     overview->addLayout(metrics);
 
     lower = new QHBoxLayout;
-    lower->setSpacing(14);
+    lower->setSpacing(16);
     auto *history = cardContent(lower, "资源趋势", PanelStyle::Glyph::Activity);
     for (Signal s : {Signal::Memory, Signal::Cpu, Signal::Gpu})
     {
@@ -265,7 +264,7 @@ void SystemInfoPage::arrangeCards()
 {
     const int width = viewport()->width();
     lower->setDirection(width < 620 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    metrics->setDirection(width < 480 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    metrics->setDirection(width < 660 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
 }
 
 void SystemInfoPage::setSamplingEnabled(bool enabled)

@@ -266,7 +266,7 @@ class PluginIconTile final : public QWidget
 
 namespace
 {
-constexpr int pluginItemMinimumWidth = 196;
+constexpr int pluginItemMinimumWidth = 224;
 constexpr int pluginGridSpacing = 16;
 constexpr int updateCardInset = 18;
 
@@ -463,14 +463,13 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<QString()> restart,
     catalogView = new QWidget;
     root->addWidget(catalogView);
     auto *layout = new QVBoxLayout(catalogView);
-    layout->setContentsMargins(PanelStyle::workspaceInset - shadow.left(), 8, PanelStyle::workspaceInset - shadow.right(), 14 - shadow.bottom());
+    layout->setContentsMargins(PanelStyle::workspaceInset - shadow.left(), 0, PanelStyle::workspaceInset - shadow.right(), PanelStyle::workspaceInset - shadow.bottom());
     layout->setSpacing(12);
     auto *controls = new QVBoxLayout;
     controls->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
     controls->setSpacing(10);
     layout->addLayout(controls);
 
-    controls->addWidget(label("插件中心", "pageTitle"));
 
     auto *toolbar = new QHBoxLayout;
     toolbar->setSpacing(8);
@@ -520,7 +519,7 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<QString()> restart,
         heading->setContentsMargins(shadow.left(), 0, shadow.right(), 0);
         heading->setSpacing(12);
         heading->addWidget(label(title, "section"));
-        heading->addWidget(pluginDivider(), 1);
+        heading->addStretch();
         layout->addLayout(heading);
         section.cards = new QWidget;
         section.cards->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -891,7 +890,7 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     item->setParent(parent);
     item->setObjectName("pluginItem");
     item->setMinimumWidth(pluginItemMinimumWidth);
-    item->setFixedHeight(80);
+    item->setFixedHeight(94);
     auto *layers = new QGridLayout(item);
     layers->setContentsMargins(0, 0, 0, 0);
     ItemControls controls;
@@ -905,12 +904,12 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     layers->addWidget(controls.primary, 0, 0);
 
     auto *content = new QHBoxLayout;
-    content->setContentsMargins(10, 8, 12, 8);
+    content->setContentsMargins(14, 10, 14, 10);
     content->setSpacing(8);
     controls.icon = new PluginIconTile(plugin, installed, hasUpdate);
     content->addWidget(controls.icon, 0, Qt::AlignVCenter);
     auto *identity = new QVBoxLayout;
-    identity->setSpacing(2);
+    identity->setSpacing(5);
     identity->setAlignment(Qt::AlignVCenter);
     identity->addWidget(new PluginTitleLabel(name));
     const QString displayVersion = installed ? plugin.value("installed").toString() : version;

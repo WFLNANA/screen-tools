@@ -27,9 +27,8 @@ class PluginPanel final : public QWidget
     std::function<void(const QList<QUrl> &)> acceptFiles;
     bool writingFiles = false;
     QVBoxLayout *content;
-    const Glyph glyph;
 
-    PluginPanel(const QString &title, Glyph glyph) : glyph(glyph)
+    PluginPanel(const QString &title, Glyph glyph)
     {
         setWindowTitle(title);
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinimizeButtonHint);
@@ -37,15 +36,28 @@ class PluginPanel final : public QWidget
         setStyleSheet(PanelStyle::stylesheet());
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(720, 420);
-        resize(816, 532);
+        resize(868, 576);
 
         auto *shell = new QVBoxLayout(this);
         constexpr int shadow = PanelStyle::panelShadowMargin;
         shell->setContentsMargins(shadow, shadow, shadow, shadow);
         shell->setSpacing(0);
-        shell->addWidget(new PanelStyle::TitleBar);
+        auto *bar = new PanelStyle::TitleBar;
+        bar->setFixedHeight(68);
+        auto *header = static_cast<QHBoxLayout *>(bar->layout());
+        header->setContentsMargins(22, 0, 16, 0);
+        auto *mark = new QLabel;
+        mark->setPixmap(PanelStyle::icon(glyph, true).pixmap(QSize(30, 30), devicePixelRatioF()));
+        auto *heading = new QLabel(title);
+        heading->setObjectName("pluginHeading");
+        for (auto *part : {mark, heading})
+            part->setAttribute(Qt::WA_TransparentForMouseEvents);
+        header->insertWidget(0, mark);
+        header->insertSpacing(1, 10);
+        header->insertWidget(2, heading);
+        shell->addWidget(bar);
         content = new QVBoxLayout;
-        content->setContentsMargins(20, 0, 20, 4);
+        content->setContentsMargins(22, 0, 22, 20);
         content->setSpacing(12);
         shell->addLayout(content, 1);
         PanelStyle::enablePanelResize(*this);
@@ -93,23 +105,13 @@ class PluginSettingsDialog final : public QDialog
     }
 };
 
-QHBoxLayout *toolbar(PluginPanel &panel, bool showTitle = false)
+QHBoxLayout *toolbar(PluginPanel &panel)
 {
     auto *card = PanelStyle::surfaceCard();
     panel.content->addWidget(card);
     auto *row = new QHBoxLayout(card);
-    row->setContentsMargins(12, 9, 12, 9);
+    row->setContentsMargins(16, 12, 16, 12);
     row->setSpacing(8);
-    if (showTitle)
-    {
-        auto *icon = new QLabel;
-        icon->setPixmap(PanelStyle::icon(panel.glyph, true).pixmap(QSize(22, 22), panel.devicePixelRatioF()));
-        row->addWidget(icon);
-        auto *title = new QLabel(panel.windowTitle());
-        title->setObjectName("section");
-        row->addWidget(title);
-        row->addSpacing(8);
-    }
     return row;
 }
 
@@ -148,7 +150,7 @@ Results results(PluginPanel &panel, const QStringList &columns, const QString &e
     auto *card = PanelStyle::surfaceCard();
     panel.content->addWidget(card, 1);
     auto *content = new QVBoxLayout(card);
-    content->setContentsMargins(12, 9, 12, 9);
+    content->setContentsMargins(16, 12, 16, 12);
     content->setSpacing(5);
     auto *table = new QTableWidget(0, columns.size());
     table->setObjectName("pluginResults");
@@ -160,6 +162,8 @@ Results results(PluginPanel &panel, const QStringList &columns, const QString &e
     if (columns.size() == 3)
         table->setColumnWidth(1, 216);
     table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(36);
+    table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -398,7 +402,7 @@ FileIndex buildIndex(const QStringList &roots, const QStringList &excludedDirect
 int fileSearch(const QString &dataDir)
 {
     PluginPanel panel("文件快速搜索", Glyph::Search);
-    auto *controls = toolbar(panel, true);
+    auto *controls = toolbar(panel);
     auto *keyword = new QLineEdit;
     keyword->setProperty("searchField", true);
     keyword->setAccessibleName("搜索文件名");
@@ -603,7 +607,7 @@ bool validWindowsName(const QString &name)
 int batchRename()
 {
     PluginPanel panel("批量重命名", Glyph::Rename);
-    auto *actions = toolbar(panel, true);
+    auto *actions = toolbar(panel);
     auto *add = button(actions, "添加文件");
     auto *chooseFolder = button(actions, "选择目录");
     auto *clear = button(actions, "清空");

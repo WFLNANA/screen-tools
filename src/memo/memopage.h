@@ -86,6 +86,7 @@ class MemoPage final : public QScrollArea
     QWidget *lockedPane = nullptr, *unlockedPane = nullptr;
     QWidget *listCard = nullptr, *detailCard = nullptr;
     QLabel *lockedTitle = nullptr, *lockedDescription = nullptr, *lockedStatus = nullptr;
+    QWidget *emptyPane = nullptr;
     QLabel *count = nullptr, *empty = nullptr, *privacy = nullptr, *feedback = nullptr, *accessStatus = nullptr;
     QPushButton *unlock = nullptr, *lockButton = nullptr, *back = nullptr, *add = nullptr;
     QPointer<QDialog> authDialog, passwordDialog;

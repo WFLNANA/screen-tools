@@ -8,12 +8,12 @@ using System.Windows.Forms;
 internal static class PluginWindow
 {
     private static bool dark;
-    private static Color Background => dark ? Color.FromArgb(22, 28, 38) : Color.FromArgb(243, 245, 248);
-    private static Color Surface => dark ? Color.FromArgb(35, 45, 60) : Color.White;
-    private static Color Ink => dark ? Color.FromArgb(244, 244, 244) : Color.FromArgb(23, 35, 56);
-    private static Color Muted => dark ? Color.FromArgb(180, 192, 209) : Color.FromArgb(86, 100, 122);
+    private static Color Background => dark ? Color.FromArgb(18, 23, 33) : Color.FromArgb(241, 244, 250);
+    private static Color Surface => dark ? Color.FromArgb(32, 40, 55) : Color.White;
+    private static Color Ink => dark ? Color.FromArgb(244, 244, 244) : Color.FromArgb(24, 35, 59);
+    private static Color Muted => dark ? Color.FromArgb(180, 192, 209) : Color.FromArgb(94, 110, 137);
     private static Color Border => dark ? Color.FromArgb(56, 70, 90) : Color.FromArgb(212, 223, 231);
-    private static Color Accent => dark ? Color.FromArgb(60, 104, 216) : Color.FromArgb(43, 86, 197);
+    private static Color Accent => dark ? Color.FromArgb(60, 104, 216) : Color.FromArgb(52, 95, 229);
     private static Color FocusColor => dark ? Color.FromArgb(148, 185, 255) : Color.FromArgb(72, 122, 193);
 
     internal static void Run(string id, string title, string[] args, Func<Form> create)
@@ -51,7 +51,7 @@ internal static class PluginWindow
     {
         return new Form
         {
-            Text = title, Font = new Font("Microsoft YaHei UI", 10), Size = new Size(780, 525),
+            Text = title, Font = new Font("Microsoft YaHei UI", 10), Size = new Size(868, 576),
             Icon = Icon.ExtractAssociatedIcon(typeof(PluginWindow).Assembly.Location),
             ShowIcon = false,
             SizeGripStyle = SizeGripStyle.Hide,
@@ -79,7 +79,7 @@ internal static class PluginWindow
             icon.Disposed += (sender, args) => image.Dispose();
             row.Controls.Add(icon);
         }
-        var font = new Font(form.Font.FontFamily, 13, FontStyle.Bold);
+        var font = new Font(form.Font.FontFamily, 15, FontStyle.Bold);
         var title = new Label { Text = form.Text, Font = font, AutoSize = true, Margin = new Padding(0, 11, 12, 0) };
         title.Disposed += (sender, args) => font.Dispose();
         row.Controls.Add(title);
@@ -201,10 +201,10 @@ internal static class PluginWindow
             var bounds = new Rectangle(1, 1, Width - 3, Height - 3);
             using (var shape = Rounded(bounds))
             using (var fill = new SolidBrush(face))
-            using (var edge = new Pen(Focused ? FocusColor : primary && Enabled ? Accent : Border, Focused ? 2 : 1))
+            using (var edge = new Pen(FocusColor, 2))
             {
                 e.Graphics.FillPath(fill, shape);
-                e.Graphics.DrawPath(edge, shape);
+                if (Focused) e.Graphics.DrawPath(edge, shape);
             }
             var text = Enabled ? primary ? Color.White : Ink : Muted;
             TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, text,
@@ -213,7 +213,7 @@ internal static class PluginWindow
 
         private static GraphicsPath Rounded(Rectangle bounds)
         {
-            const int size = 16;
+            const int size = 18;
             var path = new GraphicsPath();
             path.AddArc(bounds.Left, bounds.Top, size, size, 180, 90);
             path.AddArc(bounds.Right - size, bounds.Top, size, size, 270, 90);

@@ -13,7 +13,7 @@ struct ThemeTokens
     // Palette roles
     QColor window, base, alternateBase, midlight, text, placeholder, link, highlight, highlightedText;
     // Surfaces and separators
-    QColor surface, surfaceBorder, divider, scrollbar, sidebar, sidebarBorder, tintA, tintB;
+    QColor surface, surfaceBorder, divider, scrollbar, sidebar, tintA, tintB;
     // Controls
     QColor control, controlHover, controlPressed, controlDisabledInk;
     QColor keycapInk, keycapSurface, keycapBorder;
@@ -28,8 +28,6 @@ struct ThemeTokens
     double hoverAlphaButton = 0.13, hoverAlphaRow = 0.17, hoverAlphaMenu = 0.17;
     // Elevation
     int shadowAlpha = 8, shadowAlphaHover = 16;
-    // Theme banner
-    QColor bannerFrom, bannerMid, bannerTo, bannerMarkA, bannerMarkB;
     // Panel frame
     QColor frameTop, frameBottom, frameRim;
     double frameAlpha = 0.86;
@@ -41,9 +39,8 @@ struct ThemeTokens
     QColor hudDangerSurface, hudDangerInk, hudRing, hudBadge, hudBadgeInk;
     QColor selectionInk, selectionRecordingInk, selectionShadow, overlayEdge, overlayBorder;
     QColor overlayBadge, overlayBadgeInk, cursorShadow;
-    QColor meterInactive, meterActive;
     // Geometry shared by every theme
-    int radiusCard = 14, radiusControl = 8, radiusChip = 5, radiusNav = 8, radiusMenu = 10;
+    int radiusCard = 16, radiusControl = 9, radiusChip = 6, radiusNav = 11, radiusMenu = 10;
     int radiusPanel = 18, radiusPopup = 12;
     // Component behaviour shared by every theme
     bool pluginTileTint = true;
@@ -133,7 +130,7 @@ inline constexpr int controlGap = 8;
 inline constexpr int cardGap = 12;
 inline constexpr int cardInset = 16;
 inline constexpr int pageInset = 24;
-inline constexpr int workspaceInset = 16;
+inline constexpr int workspaceInset = 26;
 QBoxLayout *adaptiveRow(QVBoxLayout &parent, int horizontalWidth, int spacing = cardGap);
 QFrame *surfaceCard();
 QVBoxLayout *workspaceSurface(QBoxLayout &parent, int stretch = 0);

@@ -43,102 +43,6 @@ class HoverTipFilter final : public QObject
     }
 };
 
-class WorkspaceBanner final : public QWidget
-{
-    const Glyph glyph;
-
-  public:
-    WorkspaceBanner(const QString &title, const QString &caption, Glyph glyph) : glyph(glyph)
-    {
-        setObjectName("workspaceBanner");
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        auto *layout = new QVBoxLayout(this);
-        layout->setContentsMargins(20, 9, 20, 9);
-        layout->setSpacing(PanelStyle::textGap);
-        auto *heading = new QLabel(title);
-        heading->setObjectName("workspaceHeading");
-        auto *details = new QLabel(caption);
-        details->setObjectName("workspaceCaption");
-        layout->addStretch();
-        layout->addWidget(heading);
-        layout->addWidget(details);
-        layout->addStretch();
-        setMinimumHeight(76);
-    }
-
-    void paintBackdrop(QPainter &p)
-    {
-        const auto &t = PanelStyle::tokens();
-        const QRectF bounds(rect());
-        QPainterPath shape;
-        shape.addRoundedRect(bounds, t.radiusCard, t.radiusCard);
-        p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-        p.setClipPath(shape);
-        p.fillRect(bounds, t.bannerFrom);
-        if (t.bannerArtwork)
-        {
-            static const QPixmap landscape(":/themes/qinglan-banner.png");
-            static const QPixmap station(":/themes/jigui-banner.png");
-            const auto &art = PanelStyle::theme() == PanelStyle::Theme::Jigui ? station : landscape;
-            if (!art.isNull())
-            {
-                const qreal scale = qMax(bounds.width() / art.width(), bounds.height() / art.height());
-                const QSizeF size = art.size() * scale;
-                const QPointF origin(bounds.right() - size.width(), bounds.center().y() - size.height() / 2);
-                p.drawPixmap(QRectF(origin, size), art, QRectF(art.rect()));
-            }
-        }
-        QLinearGradient wash(bounds.topLeft(), bounds.topRight());
-        wash.setColorAt(0, t.bannerFrom);
-        wash.setColorAt(.42, t.bannerMid);
-        wash.setColorAt(1, t.bannerTo);
-        p.fillRect(bounds, wash);
-        if (!t.bannerArtwork)
-        {
-            const QColor ink = PanelStyle::theme() == PanelStyle::Theme::Classic ? t.bannerMarkB : t.link;
-            QColor tint = ink;
-            tint.setAlpha(PanelStyle::darkTheme() ? 90 : 72);
-            QLinearGradient accent(bounds.center(), bounds.topRight());
-            accent.setColorAt(0, Qt::transparent);
-            accent.setColorAt(1, tint);
-            p.fillRect(bounds, accent);
-
-            QColor outline = ink;
-            outline.setAlpha(112);
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(outline, 1));
-            const QRectF viewfinder(bounds.right() - 128, bounds.center().y() - 26, 96, 52);
-            p.drawRoundedRect(viewfinder.translated(12, -7), 7, 7);
-            p.drawRoundedRect(viewfinder, 7, 7);
-            const auto icon = PanelStyle::icon(glyph, false, ink);
-            icon.paint(&p, QRect(viewfinder.center().toPoint() - QPoint(22, 22), QSize(44, 44)));
-        }
-    }
-
-  protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        const qreal opacity = PanelStyle::backgroundOpacity();
-        if (opacity <= 0 || size().isEmpty())
-            return;
-        QPainter painter(this);
-        if (opacity >= 1.)
-        {
-            paintBackdrop(painter);
-            return;
-        }
-        QPixmap backdrop(size() * devicePixelRatioF());
-        backdrop.setDevicePixelRatio(devicePixelRatioF());
-        backdrop.fill(Qt::transparent);
-        {
-            QPainter layer(&backdrop);
-            paintBackdrop(layer);
-        }
-        painter.setOpacity(opacity);
-        painter.drawPixmap(0, 0, backdrop);
-    }
-};
-
 class DocumentPreview final : public QWidget
 {
     bool green = false;
@@ -147,7 +51,7 @@ class DocumentPreview final : public QWidget
     DocumentPreview()
     {
         setAccessibleName("文档底色预览");
-        setMinimumHeight(104);
+        setMinimumHeight(134);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
@@ -167,27 +71,35 @@ class DocumentPreview final : public QWidget
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         p.setPen(Qt::NoPen);
-        p.setBrush(t.alternateBase);
-        p.drawRoundedRect(QRectF(rect()), 9, 9);
-        const qreal left = width() / 2. - 94;
-        const QRectF sheet(left, height() / 2. - 32, 78, 64);
-        p.setBrush(t.divider);
-        p.drawRoundedRect(sheet.translated(4, 3), 4, 4);
-        p.setPen(QPen(t.surfaceBorder, 1));
+        QLinearGradient background(rect().topLeft(), rect().bottomRight());
+        background.setColorAt(0, t.alternateBase);
+        background.setColorAt(1, t.midlight);
+        p.setBrush(background);
+        p.drawRoundedRect(QRectF(rect()), 11, 11);
+        p.translate(width() / 2., height() / 2.);
+        p.save();
+        p.translate(-66, 0);
+        const QRectF sheet(-44, -48, 88, 96);
+        p.rotate(-9);
+        p.setBrush(t.scrollbar);
+        p.drawRoundedRect(sheet.translated(-6, 0), 6, 6);
+        p.rotate(12);
         p.setBrush(green ? QColor("#cce8cf") : QColor(Qt::white));
-        p.drawRoundedRect(sheet, 4, 4);
+        p.drawRoundedRect(sheet, 6, 6);
         QFont sample("Georgia");
-        sample.setPixelSize(23);
+        sample.setPixelSize(27);
         p.setFont(sample);
         p.setPen(QColor("#344658"));
-        p.drawText(sheet.adjusted(10, 4, -4, -22), Qt::AlignVCenter, "Aa");
+        p.drawText(sheet.adjusted(12, 6, 0, -54), Qt::AlignVCenter, "Aa");
         p.setPen(Qt::NoPen);
-        p.setBrush(QColor("#b2bfc3"));
-        for (int i = 0; i < 2; ++i)
-            p.drawRoundedRect(QRectF(left + 11, sheet.top() + 41 + 6 * i, 52 - i * 16, 2), 1, 1);
-        p.setFont(font());
+        p.setBrush(QColor(62, 92, 107, 96));
+        for (int i = 0; i < 4; ++i)
+            p.drawRoundedRect(QRectF(-32, -3 + 9 * i, i == 3 ? 38 : 64, 3), 1.5, 1.5);
+        p.restore();
+        p.setPen(t.text);
+        p.drawText(QRectF(3, -24, 112, 24), Qt::AlignVCenter, accessibleName());
         p.setPen(t.placeholder);
-        p.drawText(QRectF(sheet.right() + 16, 0, 100, height()), Qt::AlignLeft | Qt::AlignVCenter, accessibleName());
+        p.drawText(QRectF(3, 2, 112, 24), Qt::AlignVCenter, green ? "豆沙绿" : "系统原色");
     }
 };
 
@@ -206,7 +118,7 @@ class NavigationButton final : public QPushButton
     void refreshIcon()
     {
         const QColor normal = PanelStyle::tokens().iconInk;
-        const QColor accent = qApp->palette().color(QPalette::Link);
+        const QColor accent = PanelStyle::tokens().accentInk;
         QIcon artwork;
         artwork.addPixmap(PanelStyle::icon(graphic, false, normal).pixmap(128), QIcon::Normal, QIcon::Off);
         artwork.addPixmap(PanelStyle::icon(graphic, false, accent).pixmap(128), QIcon::Normal, QIcon::On);
@@ -243,16 +155,10 @@ class NavigationButton final : public QPushButton
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
         const QColor accent = palette().color(QPalette::Link);
-        if (isChecked())
-        {
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(accent);
-            painter.drawRoundedRect(QRectF(0, (height() - 16) / 2., 3, 16), 1.5, 1.5);
-        }
         if (option.state.testFlag(QStyle::State_HasFocus))
         {
             painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(accent, 1.5));
+            painter.setPen(QPen(isChecked() ? PanelStyle::tokens().accentInk : accent, 1.5));
             painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 6, 6);
         }
     }
@@ -293,6 +199,7 @@ class Panel final : public QWidget
     QMenu trayMenu;
     TaskbarMetrics taskbarMetrics;
     QStackedWidget *tabs = new QStackedWidget;
+    QLabel *pageTitle = new QLabel;
     QButtonGroup *navigation = new QButtonGroup(this);
     QLabel *recordState = new QLabel, *recordClock = new QLabel;
     QLabel *timedState = nullptr;
@@ -372,7 +279,7 @@ class Panel final : public QWidget
         connect(b, &QPushButton::clicked, this, [this, fn] { guard(fn); });
         return b;
     }
-    QVBoxLayout *page(QString name, bool workspace = false, bool showHeading = true)
+    QVBoxLayout *page(QString name, bool workspace = false)
     {
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
@@ -384,10 +291,8 @@ class Panel final : public QWidget
         scroll->viewport()->setAutoFillBackground(false);
         auto *l = new QVBoxLayout(body);
         constexpr int inset = PanelStyle::workspaceInset;
-        l->setContentsMargins(inset, PanelStyle::controlGap, inset, PanelStyle::cardInset);
-        l->setSpacing(workspace ? PanelStyle::cardInset : PanelStyle::cardGap);
-        if (showHeading)
-            l->addWidget(text(name, "pageTitle"));
+        l->setContentsMargins(inset, 0, inset, inset);
+        l->setSpacing(PanelStyle::cardInset);
         scroll->setAccessibleName(name);
         tabs->addWidget(scroll);
         return l;
@@ -404,8 +309,7 @@ class Panel final : public QWidget
         auto *frame = PanelStyle::surfaceCard();
         parent->addWidget(frame);
         auto *l = new QVBoxLayout(frame);
-        l->setContentsMargins(PanelStyle::cardInset, PanelStyle::cardGap,
-                             PanelStyle::cardInset, PanelStyle::cardGap);
+        l->setContentsMargins(20, 18, 20, 18);
         l->setSpacing(PanelStyle::controlGap);
         return l;
     }
@@ -414,7 +318,7 @@ class Panel final : public QWidget
         auto *form = new QFormLayout;
         form->setContentsMargins(0, 0, 0, 0);
         form->setHorizontalSpacing(PanelStyle::cardGap);
-        form->setVerticalSpacing(PanelStyle::controlGap);
+        form->setVerticalSpacing(12);
         form->setLabelAlignment(Qt::AlignLeft);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
@@ -430,6 +334,7 @@ class Panel final : public QWidget
         if (auto *b = navigation->button(index))
         {
             b->setChecked(true);
+            pageTitle->setText(b->text());
             auto *focused = qobject_cast<QAbstractButton *>(focusWidget());
             if (focused && focused != b && navigation->id(focused) >= 0)
                 b->setFocus(Qt::OtherFocusReason);
@@ -483,9 +388,9 @@ class Panel final : public QWidget
         pauseAction->setText(pauseLabel);
         const auto clock = rec.capturing() ? rec.timeText() : QString();
         hud.setRecordingTime(clock);
-        recordClock->setText(clock);
-        recordClock->setVisible(!clock.isEmpty());
-        recordState->setText(pending ? planSummary() : statusText);
+        recordClock->setText(clock.isEmpty() ? QStringLiteral("00:00:00") : clock);
+        recordClock->setVisible(!pending && (!clock.isEmpty() || statusText.isEmpty()));
+        recordState->setText(pending ? planSummary() : statusText.isEmpty() ? QStringLiteral("等待录制") : statusText);
     }
     QString planSummary() const
     {
@@ -1159,7 +1064,7 @@ class Panel final : public QWidget
         constexpr int margin = PanelStyle::panelShadowMargin;
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(620 + 2 * margin, 440 + 2 * margin);
-        const QSize preferred(992 + 2 * margin, 660 + 2 * margin);
+        const QSize preferred(1040 + 2 * margin, 690 + 2 * margin);
         resize(preferred.boundedTo(screen()->availableGeometry().size()));
         const auto movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
         const auto legacyOutput = movies + "/屏幕工具";
@@ -1174,19 +1079,29 @@ class Panel final : public QWidget
                 PanelStyle::information(this, "锁屏", "Windows 无法启动锁屏，请稍后重试。", QMessageBox::Warning);
         };
         auto *titleBar = new PanelStyle::TitleBar(this, lockScreen, openFolderShortcut);
-        auto *brand = new QWidget;
+        constexpr int railWidth = 166;
+        titleBar->setFixedHeight(76);
+        auto *brand = new QFrame;
+        brand->setObjectName("brand");
+        brand->setFixedWidth(railWidth);
         brand->setAttribute(Qt::WA_TransparentForMouseEvents);
         auto *brandRow = new QHBoxLayout(brand);
-        brandRow->setContentsMargins(0, 0, 0, 0);
-        brandRow->setSpacing(8);
+        brandRow->setContentsMargins(24, 0, 0, 0);
+        brandRow->setSpacing(11);
         auto *logo = new QLabel;
         logo->setObjectName("appLogo");
-        logo->setPixmap(windowIcon().pixmap(QSize(20, 20), devicePixelRatioF()));
+        logo->setPixmap(windowIcon().pixmap(QSize(30, 30), devicePixelRatioF()));
         brandRow->addWidget(logo);
         brandRow->addWidget(text(windowTitle(), "appTitle"));
+        brandRow->addStretch();
         auto *titleRow = static_cast<QHBoxLayout *>(titleBar->layout());
-        titleRow->setContentsMargins(18, 0, 12, 0);
+        titleRow->setContentsMargins(0, 0, 18, 0);
+        titleRow->setSpacing(4);
         titleRow->insertWidget(0, brand);
+        pageTitle->setAttribute(Qt::WA_TransparentForMouseEvents);
+        pageTitle->setObjectName("pageTitle");
+        pageTitle->setContentsMargins(PanelStyle::workspaceInset - titleRow->spacing(), 0, 0, 0);
+        titleRow->insertWidget(1, pageTitle);
         auto *updateButton = new QToolButton(titleBar);
         updateButton->setObjectName("updateShortcut");
         updateButton->setProperty("deskGlyph", int(Glyph::Refresh));
@@ -1197,7 +1112,7 @@ class Panel final : public QWidget
         updateButton->setFocusPolicy(Qt::StrongFocus);
         updateButton->setCursor(Qt::PointingHandCursor);
         updateButton->hide();
-        titleRow->insertWidget(2, updateButton);
+        titleRow->insertWidget(3, updateButton);
         shell->addWidget(titleBar);
         notifications.attachTo(*titleBar);
 
@@ -1206,7 +1121,7 @@ class Panel final : public QWidget
         shell->addLayout(content, 1);
         auto *side = new QFrame;
         side->setObjectName("sidebar");
-        side->setFixedWidth(138);
+        side->setFixedWidth(railWidth);
         content->addWidget(side);
         auto *sideLayout = new QVBoxLayout(side);
         sideLayout->setContentsMargins(0, 0, 0, 0);
@@ -1220,13 +1135,13 @@ class Panel final : public QWidget
         navScroll->setWidget(navBody);
         sideLayout->addWidget(navScroll);
         auto *nav = new QVBoxLayout(navBody);
-        nav->setContentsMargins(10, 12, 10, 14);
-        nav->setSpacing(PanelStyle::textGap);
+        nav->setContentsMargins(14, 0, 14, 18);
+        nav->setSpacing(6);
         auto navItem = [&](Page index, Glyph graphic, QString title) {
             auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
             b->setObjectName("navItem");
-            b->setIconSize({20, 20});
+            b->setIconSize({23, 23});
             b->setText(title);
             b->setAccessibleName(title);
             b->setCursor(Qt::PointingHandCursor);
@@ -1248,14 +1163,12 @@ class Panel final : public QWidget
         body->setObjectName("panelBody");
         content->addWidget(body, 1);
         auto *root = new QVBoxLayout(body);
-        root->setContentsMargins(0, 0, 0, 8);
+        root->setContentsMargins(0, 0, 0, 0);
         root->setSpacing(0);
         root->addWidget(tabs, 1);
         connect(navigation, &QButtonGroup::idClicked, this, [this](int i) { go(static_cast<Page>(i)); });
-        auto *screenshotPage = page("截图", true, false);
-        auto *recordingPage = page("录屏", true, false);
-        screenshotPage->addWidget(new WorkspaceBanner("截图", "区域、全屏和滚动截图", Glyph::Screenshot));
-        recordingPage->addWidget(new WorkspaceBanner("录屏", "录制选区或整个屏幕", Glyph::Video));
+        auto *screenshotPage = page("截图", true);
+        auto *recordingPage = page("录屏", true);
 
         auto tile = [&](Glyph glyph, const QString &name, const QString &detail, std::function<void()> action,
                         int shortcut = 0) {
@@ -1267,7 +1180,7 @@ class Panel final : public QWidget
             return b;
         };
         constexpr int workspaceColumns = 580;
-        auto *screenshotTools = PanelStyle::adaptiveRow(*screenshotPage, 670);
+        auto *screenshotTools = PanelStyle::adaptiveRow(*screenshotPage, 642, 16);
         screenshotTools->addWidget(
             tile(Glyph::Screenshot, "区域截图", "框选、标注或定时", [this] { capture(false, false); }, 1), 1);
         screenshotTools->addWidget(
@@ -1275,7 +1188,7 @@ class Panel final : public QWidget
         screenshotTools->addWidget(
             tile(Glyph::LongShot, "长截图", "滚动拼接", [this] { capture(false, false, true); }), 1);
 
-        auto *recordingTools = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns);
+        auto *recordingTools = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns, 16);
         startArea = tile(Glyph::Video, "区域录制", "录制框选范围", [this] { capture(true, false); }, 2);
         startFull = tile(Glyph::EntireRecord, "全屏录制", "录制显示器画面", [this] { capture(true, true); });
         recordingTools->addWidget(startArea, 1);
@@ -1294,7 +1207,7 @@ class Panel final : public QWidget
             });
             PanelStyle::addWorkspaceField(form, labelText, *scope);
         };
-        auto *screenshotSettings = PanelStyle::adaptiveRow(*screenshotPage, workspaceColumns);
+        auto *screenshotSettings = PanelStyle::adaptiveRow(*screenshotPage, workspaceColumns, 16);
         auto *screenSettings = PanelStyle::workspaceSurface(*screenshotSettings, 1);
         screenSettings->addWidget(text("截图设置", "cardName"));
         auto *captureForm = workspaceForm(*screenSettings);
@@ -1302,7 +1215,7 @@ class Panel final : public QWidget
         auto *timing = PanelStyle::workspaceSurface(*screenshotSettings, 1);
         timing->addWidget(text("定时参数", "cardName"));
         addTimedScreenshotDefaults(*captureForm, *workspaceForm(*timing), cfg);
-        screenSettings->addWidget(text("使用多屏截图时，双屏默认全选，三屏及以上可单独选择。"));
+        screenSettings->addWidget(text("双屏时默认全选，三屏及以上可单独选择。"));
         screenSettings->addStretch();
 
         auto *timedResultPanel = new QWidget;
@@ -1317,7 +1230,7 @@ class Panel final : public QWidget
         openTimedFolder = button(timedRow, "打开本次目录", [this] {
             QDesktopServices::openUrl(QUrl::fromLocalFile(timedDirectory));
         });
-        auto *recordingDetails = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns);
+        auto *recordingDetails = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns, 16);
         auto *video = PanelStyle::workspaceSurface(*recordingDetails, 1);
         video->addWidget(text("录制设置", "cardName"));
         auto *videoForm = workspaceForm(*video);
@@ -1366,9 +1279,9 @@ class Panel final : public QWidget
         auto *status = new QFrame;
         status->setObjectName("recordStatusInset");
         auto *current = new QHBoxLayout(status);
-        current->setContentsMargins(12, 10, 12, 10);
+        current->setContentsMargins(16, 14, 16, 14);
         current->setSpacing(PanelStyle::controlGap);
-        status->setMinimumHeight(44);
+        status->setMinimumHeight(62);
         recordState->setWordWrap(true);
         recordState->setTextFormat(Qt::PlainText);
         recordState->setObjectName("workspaceField");
@@ -1432,15 +1345,15 @@ class Panel final : public QWidget
         recordingPage->addStretch();
 
         auto *healthLayout = page("健康助手");
-        auto *outer = PanelStyle::adaptiveRow(*healthLayout, 650);
+        auto *outer = PanelStyle::adaptiveRow(*healthLayout, 650, 16);
         auto *filter = card(outer);
         toggleRow(filter, "防蓝光模式", blue);
         blue->setChecked(cfg.value("eyes/blue", false).toBool());
 
         filter->addSpacing(PanelStyle::textGap);
-        filter->addWidget(text("强度设置", "section"));
+        filter->addWidget(text("强度设置", "workspaceField"));
         auto *sr = row(filter);
-        sr->setSpacing(3);
+        sr->setSpacing(6);
         strength = qBound(1, cfg.value("strength", 3).toInt(), 5);
         for (int i = 1; i <= 5; i++)
         {
@@ -1452,6 +1365,7 @@ class Panel final : public QWidget
             b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setIconSize({32, 6});
+            b->setMinimumHeight(50);
             auto stripe = [](QColor c) {
                 QPixmap pix(64, 12);
                 pix.fill(Qt::transparent);
@@ -1463,8 +1377,9 @@ class Panel final : public QWidget
                 return pix;
             };
             QIcon bar;
-            bar.addPixmap(stripe(PanelStyle::tokens().meterInactive), QIcon::Normal, QIcon::Off);
-            bar.addPixmap(stripe(PanelStyle::tokens().meterActive), QIcon::Normal, QIcon::On);
+            const QColor warmth = QColor::fromHsl(51 - 5 * i, 175 + 10 * i, 219 - 13 * i);
+            bar.addPixmap(stripe(warmth), QIcon::Normal, QIcon::Off);
+            bar.addPixmap(stripe(warmth), QIcon::Normal, QIcon::On);
             b->setIcon(bar);
             levels->addButton(b, i);
             sr->addWidget(b);
@@ -1477,7 +1392,7 @@ class Panel final : public QWidget
                 guard([this] { applyEyes(true); });
         });
         filter->addSpacing(12);
-        filter->addWidget(text("开启模式", "section"));
+        filter->addWidget(text("开启模式", "workspaceField"));
         mode->addItems({"全天开启", "自定义时段"});
         mode->setAccessibleName("开启模式");
         mode->setCurrentIndex(cfg.value("schedule", false).toBool() ? 1 : 0);
@@ -1597,8 +1512,7 @@ class Panel final : public QWidget
                 tray.showMessage("简助手", text);
         }, tabs);
         tabs->addWidget(releases);
-        auto *toolboxPage = page("工具箱", true, false);
-        toolboxPage->addWidget(new WorkspaceBanner("工具箱", "窗口置顶、颜色拾取和闹钟", Glyph::Toolbox));
+        auto *toolboxPage = page("工具箱", true);
         toolbox = new Toolbox(toolboxPage, cfg, notifications, this,
                               [this](Toolbox::Tool tool) { runToolbox(tool); });
         memo = new MemoPage(cfg, tabs);
@@ -1618,7 +1532,7 @@ class Panel final : public QWidget
         go(Screenshots);
         setupTray(openFolderShortcut);
         connectRecordingControls();
-        statusText = "等待录制";
+        recordingUI();
         timedScreenshot.changed = [this] { refreshTimedScreenshot(); };
         timedScreenshot.completed = [this](const QString &message, const QString &directory, bool warning) {
             timedResult = message;

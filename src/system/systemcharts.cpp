@@ -16,7 +16,7 @@ QColor signalColor(Signal signal)
 
 LevelMeter::LevelMeter(Signal signal) : signal(signal)
 {
-    setFixedSize(7, 57);
+    setFixedSize(64, 64);
 }
 
 void LevelMeter::setReading(double value)
@@ -28,11 +28,19 @@ void LevelMeter::setReading(double value)
 void LevelMeter::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    constexpr int ticks = 15;
-    const int lit = reading > 0 ? qMax(1, qRound(reading * ticks / 100)) : 0;
-    const QColor inactive = PanelStyle::tokens().chartInactive;
-    for (int i = 0; i < ticks; ++i)
-        p.fillRect(0, height() - 1 - i * 4, width(), 2, i < lit ? signalColor(signal) : inactive);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QRectF track = QRectF(rect()).adjusted(5, 5, -5, -5);
+    p.setPen(QPen(PanelStyle::tokens().chartInactive, 6, Qt::SolidLine, Qt::RoundCap));
+    p.drawArc(track, 225 * 16, -270 * 16);
+    const auto ink = signalColor(signal);
+    if (reading > 0)
+    {
+        p.setPen(QPen(ink, 6, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(track, 225 * 16, -qRound(270 * 16 * qMin(100., reading) / 100));
+    }
+    const auto symbol = signal == Memory ? PanelStyle::Glyph::Device
+                      : signal == Cpu ? PanelStyle::Glyph::Activity : PanelStyle::Glyph::Panel;
+    PanelStyle::icon(symbol, false, ink).paint(&p, rect().adjusted(18, 18, -18, -18));
 }
 
 Sparkline::Sparkline(Signal signal)
@@ -78,7 +86,7 @@ void Sparkline::paintEvent(QPaintEvent *)
     const QRectF plot = QRectF(rect()).adjusted(2, 3, -3, -3);
     const QColor color = signalColor(signal);
     QColor grid = color;
-    grid.setAlpha(50);
+    grid.setAlpha(38);
     p.setPen(QPen(grid, 1, Qt::DotLine));
     for (qreal fraction : {.0, .5, 1.0})
     {
