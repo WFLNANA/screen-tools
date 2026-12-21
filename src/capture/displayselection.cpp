@@ -1,5 +1,6 @@
 #include "displayselection.h"
 #include "ui/panelstyle.h"
+#include "ui/actionscene.h"
 #include <QtGui/qscreen_platform.h>
 #include <QtWidgets>
 #include <algorithm>
@@ -55,6 +56,129 @@ QList<DesktopDisplay> defaultCaptureDisplays(const QList<DesktopDisplay> &displa
         return d.primary;
     });
     return {primary == displays.cend() ? displays.first() : *primary};
+}
+
+DisplayPreview::DisplayPreview()
+{
+    setLayout(new QGridLayout);
+    layout()->setContentsMargins(0,98,0,0);
+    refresh();
+}
+
+void DisplayPreview::refresh()
+{
+    screens = desktopDisplays();
+    selected.clear();
+    customized = false;
+    for (const auto &s : screens)
+        if (screens.size() <= 2 || s.primary)
+            selected.append(s.device);
+    if (selected.isEmpty() && !screens.isEmpty())
+        selected.append(screens.first().device);
+    rebuild();
+}
+
+void DisplayPreview::setMulti(bool enabled)
+{
+    multi = enabled;
+    rebuild();
+}
+
+void DisplayPreview::rebuild()
+{
+    auto *grid = static_cast<QGridLayout *>(layout());
+    while (auto *item = grid->takeAt(0))
+    {
+        delete item->widget();
+        delete item;
+    }
+    if (!multi)
+    {
+        auto *tip = new QLabel("截图时自动选择鼠标所在的屏幕");
+        tip->setObjectName("muted");
+        grid->addWidget(tip,0,0,Qt::AlignCenter);
+    }
+    else
+    {
+        for (int i=0; i<screens.size(); ++i)
+        {
+            const auto &s = screens[i];
+            const QString name = QString("显示器 %1%2").arg(i+1).arg(s.primary ? "（主）" : "");
+            auto *box = new QCheckBox(name);
+            box->setChecked(selected.contains(s.device));
+            grid->addWidget(box,i/2,i%2,Qt::AlignCenter);
+            connect(box,&QCheckBox::toggled,this,[this,box,device=s.device](bool checked){
+                if (!checked && selected.size()==1)
+                {
+                    QSignalBlocker blocker(box);
+                    box->setChecked(true);
+                    return;
+                }
+                customized = true;
+                if (checked)
+                    selected.append(device);
+                else
+                    selected.removeAll(device);
+                update();
+            });
+        }
+    }
+    update();
+}
+
+QList<DesktopDisplay> DisplayPreview::selection(const QList<DesktopDisplay> &available) const
+{
+    QList<DesktopDisplay> result;
+    if (multi && customized && selectedDisplaysAvailable(screens,available))
+        for (const auto &s : screens)
+            if (selected.contains(s.device))
+                result.append(s);
+    return result;
+}
+
+void DisplayPreview::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHints(QPainter::Antialiasing|QPainter::SmoothPixmapTransform);
+    QRect bounds;
+    for (const auto &s : screens)
+        bounds |= s.bounds;
+    if (bounds.isEmpty())
+        return;
+    const auto &t = PanelStyle::tokens();
+    const auto &image = PanelStyle::landscape(PanelStyle::darkTheme());
+    const qreal scale = qMin((width()-8.)/bounds.width(),90./bounds.height());
+    for (int i=0; i<screens.size(); ++i)
+    {
+        const auto &s = screens[i];
+        auto center = QPointF(width()/2.,45) + QPointF(s.bounds.center()-bounds.center())*scale;
+        const QSizeF size = QSizeF(s.bounds.size())*scale;
+        QRectF rect(center - QPointF(size.width()/2,size.height()/2),size);
+        rect.adjust(4,3,-4,-12);
+        if (rect.width()<12 || rect.height()<10)
+            continue;
+        p.save();
+        if (multi && !selected.contains(s.device))
+            p.setOpacity(.38);
+        p.setPen(Qt::NoPen);
+        p.setBrush(t.scrollbar);
+        p.drawRect(QRectF(center.x()-5,rect.bottom(),10,6));
+        p.drawRoundedRect(QRectF(center.x()-15,rect.bottom()+5,30,3),1.5,1.5);
+        p.setBrush(PanelStyle::darkTheme() ? t.iconInk : t.text);
+        p.drawRoundedRect(rect,6,6);
+        rect.adjust(3,3,-3,-3);
+        QPainterPath mask;
+        mask.addRoundedRect(rect,3,3);
+        p.setClipPath(mask);
+        const qreal unit = image.width()/qreal(bounds.width());
+        p.drawPixmap(rect,image,QRectF((s.bounds.left()-bounds.left())*unit,0,s.bounds.width()*unit,image.height()));
+        const QRectF badge(rect.left()+5,rect.top()+5,20,18);
+        p.setBrush(QColor(10,30,60,155));
+        p.drawRoundedRect(badge,4,4);
+        p.setPen(Qt::white);
+        p.drawText(badge,Qt::AlignCenter,QString::number(i+1));
+        p.restore();
+    }
 }
 
 QList<DesktopDisplay> chooseCaptureDisplays(const QList<DesktopDisplay> &displays,

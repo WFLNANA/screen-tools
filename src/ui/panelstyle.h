@@ -158,6 +158,7 @@ class TitleBar : public QWidget
   public:
     explicit TitleBar(QWidget *parent = nullptr, const std::function<void()> &lockScreen = {},
                       const std::function<void()> &openFolder = {});
+    QHBoxLayout *const actions = new QHBoxLayout;
     void refreshIcons();
 
   protected:

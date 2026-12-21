@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QList>
+#include <QWidget>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -14,6 +15,22 @@ struct DesktopDisplay
     QString device;
     QRect bounds;
     bool primary = false;
+};
+
+class DisplayPreview final : public QWidget
+{
+    QList<DesktopDisplay> screens;
+    QStringList selected;
+    bool multi = false;
+    bool customized = false;
+    void paintEvent(QPaintEvent *) override;
+    void rebuild();
+
+  public:
+    DisplayPreview();
+    void refresh();
+    void setMulti(bool enabled);
+    QList<DesktopDisplay> selection(const QList<DesktopDisplay> &available) const;
 };
 
 QList<DesktopDisplay> desktopDisplays();

@@ -15,7 +15,8 @@ param(
     [string]$InnoChinese,
     [string]$CertificateThumbprint,
     [string]$SignTool,
-    [switch]$Development
+    [switch]$Development,
+    [string]$OcrRuntime=(Join-Path $PSScriptRoot '.local-env/ocr-runtime')
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$') { throw 'Use a version like 1.0.0' }
@@ -23,6 +24,10 @@ if ([IO.Path]::GetFileName($Output) -eq '简助手-免安装测试版.exe' -and 
     throw '生成免安装测试版时，请传入预览渠道的 -ReleaseTrust 以打包插件助手。'
 }
 . (Join-Path $PSScriptRoot 'package/qt-runtime.ps1')
+. (Join-Path $PSScriptRoot 'package/ocr-runtime.ps1')
+if (!(Test-Path -LiteralPath (Join-Path $OcrRuntime 'tesseract.exe') -PathType Leaf)) {
+    throw '请用 -OcrRuntime 指定包含 tesseract.exe、tessdata 和 licenses 的离线识别目录，详见 distribution/README.md。'
+}
 $tools = Get-DeskToolsBuildTools
 $cm = $tools.CMake
 $generator = $tools.Generator
@@ -70,6 +75,7 @@ $desktop = Join-Path $stage 'ScreenDesk.exe'
 Copy-Item (Join-Path $BuildDir 'Release/ScreenDesk.exe') $desktop
 Sign-Binary $desktop
 Copy-DeskToolsQtRuntime $QtRoot $stage $tools.VisualStudio
+Copy-DeskToolsOcrRuntime $OcrRuntime (Join-Path $stage 'ocr')
 Copy-Item $FFmpeg (Join-Path $stage 'ffmpeg.exe')
 Copy-Item (Join-Path $PSScriptRoot 'package/licenses/*') (Join-Path $stage 'licenses')
 $portableExtras = @()

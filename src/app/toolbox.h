@@ -19,6 +19,7 @@ class Toolbox final : public QObject
     void cancelSelection();
     void releasePins();
     void refreshTheme();
+    void setShortcuts(const QString &pin, const QString &pick);
 
   private:
     struct State;

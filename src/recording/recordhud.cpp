@@ -43,7 +43,7 @@ QIcon hudIcon(HudIcon icon, bool active = true)
     p.scale(2, 2);
     QColor ink(t.hudInk);
     if (icon == HudIcon::Stop)
-        ink = t.dangerInk;
+        ink = Qt::white;
     else if (icon == HudIcon::Sound || icon == HudIcon::Mic)
         ink = active ? t.hudAccent : t.hudMuted;
     p.setPen(QPen(ink, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -224,6 +224,7 @@ RecordHud::RecordHud(std::function<bool(WId)> exclude)
             stopRequested();
     });
     stop->setObjectName("stopRecording");
+    stop->setText("停止并保存");
     timing = new QWidget;
     auto *timingLayout = new QVBoxLayout(timing);
     timingLayout->setContentsMargins(0, 0, 0, 0);
@@ -359,22 +360,21 @@ void RecordHud::styleControls()
 {
     const PanelStyle::ThemeTokens &t = PanelStyle::tokens();
     setStyleSheet(PanelStyle::fieldStylesheet() + QString(
-        "QFrame#recordingSurface{background:%1;border:1px solid %2;border-radius:%10px;}"
+        "QFrame#recordingSurface{background:%1;border:0;border-radius:%10px;}"
         "QFrame#recordingDivider{background:%2;}"
         "QLabel{color:%3;background:transparent;font-size:13px;}"
         "QLabel#recordingGrip{color:%4;font-size:16px;}"
         "QLabel#recordingFieldLabel{color:%4;font-size:12px;font-weight:600;}"
         "QLabel#recordingTimeError{color:%9;}"
-        "QLabel#recordingTime{color:%3;font-family:Consolas;font-size:15px;font-weight:600;}"
+        "QLabel#recordingTime{color:%3;font-family:Segoe UI;font-size:17px;font-weight:600;}"
         "QLabel#recordingCountdownNumber{font-family:Consolas;font-size:26px;font-weight:600;}"
         "QLabel#recordingCountdownTitle{font-size:15px;font-weight:600;}"
         "QPushButton{background:transparent;color:%3;border:0;outline:0;border-radius:%11px;padding:3px 9px;}"
         "QPushButton:enabled:hover{background:%5;}"
         "QPushButton:checked,QPushButton:enabled:pressed{background:%6;}"
-        "QPushButton#startRecording{background:%12;color:%13;font-weight:600;}"
-        "QPushButton#startRecording:hover{background:%14;}"
-        "QPushButton#startRecording:pressed{background:%15;}"
-        "QPushButton#stopRecording{background:%8;color:%9;}"
+        "QPushButton#startRecording,QPushButton#stopRecording{background:%8;color:white;font-weight:600;padding:4px 14px;}"
+        "QPushButton#startRecording:hover,QPushButton#stopRecording:hover{background:#c93246;}"
+        "QPushButton#startRecording:pressed,QPushButton#stopRecording:pressed{background:#b62b3f;}"
         "QPushButton:disabled{color:%4;}"
         "QPushButton#recordingAudioSource{background:transparent;color:%4;}"
         "QPushButton#recordingAudioSource:enabled:!checked:hover{color:%3;}"
@@ -390,10 +390,8 @@ void RecordHud::styleControls()
         "QSpinBox{padding:0 10px;}")
         .arg(PanelStyle::cssColor(t.hudSurface), PanelStyle::cssColor(t.hudBorder), PanelStyle::cssColor(t.hudInk),
              PanelStyle::cssColor(t.hudMuted), PanelStyle::cssColor(t.hudHover), PanelStyle::cssColor(t.hudPressed),
-             PanelStyle::cssColor(t.hudAccent), PanelStyle::cssColor(t.dangerSurface), PanelStyle::cssColor(t.dangerInk))
-        .arg(QString::number(t.radiusPopup), QString::number(t.radiusControl),
-             PanelStyle::cssGradient(t.accentFrom, t.accentTo), PanelStyle::cssColor(t.accentInk),
-             PanelStyle::cssColor(t.accentTo), PanelStyle::cssColor(t.accentPressed)));
+             PanelStyle::cssColor(t.hudAccent), QStringLiteral("#db3d50"), PanelStyle::cssColor(t.dangerInk))
+        .arg(QString::number(t.radiusPopup), QString::number(t.radiusControl)));
 }
 void RecordHud::refreshTheme()
 {

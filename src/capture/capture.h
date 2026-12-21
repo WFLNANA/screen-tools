@@ -37,5 +37,5 @@ struct TimedScreenshotSelection
 };
 std::optional<TimedScreenshotSelection> captureScreenshot(
     const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen = false, bool scrolling = false,
-    const ExtractScreenshotText &extractText = {}, const QRect &initialRegion = {},
+    ExtractScreenshotText extractText = {}, const QRect &initialRegion = {},
     const std::optional<TimedScreenshotOptions> &timing = {}, bool openTiming = false);

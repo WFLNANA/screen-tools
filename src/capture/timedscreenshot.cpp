@@ -42,34 +42,122 @@ TimedScreenshotOptions timedScreenshotDefaults(const QSettings &settings)
     return options;
 }
 
-void addTimedScreenshotDefaults(QFormLayout &modeForm, QFormLayout &parameters, QSettings &settings)
+namespace
+{
+class CaptureTimeline final : public QWidget
+{
+  public:
+    int interval = 0, count = 0;
+    CaptureTimeline() { setFixedHeight(43); }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const auto &t = PanelStyle::tokens();
+        const int labels = qMin(count, qBound(2, width()/66, 5));
+        const int margin = qMin(width()/4, fontMetrics().horizontalAdvance(QString::number(count*interval)+" 秒")/2+4);
+        if (count > 1)
+        {
+            p.setPen(QPen(t.divider,1.5));
+            p.drawLine(margin,10,width()-margin,10);
+        }
+        auto f = font();
+        f.setPixelSize(12);
+        p.setFont(f);
+        for (int i=0; i<labels; ++i)
+        {
+            const int index = labels == 1 ? 0 : qRound(i*(count-1.)/(labels-1));
+            const int x = count == 1 ? width()/2 : margin+index*(width()-2*margin)/(count-1);
+            p.setPen(Qt::NoPen);
+            p.setBrush(t.link);
+            p.drawEllipse(QPoint(x,10),4,4);
+            p.setPen(t.placeholder);
+            p.drawText(QRect(x-48,18,96,22),Qt::AlignCenter,QString("%1 秒").arg((index+1)*interval));
+        }
+    }
+};
+}
+
+void addTimedScreenshotDefaults(QVBoxLayout &layout, QSettings &settings)
 {
     const auto saved = timedScreenshotDefaults(settings);
-    auto *mode = PanelStyle::choiceBox();
+    auto *mode = PanelStyle::sectionTabs();
     mode->setAccessibleName("定时截图默认方式");
-    mode->addItems({"连续截图", "延时截图"});
-    mode->setCurrentIndex(saved.mode);
-    PanelStyle::addWorkspaceField(modeForm, "定时方式", *mode);
-    QObject::connect(mode, &QComboBox::currentIndexChanged, mode, [&settings](int index) {
-        settings.setValue(modeKey, index);
-    });
-    auto addNumber = [&](QFormLayout &form, const QString &label, const QString &unit,
-                         NumberSetting setting, int value) {
+    mode->addTab("延时截图");
+    mode->addTab("连续截图");
+    mode->setCurrentIndex(saved.mode == TimedScreenshotOptions::Burst ? 1 : 0);
+    auto *title = new QHBoxLayout;
+    auto *mark = new QLabel;
+    mark->setObjectName("sectionIcon");
+    mark->setProperty("sectionIcon", int(PanelStyle::Glyph::Timer));
+    title->addWidget(mark);
+    auto *label = new QLabel("定时截图");
+    label->setObjectName("cardName");
+    title->addWidget(label,1);
+    title->addWidget(mode);
+    layout.addLayout(title);
+    auto *parameters = new QFormLayout;
+    parameters->setVerticalSpacing(10);
+    parameters->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    layout.addLayout(parameters);
+    auto addNumber = [&](const QString &name, const QString &unit, NumberSetting setting, int value) {
         auto *field = new QSpinBox;
-        field->setAccessibleName(label);
+        field->setAccessibleName(name);
         field->setRange(setting.minimum, setting.maximum);
         field->setSuffix(unit);
         field->setKeyboardTracking(false);
         field->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        field->setAlignment(Qt::AlignCenter);
         field->setValue(value);
-        PanelStyle::addWorkspaceField(form, label, *field);
-        QObject::connect(field, &QSpinBox::valueChanged, field, [&settings, setting](int value) {
-            settings.setValue(setting.key, value);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(3);
+        row->addStretch();
+        auto step = [&](QString sign, int offset) {
+            auto *b = new QPushButton(sign);
+            b->setAccessibleName((offset>0 ? "增加" : "减少")+name);
+            b->setFixedWidth(32);
+            b->setAutoRepeat(true);
+            row->addWidget(b);
+            QObject::connect(b,&QPushButton::clicked,field,[field,offset]{ field->stepBy(offset); });
+        };
+        step("−",-1);
+        field->setFixedWidth(86);
+        row->addWidget(field);
+        step("+",1);
+        auto *caption = new QLabel(name);
+        caption->setBuddy(field);
+        parameters->addRow(caption,row);
+        QObject::connect(field, &QSpinBox::valueChanged, field, [&settings, setting](int n) {
+            settings.setValue(setting.key, n);
         });
+        return field;
     };
-    addNumber(parameters, "延时时间", " 秒", delaySetting, saved.delaySeconds);
-    addNumber(parameters, "截图间隔", " 秒", intervalSetting, saved.intervalSeconds);
-    addNumber(parameters, "截图次数", " 张", countSetting, saved.count);
+    auto *delay = addNumber("延时时间", " 秒", delaySetting, saved.delaySeconds);
+    auto *interval = addNumber("截图间隔", " 秒", intervalSetting, saved.intervalSeconds);
+    auto *count = addNumber("截图次数", " 张", countSetting, saved.count);
+    auto *timeline = new CaptureTimeline;
+    layout.addStretch();
+    layout.addWidget(timeline);
+    auto *hint = new QLabel("框选区域后，在工具栏选择「定时截图」启动。");
+    hint->setObjectName("muted");
+    hint->setWordWrap(true);
+    layout.addWidget(hint);
+    auto refresh = [=] {
+        const bool burst = mode->currentIndex() == 1;
+        parameters->setRowVisible(0,!burst);
+        parameters->setRowVisible(1,burst);
+        parameters->setRowVisible(2,burst);
+        timeline->count = burst ? count->value() : 1;
+        timeline->interval = burst ? interval->value() : delay->value();
+        timeline->update();
+    };
+    for (auto *field : {delay,interval,count})
+        QObject::connect(field,&QSpinBox::valueChanged,timeline,refresh);
+    QObject::connect(mode,&QTabBar::currentChanged,timeline,[&settings,refresh](int index){
+        settings.setValue(modeKey,index ? TimedScreenshotOptions::Burst : TimedScreenshotOptions::Delayed);
+        refresh();
+    });
+    refresh();
 }
 
 struct TimedScreenshot::Delay

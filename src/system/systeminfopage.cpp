@@ -92,34 +92,34 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     auto *layout = new QVBoxLayout(body);
     layout->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, PanelStyle::workspaceInset);
     layout->setSpacing(16);
-    auto *header = new QHBoxLayout;
-    header->addWidget(label("每秒更新", "muted"));
-    auto *overview = cardContent(layout, "设备状态", PanelStyle::Glyph::Device, header);
     metrics = new QHBoxLayout;
     metrics->setSpacing(16);
-    for (Signal s : {Signal::Memory, Signal::Cpu, Signal::Gpu})
+    for (Signal s : {Signal::Cpu, Signal::Memory, Signal::Gpu})
     {
-        auto *metric = new QHBoxLayout;
-        metric->setSpacing(11);
-        meters[s] = new LevelMeter(s);
-        metric->addWidget(meters[s], 0, Qt::AlignVCenter);
+        auto *frame = PanelStyle::surfaceCard();
+        frame->setMinimumHeight(142);
+        metrics->addWidget(frame,1);
+        auto *metric = new QHBoxLayout(frame);
+        metric->setContentsMargins(20,16,20,16);
         auto *stack = new QVBoxLayout;
-        stack->setSpacing(1);
-        stack->addWidget(label(s == Signal::Memory ? "系统内存占用" : resourceNames[s] + " 占用", "muted"));
+        stack->addWidget(label(resourceNames[s], "section"));
         readings[s] = label("—", "metricValue");
         readings[s]->setAccessibleName(resourceNames[s] + "占用");
         stack->addWidget(readings[s]);
         details[s] = label("等待采样", "metricDetail");
         stack->addWidget(details[s]);
         metric->addLayout(stack, 1);
-        metrics->addLayout(metric, 1);
+        meters[s] = new LevelMeter(s);
+        metric->addWidget(meters[s], 0, Qt::AlignVCenter);
     }
-    overview->addLayout(metrics);
+    layout->addLayout(metrics);
 
     lower = new QHBoxLayout;
     lower->setSpacing(16);
-    auto *history = cardContent(lower, "资源趋势", PanelStyle::Glyph::Activity);
-    for (Signal s : {Signal::Memory, Signal::Cpu, Signal::Gpu})
+    auto *header = new QHBoxLayout;
+    header->addWidget(label("每秒更新", "muted"));
+    auto *history = cardContent(lower, "资源趋势", PanelStyle::Glyph::Activity,header);
+    for (Signal s : {Signal::Cpu, Signal::Memory, Signal::Gpu})
     {
         auto *row = new QHBoxLayout;
         auto *name = label(resourceNames[s], "muted");
@@ -144,16 +144,16 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     lower->setStretch(1, 5);
     for (Signal s : {Signal::Download, Signal::Upload})
     {
-        auto *section = new QVBoxLayout;
+        auto *section = new QHBoxLayout;
         section->setSpacing(3);
-        auto *row = new QHBoxLayout;
+        auto *row = new QVBoxLayout;
         const QString name = s == Signal::Download ? "下载" : "上传";
         row->addWidget(label(s == Signal::Download ? "↓ 下载" : "↑ 上传", "muted"));
-        row->addStretch();
         auto *value = label("—", "speedValue");
         speeds[s - Signal::Download] = value;
         value->setAccessibleName(name + "速率");
         row->addWidget(value);
+        value->setMinimumWidth(130);
         section->addLayout(row);
         charts[s] = new Sparkline(s);
         charts[s]->setAccessibleName(name + "最近一分钟速度趋势");
@@ -263,8 +263,8 @@ void SystemInfoPage::display(const SystemSample &s)
 void SystemInfoPage::arrangeCards()
 {
     const int width = viewport()->width();
-    lower->setDirection(width < 620 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    metrics->setDirection(width < 660 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    lower->setDirection(QBoxLayout::TopToBottom);
+    metrics->setDirection(width < 786 ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
 }
 
 void SystemInfoPage::setSamplingEnabled(bool enabled)

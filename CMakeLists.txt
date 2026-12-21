@@ -14,6 +14,7 @@ set(DESKTOOLS_EXECUTABLE_NAME "简助手.exe")
 configure_file(package/app.rc.in app.rc @ONLY)
 set(DESK_PANEL_SOURCES
     src/app/mainwindow.cpp
+    src/app/quickpanel.cpp
     src/app/toolbox.cpp
     src/app/alarm.cpp
 )
@@ -24,8 +25,9 @@ set(DESK_PANEL_LIBRARIES
 qt_add_executable(ScreenDesk WIN32 src/app/main.cpp ${DESK_PANEL_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
 target_compile_definitions(ScreenDesk PRIVATE DESKTOOLS_VERSION="${DESKTOOLS_VERSION}")
 target_link_libraries(ScreenDesk PRIVATE ${DESK_PANEL_LIBRARIES})
-qt_add_resources(ScreenDesk "theme_artwork" PREFIX "/themes" BASE "package"
-    FILES package/qinglan-banner.png package/jigui-banner.png)
+qt_add_resources(desk_ui "theme_artwork" PREFIX "/themes" BASE "package"
+    FILES package/qinglan-banner.png package/jigui-banner.png
+          package/jianshan-day.png package/jianshan-night.png)
 
 option(DESK_BUILD_SEARCH_PLUGIN "Build the standalone file search plugin" OFF)
 if(DESK_BUILD_SEARCH_PLUGIN)
@@ -38,6 +40,9 @@ endif()
 
 option(DESK_TESTS "Build desktop smoke checks" OFF)
 if(DESK_TESTS)
+    add_executable(WorkspaceTests tests/workspace.cpp ${DESK_PANEL_SOURCES})
+    target_link_libraries(WorkspaceTests PRIVATE ${DESK_PANEL_LIBRARIES})
+
     add_executable(MemoVaultTests tests/memo_vault.cpp)
     target_link_libraries(MemoVaultTests PRIVATE desk_memo)
 
@@ -48,7 +53,7 @@ if(DESK_TESTS)
     target_link_libraries(DeskTests PRIVATE desk_capture desk_recording dwmapi user32)
 
     add_executable(CaptureUiTests tests/capture_ui.cpp)
-    target_link_libraries(CaptureUiTests PRIVATE desk_capture desk_recording desk_plugins desk_ui dwmapi user32)
+    target_link_libraries(CaptureUiTests PRIVATE desk_capture desk_recording desk_ui dwmapi user32)
 
     add_executable(SystemInfoTests tests/systeminfo.cpp)
     target_link_libraries(SystemInfoTests PRIVATE desk_system desk_ui iphlpapi)

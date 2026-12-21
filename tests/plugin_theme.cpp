@@ -43,9 +43,15 @@ int main(int argc, char **argv)
 {
     if (argc >= 2 && std::strcmp(argv[1], "plugins") == 0)
     {
+        if (qEnvironmentVariableIsSet("DESKTOOLS_TEST_FRESH_CATALOG"))
+        {
+            puts(R"({"ok":true,"plugins":[{"id":"screenshot-ocr","name":"截图 OCR","available":"1.0.0"},)"
+                 R"({"id":"file-search","name":"Search","available":"1.0.1"}]})");
+            return 0;
+        }
         puts(R"({"ok":true,"plugins":[{"id":"batch-rename","name":"Rename","installed":"1.0.1","canOpen":true},)"
              R"({"id":"file-search","name":"Search","available":"1.0.1"},)"
-             R"({"id":"screenshot-ocr","name":"截图 OCR","installed":"1.0.0","canOpen":true},)"
+             R"({"id":"screenshot-ocr","name":"截图 OCR","installed":"1.0.0","available":"1.1.0","canOpen":true},)"
              R"({"id":"host-extension","name":"Extension","installed":"1.0.0","available":"1.0.1","canOpen":true,"launchMode":"host-feature","usageHint":"从工具箱使用扩展。"},)"
              R"({"id":"custom","name":"Custom","installed":"1.0.1","iconColor":"#117744","iconBackgroundColor":"#F2DFAA"}]})");
         return 0;
@@ -135,15 +141,15 @@ int main(int argc, char **argv)
 
     applyTheme(Theme::Qinglan, true);
     auto *ocrCard = detailsButton(page, "查看详情 截图 OCR");
-    check(ocrCard && page.screenshotOcrAvailable(), "legacy OCR is available as a screenshot feature");
+    check(ocrCard, "the legacy OCR installation can be managed");
     ocrCard->setFocus();
     QKeyEvent press(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier);
     QApplication::sendEvent(ocrCard, &press);
     QApplication::sendEvent(ocrCard, &release);
-    check(drawer->isVisible() && hasVisibleText("提取文字") && hasVisibleText("卸载插件"),
+    check(drawer->isVisible() && hasVisibleText("已内置") && hasVisibleText("提取文字") && hasVisibleText("卸载插件"),
           "keyboard activation opens OCR details with the screenshot entry");
-    check(!hasVisibleText("开始截图") && !hasVisibleText("打开插件"), "OCR has no launch action");
+    check(!hasVisibleText("更新插件") && !hasVisibleText("打开插件"), "legacy OCR has no update or launch action");
     closeDetails();
 
     applyTheme(Theme::Qinglan);
@@ -152,5 +158,16 @@ int main(int argc, char **argv)
     extension->click();
     check(hasVisibleText("从工具箱使用扩展。") && hasVisibleText("更新插件") && !hasVisibleText("打开插件"),
           "extension uses its catalog hint and keeps the update action");
+    closeDetails();
+    qputenv("DESKTOOLS_TEST_FRESH_CATALOG", "1");
+    page.activate();
+    wait.restart();
+    while (detailsButton(page, renameDetails) && wait.elapsed() < 3500)
+    {
+        app.processEvents();
+        QThread::msleep(10);
+    }
+    check(!detailsButton(page, renameDetails) && detailsButton(page, "插件详情 Search") &&
+              !detailsButton(page, "插件详情 截图 OCR"), "fresh installs do not offer the legacy OCR plugin");
     puts("Plugin usage, keyboard details, lifecycle actions and theme colors verified.");
 }

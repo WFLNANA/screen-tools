@@ -36,7 +36,7 @@ class PluginPanel final : public QWidget
         setStyleSheet(PanelStyle::stylesheet());
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(720, 420);
-        resize(868, 576);
+        resize(QSize(930, 552).boundedTo(screen()->availableGeometry().size()));
 
         auto *shell = new QVBoxLayout(this);
         constexpr int shadow = PanelStyle::panelShadowMargin;
@@ -162,7 +162,8 @@ Results results(PluginPanel &panel, const QStringList &columns, const QString &e
     if (columns.size() == 3)
         table->setColumnWidth(1, 216);
     table->verticalHeader()->hide();
-    table->verticalHeader()->setDefaultSectionSize(36);
+    table->setIconSize({40,27});
+    table->verticalHeader()->setDefaultSectionSize(46);
     table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -184,7 +185,33 @@ Results results(PluginPanel &panel, const QStringList &columns, const QString &e
 void cell(QTableWidget *table, int row, int column, const QString &text)
 {
     auto *item = new QTableWidgetItem(text);
-    item->setToolTip(text);
+    if (column == 0)
+    {
+        const auto suffix = QFileInfo(text).suffix().toUpper();
+        if (!suffix.isEmpty() && suffix.size() <= 4)
+        {
+            const auto &theme = PanelStyle::tokens();
+            const QColor ink = QStringList{"JPG","PNG","JPEG","BMP"}.contains(suffix)
+                ? theme.ok : QStringList{"MP4","MKV","AVI"}.contains(suffix) ? theme.chart[2] : theme.link;
+            QPixmap badge(80,54);
+            badge.fill(Qt::transparent);
+            QPainter p(&badge);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            auto fill = ink;
+            fill.setAlpha(34);
+            p.setBrush(fill);
+            p.drawRoundedRect(badge.rect(),12,12);
+            auto font = table->font();
+            font.setPixelSize(20);
+            font.setBold(true);
+            p.setFont(font);
+            p.setPen(ink);
+            p.drawText(badge.rect(),Qt::AlignCenter,suffix);
+            p.end();
+            item->setIcon(QIcon(badge));
+        }
+    }
     table->setItem(row, column, item);
 }
 

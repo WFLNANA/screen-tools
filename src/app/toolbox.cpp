@@ -616,18 +616,20 @@ struct Toolbox::State
         : owner(owner), settings(settings), notifications(notifications)
     {
         auto *tools = PanelStyle::adaptiveRow(*page, 580, 16);
-        auto *pick = PanelStyle::workspaceAction(Glyph::Pipette, "颜色拾取", "拾取像素并复制色值");
-        tools->addWidget(pinButton, 1);
-        tools->addWidget(pick, 1);
+        auto *pick = pickButton;
+        auto *left = new QVBoxLayout;
+        auto *right = new QVBoxLayout;
+        tools->addLayout(left,1);
+        tools->addLayout(right,1);
+        left->setSpacing(PanelStyle::controlGap);
+        right->setSpacing(PanelStyle::controlGap);
+        left->addWidget(pinButton);
+        right->addWidget(pick);
         QObject::connect(pinButton, &QPushButton::clicked, &owner, [launch] { launch(Tool::PinWindow); });
         QObject::connect(pick, &QPushButton::clicked, &owner, [launch] { launch(Tool::PickColor); });
 
-        alarms = std::make_unique<AlarmPanel>(*page, settings, &owner);
-        auto *historyPanel = PanelStyle::workspaceSurface(*page);
-        auto *historyColumns = PanelStyle::adaptiveRow(*historyPanel, 610, 24);
-        colorList = new QVBoxLayout;
+        colorList = PanelStyle::workspaceSurface(*right,1);
         colorList->setSpacing(PanelStyle::textGap);
-        historyColumns->addLayout(colorList, 1);
         colorList->addWidget(label("最近拾取", "workspaceField"));
         emptyColor = label("拾取的颜色会保留在这里", "muted");
         colorList->addWidget(emptyColor);
@@ -643,9 +645,8 @@ struct Toolbox::State
         }
         colorHistory = history;
         colorList->addStretch();
-        pinList = new QVBoxLayout;
+        pinList = PanelStyle::workspaceSurface(*left,1);
         pinList->setSpacing(PanelStyle::textGap);
-        historyColumns->addLayout(pinList, 1);
         pinList->addWidget(label("已置顶窗口", "workspaceField"));
         emptyPins = label("当前没有置顶的窗口", "muted");
         pinList->addWidget(emptyPins);
@@ -660,6 +661,7 @@ struct Toolbox::State
                 break;
         }
         refreshColors();
+        alarms = std::make_unique<AlarmPanel>(*page, settings, &owner);
         page->addStretch();
         QObject::connect(&track, &QTimer::timeout, &owner, [this] { updatePins(); });
     }
@@ -687,6 +689,7 @@ struct Toolbox::State
     std::vector<PinnedWindow> pins;
     QList<QWidget *> rows;
     QVBoxLayout *pinList, *colorList;
+    QPushButton *pickButton = PanelStyle::workspaceAction(Glyph::Pipette, "颜色拾取", "拾取像素并复制色值");
     QPushButton *pinButton = PanelStyle::workspaceAction(Glyph::Pin, "窗口置顶", "选择要保持在前面的窗口");
     QLabel *emptyPins, *emptyColor;
     ColorHistory *colorHistory;
@@ -951,6 +954,14 @@ void Toolbox::cancelSelection()
 void Toolbox::releasePins()
 {
     state->releasePins();
+}
+
+void Toolbox::setShortcuts(const QString &pin, const QString &pick)
+{
+    state->pinButton->setProperty("shortcutLabel", pin);
+    state->pickButton->setProperty("shortcutLabel", pick);
+    state->pinButton->update();
+    state->pickButton->update();
 }
 
 void Toolbox::refreshTheme()

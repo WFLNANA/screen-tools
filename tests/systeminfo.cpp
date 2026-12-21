@@ -115,7 +115,7 @@ int main(int argc, char **argv)
     PanelStyle::roundWindow(window, 19);
     constexpr int margin = PanelStyle::panelShadowMargin;
     window.setContentsMargins(margin, margin, margin, margin);
-    window.resize(760, 460);
+    window.resize(948, 714);
     auto *home = new QWidget;
     window.addWidget(home);
     auto *page = new SystemInfoPage(&window);
@@ -145,20 +145,20 @@ int main(int argc, char **argv)
     check(mean > 790 && mean < 1240, "one-second average interval");
     check(PanelStyle::motionEnabled() ? intermediateFrames > 2 : intermediateFrames == 0, "chart motion preference");
     const auto cards = page->findChildren<QFrame *>("whiteCard");
-    check(cards.size() == 3, "overview, history and network cards");
+    check(cards.size() == 5, "three resources, history and network cards");
     auto checkNetworkLayout = [&] {
-        const auto labels = cards[2]->findChildren<QLabel *>("speedValue");
+        const auto labels = cards[4]->findChildren<QLabel *>("speedValue");
         check(labels.size() == 2, "two network readings");
         for (auto *value : labels)
         {
             const QString direction = value->accessibleName().left(2);
             QWidget *chart = nullptr;
-            for (auto *child : cards[2]->findChildren<QWidget *>())
+            for (auto *child : cards[4]->findChildren<QWidget *>())
                 if (child->accessibleName() == direction + "最近一分钟速度趋势")
                     chart = child;
-            check(chart && chart->y() > value->geometry().bottom() &&
-                      chart->width() == cards[2]->layout()->contentsRect().width(),
-                  "full-width network chart below its reading");
+            check(chart && chart->x() > value->geometry().right() &&
+                      chart->geometry().right() == cards[4]->layout()->contentsRect().right(),
+                  "network chart beside its reading extends to the right inset");
         }
     };
     checkNetworkLayout();
@@ -171,9 +171,11 @@ int main(int argc, char **argv)
                   (value->accessibleName() == "GPU占用" && value->accessibleDescription() == "暂不可用"),
               "real sample or explicit missing GPU counter");
     }
-    check(cards[1]->y() == cards[2]->y() && cards[1]->y() > cards[0]->y(), "wide layout");
+    check(cards[0]->y() == cards[1]->y() && cards[1]->y() == cards[2]->y() &&
+          cards[3]->y() > cards[0]->geometry().bottom() && cards[4]->y() > cards[3]->geometry().bottom(),
+          "resource cards share a row above two full-width trend cards");
     auto *body = page->widget();
-    check(body->height() - cards[1]->geometry().bottom() - 1 == body->layout()->contentsMargins().bottom(),
+    check(body->height() - cards[4]->geometry().bottom() - 1 == body->layout()->contentsMargins().bottom(),
           "trend cards reach the bottom page margin");
     auto *card = cards.front();
     const QRect resting = card->geometry();

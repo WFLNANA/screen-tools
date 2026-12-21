@@ -3,7 +3,7 @@
 #include "capture/timedscreenshot.h"
 #include "ui/panelstyle.h"
 #include "recording/recordhud.h"
-#include "plugins/screenshotocr.h"
+#include "capture/screenshotocr.h"
 #include "capture/scrollstitch.h"
 #include <QColorSpace>
 #include <QSaveFile>
@@ -300,7 +300,7 @@ static void checkDocumentStitching()
     check(samePixels(QImage(png.fileName()), expected),
           "strip boundaries and the original viewport preserve annotation pixels");
 }
-static void checkOcrDialog(const QString &program)
+static void checkOcrDialog()
 {
     QImage sample(930, 140, QImage::Format_RGB32);
     sample.fill(Qt::white);
@@ -349,7 +349,6 @@ static void checkOcrDialog(const QString &program)
         });
         poll.start(40);
         timeout.start(10000);
-        dialog.recognize(program);
         dialog.exec();
     }
     PanelStyle::setTheme(false);
@@ -696,8 +695,11 @@ int main(int argc, char **argv)
         checkTimedScreenshotToolbar();
         return 0;
     }
-    if (args.value(1) == "--ocr-program")
-        checkOcrDialog(args.value(2));
+    if (args.value(1) == "--ocr")
+    {
+        checkOcrDialog();
+        return 0;
+    }
     checkDesktopDisplaySelection();
     checkScopedScreenshot();
     checkTimedScreenshots();
@@ -996,13 +998,12 @@ int main(int argc, char **argv)
     };
     QTimer::singleShot(120, [&] {
         auto *overlay = select(false);
-        check(!overlay->findChild<QToolButton *>("captureExtractText"), "OCR button is absent without the plugin");
+        check(button(overlay, "提取文字")->isEnabled(), "OCR is built into screenshots");
         button(overlay, "取消 (Esc)")->click();
     });
     captureScreenshot(frame, temp.path());
     auto checkResultOwner = [&](QImage image, QWidget &owner) {
         ScreenshotOcrDialog dialog(std::move(image), &owner);
-        dialog.showError("请返回截图后重试。");
         QTimer::singleShot(60, &dialog, [&] {
             check(owner.isVisible() && QApplication::activeModalWidget() == &dialog, "OCR opens over the live capture");
             const auto center = windowBounds(dialog).center();
@@ -1066,16 +1067,25 @@ int main(int argc, char **argv)
     QTimer::singleShot(420, [&] {
         auto *bar = surface("滚动长截图");
         check(bar != nullptr, "long shot preview for OCR");
-        button(bar, "查看全图")->click();
+        auto *view = bar->findChild<QTabBar *>();
+        check(view && view->tabText(1) == "查看全图", "long shot view switch");
+        view->setCurrentIndex(1);
         button(bar, "提取文字")->click();
-        check(bar->isVisible() && button(bar, "跟随拼接")->isChecked(), "OCR leaves the long shot preview mode intact");
+        check(bar->isVisible() && view->currentIndex() == 1, "OCR leaves the long shot preview mode intact");
         paper.offset += 60;
         paper.update();
-        QTimer::singleShot(400, bar, [&, bar] {
+        QTimer::singleShot(0, bar, [&, bar] {
             const auto dimensions = QString("%1 × %2 px").arg(region.width()).arg(region.height() + 60);
             const auto labels = bar->findChildren<QLabel *>();
-            check(std::any_of(labels.cbegin(), labels.cend(), [&](auto *label) { return label->text() == dimensions; }),
-                  "long shot keeps stitching after OCR closes");
+            const auto stitched = [&] {
+                return std::any_of(labels.cbegin(), labels.cend(), [&](auto *label) { return label->text() == dimensions; });
+            };
+            // The capture worker resumes asynchronously after the modal OCR window closes.
+            QElapsedTimer deadline;
+            deadline.start();
+            while (!stitched() && deadline.elapsed() < 2000)
+                wait(30);
+            check(stitched(), "long shot keeps stitching after OCR closes");
             button(bar, "复制长图")->click();
         });
     });
@@ -1104,7 +1114,7 @@ int main(int argc, char **argv)
                 QTimer::singleShot(260, [&] {
                     auto *bar = surface("滚动长截图");
                     check(bar != nullptr, "long shot controls");
-                    check(!bar->findChild<QPushButton *>("longShotExtractText"), "long shot hides OCR without the plugin");
+                    check(button(bar, "提取文字")->isEnabled(), "OCR is built into long shots");
                     int edgeCount = 0, shadeCount = 0;
                     for (auto *layer : QApplication::topLevelWidgets())
                         if (layer->isVisible() &&
@@ -1174,9 +1184,11 @@ int main(int argc, char **argv)
                     auto *scroll = preview->verticalScrollBar();
                     check(scroll->maximum() > 0 && scroll->value() == scroll->maximum(), "preview follows new rows");
                     check(preview->viewport()->grab().toImage() != initialPreview, "preview changed as pages joined");
-                    button(bar, "查看全图")->click();
+                    auto *view = bar->findChild<QTabBar *>();
+                    check(view && view->tabText(0) == "跟随滚动", "follow scroll mode");
+                    view->setCurrentIndex(1);
                     check(scroll->maximum() == 0, "whole image fits in preview");
-                    button(bar, "跟随拼接")->click();
+                    view->setCurrentIndex(0);
                     check(scroll->maximum() > 0 && scroll->value() == scroll->maximum(), "resumed following");
                     saveDialog(path);
                     button(bar, "保存 PNG")->click();

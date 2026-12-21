@@ -192,6 +192,10 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     col->setSpacing(8);
     auto *titleRow = new QHBoxLayout;
     col->addLayout(titleRow);
+    auto *symbol = new QLabel;
+    symbol->setPixmap(PanelStyle::icon(PanelStyle::Glyph::LongShot,false,PanelStyle::tokens().link)
+                        .pixmap({20,20},bar.devicePixelRatioF()));
+    titleRow->addWidget(symbol);
     auto *title = new PreviewTitle("长截图预览");
     title->setObjectName("section");
     titleRow->addWidget(title, 1);
@@ -214,8 +218,14 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     const QSize space = target->availableGeometry().size();
     bar.setFixedWidth(qMin(324, space.width()));
     const int previewWidth = qMax(1, bar.width() - col->contentsMargins().left() - col->contentsMargins().right());
-    const int maxPreviewHeight = qMax(80, qMin(372, space.height() - (extractText ? 206 : 170)));
+    const int maxPreviewHeight = qMax(80, qMin(372, space.height() - 254));
     preview->setFixedHeight(qBound(1, qRound(previewWidth * qreal(region.height()) / region.width()), maxPreviewHeight));
+    auto *viewMode = PanelStyle::sectionTabs();
+    viewMode->setAccessibleName("长截图预览方式");
+    viewMode->setExpanding(true);
+    viewMode->addTab("跟随滚动");
+    viewMode->addTab("查看全图");
+    col->addWidget(viewMode);
     col->addWidget(preview);
     auto *details = new QHBoxLayout;
     col->addLayout(details);
@@ -227,14 +237,8 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     direction->addItems({"向下", "向上"});
     direction->setMinimumWidth(78);
     details->addWidget(direction);
-    auto *fit = new QPushButton("查看全图");
-    fit->setCheckable(true);
-    fit->setAccessibleName("查看全图");
-    details->addWidget(fit);
-    QObject::connect(fit, &QPushButton::toggled, &bar, [&](bool on) {
-        preview->setOverview(on);
-        fit->setText(on ? "跟随拼接" : "查看全图");
-        fit->setAccessibleName(fit->text());
+    QObject::connect(viewMode,&QTabBar::currentChanged,&bar,[preview](int index){
+        preview->setOverview(index == 1);
     });
     auto *hint = new QLabel("在选区内向上或向下滚动，自动拼接");
     hint->setWordWrap(true);
@@ -251,13 +255,10 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     auto *save = new QPushButton("保存 PNG");
     save->setObjectName("accent");
     row->addWidget(save);
-    QPushButton *ocr = nullptr;
-    if (extractText)
-    {
-        ocr = new QPushButton("提取文字");
-        ocr->setObjectName("longShotExtractText");
-        col->addWidget(ocr, 0, Qt::AlignRight);
-    }
+    auto *ocr = new QPushButton("提取文字");
+    ocr->setObjectName("longShotExtractText");
+    ocr->setIcon(PanelStyle::icon(PanelStyle::Glyph::TextScan));
+    col->addWidget(ocr);
     auto dimensions = [&] {
         summary->setText(QString("%1 × %2 px").arg(region.width()).arg(stitch.height()));
         preview->imageChanged();
@@ -479,8 +480,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         save->setEnabled(false);
         copy->setEnabled(false);
         autoScroll->setEnabled(false);
-        if (ocr)
-            ocr->setEnabled(false);
+        ocr->setEnabled(false);
         hint->setText("正在保存长截图…");
         // Give the encoder its own snapshot of the tiles and annotation cache.
         QMetaObject::invokeMethod(worker, [&, path, snapshot = stitch, paint = annotate] {
@@ -505,8 +505,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
                 save->setEnabled(true);
                 copy->setEnabled(true);
                 autoScroll->setEnabled(true);
-                if (ocr)
-                    ocr->setEnabled(true);
+                ocr->setEnabled(true);
                 hint->setText("可继续滚动或重试保存");
                 if (bar.isVisible())
                     sample.start(30);
@@ -515,8 +514,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     };
     QObject::connect(copy, &QPushButton::clicked, &bar, [&] { finish(Output::Copy); });
     QObject::connect(save, &QPushButton::clicked, &bar, [&] { finish(Output::Save); });
-    if (ocr)
-        QObject::connect(ocr, &QPushButton::clicked, &bar, [&] { finish(Output::Text); });
+    QObject::connect(ocr, &QPushButton::clicked, &bar, [&] { finish(Output::Text); });
     QEventLoop loop;
     QObject::connect(&bar, &QDialog::finished, &loop, &QEventLoop::quit);
     for (const auto &tile : frame.monitors)

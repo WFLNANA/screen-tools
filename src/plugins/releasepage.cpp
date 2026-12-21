@@ -1,7 +1,6 @@
 #include "releasepage.h"
 #include "builtinplugins.h"
 #include "ui/panelstyle.h"
-#include "screenshotocr.h"
 #include <QAccessible>
 #include <QDesktopServices>
 #include <QImageReader>
@@ -20,6 +19,8 @@
 
 namespace
 {
+constexpr auto screenshotOcrId = "screenshot-ocr";
+
 PanelStyle::Glyph pluginGlyph(const QString &id)
 {
     using PanelStyle::Glyph;
@@ -302,6 +303,27 @@ QPushButton *actionButton(const QString &text, bool primary = false)
     return button;
 }
 
+QJsonArray catalogRows(const QJsonObject &response)
+{
+    auto rows = response.value("plugins").toArray();
+    // Older catalogs still offer OCR. Keep only the uninstall action for existing copies.
+    for (qsizetype i = rows.size(); i > 0; --i)
+    {
+        auto plugin = rows.at(i - 1).toObject();
+        if (plugin.value("id").toString() != screenshotOcrId)
+            continue;
+        if (plugin.value("installed").toString().isEmpty())
+            rows.removeAt(i - 1);
+        else
+        {
+            for (const auto *field : {"available", "required", "rollback", "description"})
+                plugin.remove(field);
+            rows.replace(i - 1, plugin);
+        }
+    }
+    return rows;
+}
+
 QJsonObject pluginRow(const QJsonArray &rows, const QString &id)
 {
     for (const auto &row : rows)
@@ -343,11 +365,12 @@ QString pluginUsageHint(const QJsonObject &plugin)
 {
     if (!isHostFeature(plugin))
         return {};
+    if (plugin.value("id").toString() == screenshotOcrId)
+        return "截图 OCR 已内置。截图后点击「提取文字」即可使用，卸载旧插件不影响识别。";
     const auto hint = plugin.value("usageHint").toString().trimmed();
     if (!hint.isEmpty())
         return hint;
-    return plugin.value("id").toString() == screenshotOcrId ? "截图后，在截图工具栏点击「提取文字」。"
-                                                           : "安装后，从简助手中对应的功能入口使用。";
+    return "安装后，从简助手中对应的功能入口使用。";
 }
 
 QString pluginCategoryAndState(const QJsonObject &plugin)
@@ -668,7 +691,6 @@ ReleasePage::ReleasePage(QSettings &settings, std::function<QString()> restart,
     connect(reload, &QPushButton::clicked, this, &ReleasePage::refresh);
     connect(emptyAction, &QPushButton::clicked, this, &ReleasePage::refresh);
     renderPlugins();
-    readInstalledScreenshotOcr();
 }
 
 void ReleasePage::activate()
@@ -727,29 +749,6 @@ QProcess *ReleasePage::run(const QStringList &args, Completion done, Progress pr
     return process;
 }
 
-void ReleasePage::readInstalledScreenshotOcr()
-{
-    if (helper().isEmpty())
-        return;
-    if (pluginProcess)
-    {
-        QTimer::singleShot(700, this, &ReleasePage::readInstalledScreenshotOcr);
-        return;
-    }
-    pluginProcess = run({"plugins", qApp->applicationVersion(), "offline"}, [this](const QJsonObject &response) {
-        if (response.value("ok").toBool())
-            ocrInstalled = pluginRow(response.value("plugins").toArray(), screenshotOcrId).value("canOpen").toBool();
-        else if (response.value("message").toString() == "另一个安装或更新任务正在进行，请稍后重试。")
-        {
-            // The update helper may still hold its lock while this version acknowledges startup.
-            QTimer::singleShot(700, this, &ReleasePage::readInstalledScreenshotOcr);
-            return;
-        }
-        if (isVisible())
-            refresh();
-    });
-}
-
 void ReleasePage::refresh()
 {
     if (catalogLoading || helper().isEmpty())
@@ -768,13 +767,10 @@ void ReleasePage::refresh()
         const auto text = response.value("message").toString();
         const bool wasUnavailable = catalogUnavailable;
         catalogUnavailable = !ok || !text.isEmpty();
-        auto rows = response.value("plugins").toArray();
+        auto rows = catalogRows(response);
         const bool changed = ok && (!catalogUnavailable || plugins.isEmpty()) && rows != plugins;
         if (changed)
-        {
             plugins = std::move(rows);
-            ocrInstalled = pluginRow(plugins, screenshotOcrId).value("canOpen").toBool();
-        }
         message(catalogStatus, text);
         if (firstLoad || changed || (plugins.isEmpty() && wasUnavailable != catalogUnavailable))
             renderPlugins();
@@ -890,7 +886,7 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     item->setParent(parent);
     item->setObjectName("pluginItem");
     item->setMinimumWidth(pluginItemMinimumWidth);
-    item->setFixedHeight(94);
+    item->setFixedHeight(118);
     auto *layers = new QGridLayout(item);
     layers->setContentsMargins(0, 0, 0, 0);
     ItemControls controls;
@@ -903,11 +899,13 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
     controls.primary->setAccessibleName((canLaunch ? "打开 " : "查看详情 ") + name);
     layers->addWidget(controls.primary, 0, 0);
 
-    auto *content = new QHBoxLayout;
-    content->setContentsMargins(14, 10, 14, 10);
+    auto *content = new QVBoxLayout;
+    auto *summary = new QHBoxLayout;
+    content->setContentsMargins(14, 12, 14, 12);
+    content->addLayout(summary);
     content->setSpacing(8);
     controls.icon = new PluginIconTile(plugin, installed, hasUpdate);
-    content->addWidget(controls.icon, 0, Qt::AlignVCenter);
+    summary->addWidget(controls.icon, 0, Qt::AlignVCenter);
     auto *identity = new QVBoxLayout;
     identity->setSpacing(5);
     identity->setAlignment(Qt::AlignVCenter);
@@ -921,12 +919,17 @@ QWidget *ReleasePage::makePluginItem(const QJsonObject &plugin, QWidget *parent)
         detail->setAttribute(Qt::WA_TransparentForMouseEvents);
         identity->addWidget(detail);
     }
-    content->addLayout(identity, 1);
+    summary->addLayout(identity, 1);
     controls.details = actionButton("详情");
     controls.details->setObjectName("pluginDetail");
     controls.details->setMinimumWidth(48);
     controls.details->setAccessibleName("插件详情 " + name);
-    content->addWidget(controls.details, 0, Qt::AlignVCenter);
+    auto *commands = new QHBoxLayout;
+    auto *state = label(canLaunch ? "打开  ↗" : installed ? "已安装" : "未安装",canLaunch ? "pluginLaunch" : "muted");
+    state->setAttribute(Qt::WA_TransparentForMouseEvents);
+    commands->addWidget(state,1);
+    commands->addWidget(controls.details);
+    content->addLayout(commands);
     layers->addLayout(content, 0, 0);
     controls.primary->lower();
     QWidget::setTabOrder(controls.primary, controls.details);
@@ -1250,8 +1253,6 @@ void ReleasePage::pluginAction(const QString &command, const QString &id, const 
         if (install || uninstall)
         {
             ++pluginRevision;
-            if (id == screenshotOcrId)
-                ocrInstalled = !uninstall;
             refreshAfterAction(id, uninstall, version);
         }
         else
@@ -1283,7 +1284,7 @@ void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QS
         if (!uninstall)
             fallback.insert("installed", version);
 
-        const auto latest = response.value("plugins").toArray();
+        const auto latest = catalogRows(response);
         auto refreshed = pluginRow(latest, id);
         if (response.value("ok").toBool() && response.value("message").toString().isEmpty())
             plugins = latest;
@@ -1297,7 +1298,10 @@ void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QS
             for (qsizetype i = 0; i < plugins.size(); ++i)
                 if (plugins.at(i).toObject().value("id").toString() == id)
                 {
-                    plugins.replace(i, refreshed.isEmpty() ? fallback : refreshed);
+                    if (uninstall && id == screenshotOcrId)
+                        plugins.removeAt(i);
+                    else
+                        plugins.replace(i, refreshed.isEmpty() ? fallback : refreshed);
                     break;
                 }
         }
@@ -1305,32 +1309,6 @@ void ReleasePage::refreshAfterAction(const QString &id, bool uninstall, const QS
         const QString result = uninstall ? "已卸载" : rollback ? "回退完成" : updating ? "更新完成" : "安装完成";
         showPluginActivity(id, {result});
         renderPlugins();
-    });
-}
-
-void ReleasePage::extractScreenshotText(QImage image, QWidget &owner)
-{
-    ScreenshotOcrDialog dialog(std::move(image), &owner);
-    verifyScreenshotOcr(&dialog);
-    dialog.exec();
-}
-
-void ReleasePage::verifyScreenshotOcr(ScreenshotOcrDialog *dialog)
-{
-    if (pluginProcess)
-    {
-        QTimer::singleShot(120, dialog, [this, dialog] { verifyScreenshotOcr(dialog); });
-        return;
-    }
-    run({"plugin-open", qApp->applicationVersion(), screenshotOcrId},
-        [dialog = QPointer<ScreenshotOcrDialog>(dialog)](const QJsonObject &response) {
-        if (!dialog)
-            return;
-        const auto program = response.value("program").toString();
-        if (response.value("ok").toBool() && !program.isEmpty())
-            dialog->recognize(program);
-        else
-            dialog->showError(response.value("message").toString("无法打开截图 OCR，请在插件中心重新安装。"));
     });
 }
 

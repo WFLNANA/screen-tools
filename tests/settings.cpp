@@ -453,7 +453,7 @@ int main(int argc, char **argv)
             app.processEvents();
             button(*date, "选择时间")->click();
             app.processEvents();
-            auto *popup = QApplication::activePopupWidget();
+            QPointer<QWidget> popup = QApplication::activePopupWidget();
             check(popup && popup->objectName() == "timePopup", "time picker opens");
             QWidget *calendar = nullptr;
             for (auto *child : popup->findChildren<QWidget *>())
@@ -474,23 +474,32 @@ int main(int argc, char **argv)
             auto pickRow = [&](QString title, int row) {
                 auto *list = named<QListWidget>(*popup, title);
                 auto *vp = list->viewport();
-                const QPoint original = QCursor::pos();
-                auto restorePointer = qScopeGuard([&] { QCursor::setPos(original); });
-                auto settle = [] {
+                // Exercise the viewport without moving the user's desktop pointer.
+                auto hover = [vp](QPoint pos) {
+                    const auto global = vp->mapToGlobal(pos);
+                    QEnterEvent enter(pos, vp->mapTo(vp->window(), pos), global);
+                    QApplication::sendEvent(vp, &enter);
+                    QMouseEvent move(QEvent::MouseMove, pos, global, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+                    QApplication::sendEvent(vp, &move);
+                };
+                auto settle = [&popup] {
                     QEventLoop loop;
                     QTimer::singleShot(210, &loop, &QEventLoop::quit);
-                    loop.exec();
+                    loop.exec(QEventLoop::ExcludeUserInputEvents);
+                    check(popup && popup->isVisible(), "time picker stays open during hover");
                 };
-                QCursor::setPos(vp->mapToGlobal(vp->rect().center()));
+                hover(vp->rect().center());
                 settle();
                 list->scrollToBottom();
                 list->scrollToItem(list->item(row), QAbstractItemView::PositionAtCenter);
-                app.processEvents();
+                app.processEvents(QEventLoop::ExcludeUserInputEvents);
+                check(popup && popup->isVisible(), "time picker stays open during scroll");
                 const auto nearby = list->visualItemRect(list->item(row + 1)).intersected(vp->rect());
-                QCursor::setPos(popup->mapToGlobal(QPoint(12,12)));
+                QEvent leave(QEvent::Leave);
+                QApplication::sendEvent(vp, &leave);
                 settle();
                 const auto idle = vp->grab(nearby).toImage();
-                QCursor::setPos(vp->mapToGlobal(nearby.center()));
+                hover(nearby.center());
                 settle();
                 check(!nearby.isEmpty() && vp->grab(nearby).toImage() != idle, "visible row hover after scroll");
                 QPoint at = list->visualItemRect(list->item(row)).center();

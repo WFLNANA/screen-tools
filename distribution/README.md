@@ -40,11 +40,13 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
 
 文件快速搜索插件的 ZIP 包包含独立 Qt 运行时。早期的文件快速搜索安装包仍可在新版主程序中校验并打开，由主程序显示同一套搜索窗口。自动索引本地固定磁盘，默认跳过系统目录和常见开发依赖、缓存目录。自定义排除目录随插件数据保留。
 
-### 截图 OCR 插件
+### 内置截图 OCR
 
-目录 ID 使用 `screenshot-ocr`，名称使用「截图 OCR」，使用方式为「功能扩展」。客户端从 1.0.8 开始支持截图工具栏中的「提取文字」。安装后从截图工具栏使用，点击插件卡片可查看入口说明。发布时先提供兼容的主程序版本，再在插件中心发布此插件。
+便携版和安装版都随主程序分发离线识别引擎。`build.ps1` 默认从仓库根目录下的 `.local-env/ocr-runtime` 读取，也可传入 `-OcrRuntime C:\DeskToolsRelease\ocr-runtime`。构建时只将运行文件、模型和许可材料复制到主程序旁的 `ocr` 目录。已有的 OCR 插件运行目录可直接用作构建输入。
 
-将 Windows x64 Tesseract 的 `tesseract.exe` 和运行所需的 DLL 放在同一个目录，将 `chi_sim.traineddata` 和 `eng.traineddata` 放入其 `tessdata` 子目录，并把引擎、依赖和模型的再分发材料放入 `licenses` 子目录。可使用 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 语言模型。
+将支持 PNG 输入的 Windows x64 Tesseract 的 `tesseract.exe` 和运行所需的 DLL 放在同一个目录，将 `chi_sim.traineddata` 和 `eng.traineddata` 放入其 `tessdata` 子目录，并把引擎、依赖和模型的再分发材料放入 `licenses` 子目录。可使用 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 语言模型。
+
+以下命令仅用于维护旧版客户端的 `screenshot-ocr` 功能扩展。新版客户端只为已安装的旧插件提供卸载入口。
 
 ```powershell
 ./distribution/build-ocr-plugin.ps1 -RuntimeDirectory C:\DeskToolsRelease\ocr-runtime -Version 1.0.0 -MinHost 1.0.8 `

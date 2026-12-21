@@ -1,7 +1,6 @@
 #include "app/mainwindow.h"
 #include "ui/panelstyle.h"
 #include <QtWidgets>
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -144,7 +143,7 @@ int main(int argc, char **argv)
                 check(status->text().startsWith("上次检查"), "startup has a check recorded for today");
                 waitFor([&] { return status->text().startsWith("发现可用版本"); },
                         "startup checks again even after a successful check today", 9000);
-                app.quit();
+                app.exit(0);
             });
             runMainWindow(app, trayStartup);
         }
@@ -161,6 +160,13 @@ int main(int argc, char **argv)
         checkButton->click();
         waitFor([&] { return top->isVisible() && top->isEnabled(); }, "new version appears in the toolbar");
         check(top->accessibleName() == "下载更新" && !top->icon().isNull(), "update icon names the download action");
+        QApplication::processEvents();
+        check(top->y() >= 0 && top->y() <= 10, "title actions stay near the top of the panel");
+        for (const auto *name : {"folderShortcut", "lockWindow", "windowControl", "closeWindow"})
+        {
+            auto *control = top->parentWidget()->findChild<QToolButton *>(name);
+            check(control && control->y() == top->y(), "all title actions align with the update button");
+        }
         capture("update-available-light");
         top->click();
         waitFor([&] { return top->text() == "50%"; }, "toolbar click starts the download and shows progress");
@@ -171,12 +177,6 @@ int main(int argc, char **argv)
         finish.close();
         waitFor([&] { return top->text() == "重启安装" && top->isEnabled(); }, "verified download offers restart");
         capture("update-ready-light");
-        waitFor([] {
-            const auto processes = panel()->findChildren<QProcess *>();
-            return std::all_of(processes.cbegin(), processes.cend(), [](const QProcess *process) {
-                return process->state() == QProcess::NotRunning;
-            });
-        }, "startup plugin helper has finished before exercising the restart handoff");
         QSettings settings;
         settings.sync();
         const auto settingsPath = settings.fileName();
@@ -193,7 +193,8 @@ int main(int argc, char **argv)
             check(QDir().rmdir(settingsPath) && QFile::rename(settingsPath + ".backup", settingsPath),
                   "restore the settings fixture");
             stayedOpen = true;
-            app.quit();
+            // End the test loop even when the visible panel handles Close by hiding to the tray.
+            app.exit(0);
         });
     });
     runMainWindow(app, false);
@@ -233,7 +234,7 @@ int main(int argc, char **argv)
     QTimer::singleShot(0, &app, [&] {
         check(screenshotDelay()->value() == 23 && PanelStyle::darkTheme(), "the new version restores screenshot and appearance settings");
         check(panel()->findChild<QToolButton *>("updateShortcut")->isHidden(), "the installed update is removed from the toolbar");
-        app.quit();
+        app.exit(0);
     });
     runMainWindow(app, false);
     puts("PASS: toolbar update, download progress, restart, and saved preferences");

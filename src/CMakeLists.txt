@@ -19,6 +19,7 @@ add_library(desk_capture STATIC
     capture/capture.cpp
     capture/displayselection.cpp
     capture/longshot.cpp
+    capture/screenshotocr.cpp
     capture/scrollstitch.cpp
     capture/selectionoverlay.cpp
     capture/timedscreenshot.cpp
@@ -34,7 +35,7 @@ target_link_libraries(desk_display PUBLIC Qt6::Core PRIVATE advapi32 gdi32 user3
 add_library(desk_builtin_plugins STATIC plugins/builtinplugins.cpp)
 target_link_libraries(desk_builtin_plugins PUBLIC Qt6::Widgets PRIVATE desk_ui user32)
 
-add_library(desk_plugins STATIC plugins/releasepage.cpp plugins/screenshotocr.cpp)
+add_library(desk_plugins STATIC plugins/releasepage.cpp)
 target_link_libraries(desk_plugins PUBLIC Qt6::Widgets PRIVATE desk_builtin_plugins desk_ui user32)
 
 add_library(desk_settings STATIC settings/settingspage.cpp)

@@ -1,13 +1,13 @@
 #include "screenshotocr.h"
 #include "ui/panelstyle.h"
 #include <QBuffer>
-#include <QFileInfo>
+#include <QDir>
 #include <QThread>
 #include <memory>
 #include <windows.h>
 
 ScreenshotOcrDialog::ScreenshotOcrDialog(QImage image, QWidget *owner)
-    : QDialog(owner, Qt::Dialog | Qt::WindowStaysOnTopHint), image(std::move(image))
+    : QDialog(owner, Qt::Dialog | Qt::WindowStaysOnTopHint)
 {
     setObjectName("panel");
     setWindowTitle("提取文字");
@@ -88,6 +88,7 @@ ScreenshotOcrDialog::ScreenshotOcrDialog(QImage image, QWidget *owner)
     actions->addWidget(back);
     copy = new QPushButton("复制全部");
     copy->setObjectName("accent");
+    copy->setIcon(PanelStyle::icon(PanelStyle::Glyph::Copy,false,PanelStyle::tokens().accentInk));
     copy->setAutoDefault(false);
     copy->setEnabled(false);
     connect(copy, &QPushButton::clicked, this, [this] {
@@ -104,8 +105,15 @@ ScreenshotOcrDialog::ScreenshotOcrDialog(QImage image, QWidget *owner)
     if (screen)
     {
         const QRect work = screen->availableGeometry().adjusted(12, 12, -12, -12);
-        resize(QSize(600, 428).boundedTo(work.size()));
-        move(work.center() - rect().center());
+        const auto area = owner ? owner->property("captureBounds").toRect() : QRect();
+        const int left = area.left() - work.left(), right = work.right() - area.right();
+        const bool beside = area.isValid() && qMax(left,right) >= 376;
+        resize(QSize(beside ? 372 : 540, 428).boundedTo(work.size()));
+        if (beside)
+            move(right >= left ? area.right()+4 : area.left()-width()-4,
+                 qBound(work.top(),area.top()-PanelStyle::panelShadowMargin,qMax(work.top(),work.bottom()-height()+1)));
+        else
+            move(work.center()-rect().center());
     }
     if (auto *capturePanel = qobject_cast<QDialog *>(owner))
         connect(capturePanel, &QDialog::finished, this, &QDialog::reject);
@@ -116,7 +124,7 @@ ScreenshotOcrDialog::ScreenshotOcrDialog(QImage image, QWidget *owner)
 
     connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
-            showError("无法启动 OCR 引擎，请在插件中心重新安装截图 OCR。");
+            showError("无法启动内置识别引擎，请重新打开简助手或修复安装。");
     });
     connect(&process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus reason) {
@@ -139,6 +147,7 @@ ScreenshotOcrDialog::ScreenshotOcrDialog(QImage image, QWidget *owner)
         feedback->setText("识别完成");
         copy->setEnabled(true);
     });
+    recognize(std::move(image));
 }
 
 ScreenshotOcrDialog::~ScreenshotOcrDialog()
@@ -159,8 +168,16 @@ void ScreenshotOcrDialog::showError(const QString &message)
     detail->show();
 }
 
-void ScreenshotOcrDialog::recognize(const QString &program)
+void ScreenshotOcrDialog::recognize(QImage image)
 {
+    const QDir runtime(QCoreApplication::applicationDirPath() + "/ocr");
+    if (!runtime.exists("tessdata/chi_sim.traineddata") || !runtime.exists("tessdata/eng.traineddata"))
+    {
+        showError("缺少内置识别语言包，请重新打开简助手或修复安装。");
+        return;
+    }
+    process.setProgram(runtime.filePath("tesseract.exe"));
+    process.setWorkingDirectory(runtime.absolutePath());
     auto png = std::make_shared<QByteArray>();
     auto *encoder = QThread::create([snapshot = std::move(image), png] {
         QBuffer bytes(png.get());
@@ -168,15 +185,13 @@ void ScreenshotOcrDialog::recognize(const QString &program)
             png->clear();
     });
     connect(encoder, &QThread::finished, encoder, &QObject::deleteLater);
-    connect(encoder, &QThread::finished, this, [this, program, png] {
+    connect(encoder, &QThread::finished, this, [this, png] {
         if (png->isEmpty())
         {
             showError("无法读取截图图像，请重新截图。");
             return;
         }
         status->setText("正在本地识别…");
-        process.setProgram(program);
-        process.setWorkingDirectory(QFileInfo(program).absolutePath());
         process.setArguments({"stdin", "stdout", "--tessdata-dir", "tessdata", "-l", "chi_sim+eng"});
         process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
             args->flags |= CREATE_NO_WINDOW;

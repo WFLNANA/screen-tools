@@ -1,5 +1,6 @@
 #include "capture.h"
 #include "longshot.h"
+#include "screenshotocr.h"
 #include "ui/panelstyle.h"
 #include "recordingregion.h"
 #include "recording/recordresolution.h"
@@ -648,6 +649,9 @@ class Overlay final : public QWidget
             break;
         case Tool::Ocr: {
             QPointer<QWidget> focus = focusWidget();
+            auto bounds = local(s.selection.intersected(tile.physical)).toAlignedRect();
+            bounds.moveTopLeft(mapToGlobal(bounds.topLeft()));
+            setProperty("captureBounds", bounds);
             s.extractText(s.result(), *this);
             if (!s.exiting)
             {
@@ -815,7 +819,7 @@ class Overlay final : public QWidget
             .arg(t.radiusChip + 1)
             .arg(PanelStyle::cssGradient(t.accentFrom, t.accentTo), PanelStyle::cssColor(t.accentInk))
             .arg(PanelStyle::cssColor(t.accentTo), PanelStyle::cssColor(t.accentPressed));
-        const QString frameStyle = QString("QFrame#%1{background:%2;border:1px solid %3;border-radius:%4px;}");
+        const QString frameStyle = QString("QFrame#%1{background:%2;border:0 solid %3;border-radius:%4px;}");
         const auto numberStyle = QString("QWidget#captureTiming QLabel{color:%1;}"
                                          "QWidget#captureTiming QSpinBox{background:%2;color:%1;border:1px solid %3;"
                                          "border-radius:%4px;padding:2px 4px;}"
@@ -852,8 +856,6 @@ class Overlay final : public QWidget
         int rowWidth = 0;
         for (const auto &entry : tools)
         {
-            if (entry.tool == Tool::Ocr && !s.extractText)
-                continue;
             if (entry.tool == Tool::Timing && !s.timing)
                 continue;
             auto *b = new QToolButton(bar);
@@ -877,10 +879,10 @@ class Overlay final : public QWidget
             if (primary)
             {
                 b->setObjectName("capturePrimary");
-                b->setText("复制");
+                b->setText("复制并完成");
                 b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             }
-            const int itemWidth = primary ? qMax(72, b->sizeHint().width()) :
+            const int itemWidth = primary ? qMax(118, b->sizeHint().width()) :
                                   (entry.tool == Tool::Ocr || timing) ? b->sizeHint().width() + 6 : 34;
             b->setFixedSize(itemWidth, 34);
             constexpr int spacing = 3, dividerWidth = 5;
@@ -1023,7 +1025,7 @@ class Overlay final : public QWidget
             const int minY = margin + (optionsAbove ? extra : 0);
             const int maxY = height() - margin - bar->height() - (optionsAbove ? 0 : extra);
             y = qBound(minY, y, qMax(minY, maxY));
-            const int x = qRound(r.right()) - bar->width();
+            const int x = qRound(r.center().x() - bar->width()/2.);
             bar->move(qBound(margin, x, qMax(margin, width() - margin - bar->width())), y);
             bar->show();
             bar->raise();
@@ -1611,9 +1613,11 @@ std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame
 
 std::optional<TimedScreenshotSelection> captureScreenshot(
     const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling,
-    const ExtractScreenshotText &extractText, const QRect &initialRegion,
+    ExtractScreenshotText extractText, const QRect &initialRegion,
     const std::optional<TimedScreenshotOptions> &timing, bool openTiming)
 {
+    if (!extractText)
+        extractText = [](QImage image, QWidget &owner) { ScreenshotOcrDialog(std::move(image), &owner).exec(); };
     if (scrolling)
     {
         Session session(frame, false, {});

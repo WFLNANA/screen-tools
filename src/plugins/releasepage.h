@@ -7,7 +7,6 @@
 
 class QProcess;
 class PluginIconTile;
-class ScreenshotOcrDialog;
 class ReleasePage final : public QWidget
 {
   public:
@@ -15,8 +14,6 @@ class ReleasePage final : public QWidget
                 std::function<void(const QString &, bool warning)> notify, QWidget *parent = nullptr);
     ~ReleasePage() override;
     void activate();
-    bool screenshotOcrAvailable() const { return ocrInstalled; }
-    void extractScreenshotText(QImage image, QWidget &owner);
     bool hasOpenPlugins() const { return !openProcesses.isEmpty(); }
     bool canRestart() const { return openProcesses.isEmpty() && !pluginProcess && !catalogLoading && activePlugin.isEmpty(); }
     void addUpdateSettings(QVBoxLayout *layout, QToolButton &button);
@@ -59,7 +56,6 @@ class ReleasePage final : public QWidget
     };
     enum class UpdateOperation { Idle, Checking, Downloading, ConfirmingRestart };
     QProcess *run(const QStringList &args, Completion done, Progress progress = {});
-    void readInstalledScreenshotOcr();
     void refresh();
     void renderPlugins(bool resetScroll = false);
     QWidget *makePluginItem(const QJsonObject &plugin, QWidget *parent);
@@ -78,7 +74,6 @@ class ReleasePage final : public QWidget
     bool cancelPluginDownload(const QString &id);
     void pluginAction(const QString &command, const QString &id, const QStringList &extra = {});
     void openPlugin(const QString &id, const QJsonObject &response);
-    void verifyScreenshotOcr(ScreenshotOcrDialog *dialog);
     QFrame *makeUpdateCard();
     void checkStartupUpdate();
     void checkUpdate(bool automatic = false, bool resumeAction = false);
@@ -119,7 +114,6 @@ class ReleasePage final : public QWidget
     QLabel *emptyTitle = nullptr, *emptyDetail = nullptr;
     QPushButton *emptyAction = nullptr;
     bool hasCatalog = false, catalogUnavailable = false, catalogLoading = false;
-    bool ocrInstalled = false;
     quint64 pluginRevision = 0;
     int pluginColumns = 0;
     QPushButton *reload = nullptr;
