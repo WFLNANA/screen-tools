@@ -178,8 +178,15 @@ static void checkWindowSelection(Paper &paper, const QString &directory)
                          Qt::NoButton, Qt::NoButton, Qt::NoModifier);
         QApplication::sendEvent(view, &move);
     };
+    const auto pointerBefore = QCursor::pos();
     QTimer::singleShot(125, enter);
-    check(pickRegion(frame) == lowerBounds, "stationary cursor keeps the foreground window selected for recording");
+    const auto picked = pickRegion(frame);
+    if (picked != lowerBounds)
+        qWarning() << "Window selection: expected" << lowerBounds << "foreground" << frame.foregroundWindow
+                   << "picked" << picked.value_or(QRect()) << "upper" << upperBounds
+                   << "cursor" << pointerBefore << QCursor::pos() << "style"
+                   << Qt::hex << GetWindowLongPtrW(lowerHandle, GWL_EXSTYLE);
+    check(picked == lowerBounds, "stationary cursor keeps the foreground window selected for recording");
 
     const QString path = QDir(directory).filePath("window.png");
     QTimer::singleShot(125, [&] {
@@ -1002,6 +1009,16 @@ int main(int argc, char **argv)
         button(overlay, "取消 (Esc)")->click();
     });
     captureScreenshot(frame, temp.path());
+    int automaticOcr = 0;
+    QTimer::singleShot(120, [&] {
+        auto *overlay = select(false);
+        check(automaticOcr == 1, "the text shortcut extracts on the first confirmed selection");
+        button(overlay, "取消 (Esc)")->click();
+    });
+    captureScreenshot(frame, temp.path(), false, false, [&](QImage image, QWidget &owner) {
+        check(owner.isVisible() && image.size() == region.size(), "text shortcut uses selected pixels");
+        ++automaticOcr;
+    }, {}, {}, CaptureStart::ExtractText);
     auto checkResultOwner = [&](QImage image, QWidget &owner) {
         ScreenshotOcrDialog dialog(std::move(image), &owner);
         QTimer::singleShot(60, &dialog, [&] {

@@ -15,6 +15,7 @@ configure_file(package/app.rc.in app.rc @ONLY)
 set(DESK_PANEL_SOURCES
     src/app/mainwindow.cpp
     src/app/quickpanel.cpp
+    src/app/skyline.cpp
     src/app/toolbox.cpp
     src/app/alarm.cpp
 )
@@ -27,7 +28,7 @@ target_compile_definitions(ScreenDesk PRIVATE DESKTOOLS_VERSION="${DESKTOOLS_VER
 target_link_libraries(ScreenDesk PRIVATE ${DESK_PANEL_LIBRARIES})
 qt_add_resources(desk_ui "theme_artwork" PREFIX "/themes" BASE "package"
     FILES package/qinglan-banner.png package/jigui-banner.png
-          package/jianshan-day.png package/jianshan-night.png)
+          package/jianshan-day.png package/jianshan-night.png package/skyline-icons.png)
 
 option(DESK_BUILD_SEARCH_PLUGIN "Build the standalone file search plugin" OFF)
 if(DESK_BUILD_SEARCH_PLUGIN)

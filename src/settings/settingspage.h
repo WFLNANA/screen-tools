@@ -61,6 +61,7 @@ class SettingsPage final : public QObject
                  std::function<void()> surfacesChanged = {});
     ~SettingsPage();
     void restore();
+    QCheckBox *skylineToggle = nullptr;
     void addNavigation(QVBoxLayout &layout, QWidget *memo, QWidget *updates);
     std::function<void(bool, QList<TaskMetric>, TaskbarRows, TaskbarPosition)> monitorChanged;
     QString shortcutText(int action) const;

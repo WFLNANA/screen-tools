@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "quickpanel.h"
+#include "skyline.h"
 #include "toolbox.h"
 #include "capture/capture.h"
 #include "capture/recordingregion.h"
@@ -199,6 +200,7 @@ class Panel final : public QWidget
     bool scheduledSession = false;
     Eyes eyes;
     QSettings cfg;
+    Skyline skyline{cfg};
     QSystemTrayIcon tray;
     QMenu trayMenu;
     QMenu *quickTray = nullptr;
@@ -539,6 +541,7 @@ class Panel final : public QWidget
             say("请先结束当前截图或录制任务。", Notification::Tone::Warning);
             return;
         }
+        skyline.dismiss();
         selecting = true;
         const bool reopen = isVisible() && !isMinimized();
         const bool activate = isActiveWindow();
@@ -672,7 +675,7 @@ class Panel final : public QWidget
                 });
         return true;
     }
-    void capture(bool record, bool full, bool scrolling = false, bool openTiming = false)
+    void capture(bool record, bool full, bool scrolling = false, CaptureStart start = CaptureStart::Edit)
     {
         if (selecting || rec.busy() || timedScreenshot.busy())
             return;
@@ -682,6 +685,7 @@ class Panel final : public QWidget
             showPanel();
             return;
         }
+        skyline.dismiss();
         if (!memo->allowCapture())
             return;
         POINT cursor;
@@ -719,7 +723,7 @@ class Panel final : public QWidget
         if (!record)
         {
             const auto options = timedScreenshotDefaults(cfg);
-            const auto timed = captureScreenshot(frame, output, full, scrolling, {}, {}, options, openTiming);
+            const auto timed = captureScreenshot(frame, output, full, scrolling, {}, {}, options, start);
             if (timed)
                 startedTimed = startTimedScreenshot(frame, *timed, reopen);
             return;
@@ -908,6 +912,41 @@ class Panel final : public QWidget
         qApp->quit();
     }
 
+    void setupSkyline()
+    {
+        skyline.blocked = [this] {
+            return quitting || sessionLocked || suspended || selecting || rec.busy() || hud.preparing() ||
+                   timedScreenshot.busy();
+        };
+        skyline.triggered = [this](Skyline::Action action) {
+            using A = Skyline::Action;
+            guard([this, action] {
+                switch (action)
+                {
+                case A::Area: return capture(false, false);
+                case A::Full: return capture(false, true);
+                case A::Long: return capture(false, false, true);
+                case A::Record: return capture(true, false);
+                case A::Timed: return capture(false, false, false, CaptureStart::Timing);
+                case A::Extract: return capture(false, false, false, CaptureStart::ExtractText);
+                case A::Color: return runToolbox(Toolbox::Tool::PickColor);
+                case A::Pin: return runToolbox(Toolbox::Tool::PinWindow);
+                case A::Folder: return openOutputDirectory();
+                case A::Panel: workspace->switchMode(false); break;
+                case A::Memo: go(PersonalMemo); break;
+                case A::Alarm: go(ToolboxTools); break;
+                case A::Health: go(Health); break;
+                case A::System: go(navigation->button(SystemInfo)->isHidden() ? Settings : SystemInfo); break;
+                case A::Plugins: go(Plugins); break;
+                case A::Count: return;
+                }
+                showPanel();
+            });
+        };
+        connect(preferences->skylineToggle, &QCheckBox::toggled, &skyline, &Skyline::setRunning);
+        skyline.setRunning(preferences->skylineToggle->isChecked());
+    }
+
     void setupTray(const std::function<void()> &openFolderShortcut)
     {
         trayMenu.setObjectName("trayMenu");
@@ -932,7 +971,7 @@ class Panel final : public QWidget
         auto *shotAction =
             trayAction(Glyph::Screenshot, "区域截图", this, [this] { guard([this] { capture(false, false); }); });
         auto *timedAction = trayAction(Glyph::Alarm, "定时截图", this, [this] {
-            QTimer::singleShot(0, this, [this] { guard([this] { capture(false, false, false, true); }); });
+            QTimer::singleShot(0, this, [this] { guard([this] { capture(false, false, false, CaptureStart::Timing); }); });
         });
         auto *timedInfo = trayMenu.addAction(QString());
         timedInfo->setEnabled(false);
@@ -1628,7 +1667,7 @@ class Panel final : public QWidget
         launch(QuickPanel::Area, [this]{ capture(false, false); });
         launch(QuickPanel::Entire, [this]{ capture(false, true); });
         launch(QuickPanel::Long, [this]{ capture(false, false, true); });
-        launch(QuickPanel::Timed, [this]{ capture(false, false, false, true); });
+        launch(QuickPanel::Timed, [this]{ capture(false, false, false, CaptureStart::Timing); });
         launch(QuickPanel::Record, [this]{
             if (rec.busy() || recordingPlan)
                 go(Recording);
@@ -1710,6 +1749,7 @@ class Panel final : public QWidget
         });
         preferences->restore();
         workspace->setQuick(cfg.value("ui/quick", true).toBool());
+        setupSkyline();
         connect(&tick, &QTimer::timeout, this, [this] {
             const auto now = QDateTime::currentDateTime();
             checkRecordingPlan(now);
@@ -1740,6 +1780,7 @@ class Panel final : public QWidget
     }
     ~Panel()
     {
+        skyline.setRunning(false);
         if (displayPowerNotification)
             UnregisterPowerSettingNotification(displayPowerNotification);
         if (eyeSessionWindow)

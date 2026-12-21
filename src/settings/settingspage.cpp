@@ -299,6 +299,15 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     });
     fontRow->addWidget(fontLabel);
     fontRow->addWidget(fontChoice, 1);
+    auto *edge = line(appearance);
+    edge->addWidget(new QLabel("鼠标移到屏幕顶部时显示悬线"));
+    edge->addStretch();
+    skylineToggle = PanelStyle::toggle("顶部悬线");
+    skylineToggle->setChecked(cfg.value("skyline/enabled", true).toBool());
+    edge->addWidget(skylineToggle);
+    connect(skylineToggle, &QCheckBox::toggled, this, [this](bool enabled) {
+        cfg.setValue("skyline/enabled", enabled);
+    });
     auto *login = line(appearance);
     login->addWidget(new QLabel("登录 Windows 时启动"));
     login->addStretch();

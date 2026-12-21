@@ -352,6 +352,7 @@ struct Session
     int textWidth = 3;
     mutable QHash<int, QImage> mosaicLevels;
     bool scrolling = false;
+    bool extractOnConfirm = false;
     bool targeting = false;
     bool targetIsWindow = false;
     QString selectionHint = "单击或 Enter 选中 · 拖动框选 · Esc 退出";
@@ -1360,6 +1361,11 @@ class Overlay final : public QWidget
             s.barOwner->activateWindow();
             s.barOwner->setFocus();
         }
+        if (s.extractOnConfirm && s.barOwner && !s.selection.isEmpty())
+        {
+            s.extractOnConfirm = false;
+            s.barOwner->action(Tool::Ocr);
+        }
     }
     void mouseReleaseEvent(QMouseEvent *e) override
     {
@@ -1614,7 +1620,7 @@ std::optional<PreparedRecordingRegion> prepareRecordingRegion(const DesktopFrame
 std::optional<TimedScreenshotSelection> captureScreenshot(
     const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen, bool scrolling,
     ExtractScreenshotText extractText, const QRect &initialRegion,
-    const std::optional<TimedScreenshotOptions> &timing, bool openTiming)
+    const std::optional<TimedScreenshotOptions> &timing, CaptureStart start)
 {
     if (!extractText)
         extractText = [](QImage image, QWidget &owner) { ScreenshotOcrDialog(std::move(image), &owner).exec(); };
@@ -1630,7 +1636,10 @@ std::optional<TimedScreenshotSelection> captureScreenshot(
     }
     Session session(frame, true, outputDirectory, extractText);
     session.timing = timing;
-    session.timingOpen = timing.has_value() && openTiming;
+    session.timingOpen = timing.has_value() && start == CaptureStart::Timing;
+    session.extractOnConfirm = start == CaptureStart::ExtractText;
+    if (session.extractOnConfirm)
+        session.selectionHint = "单击或 Enter 选窗 · 拖动框选文字 · Esc 退出";
     if (!initialRegion.isEmpty())
         session.selection = initialRegion.intersected(frame.bounds);
     else if (fullScreen)

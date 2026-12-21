@@ -35,7 +35,8 @@ struct TimedScreenshotSelection
     QRect area;
     TimedScreenshotOptions options;
 };
+enum class CaptureStart { Edit, Timing, ExtractText };
 std::optional<TimedScreenshotSelection> captureScreenshot(
     const DesktopFrame &frame, const QString &outputDirectory, bool fullScreen = false, bool scrolling = false,
     ExtractScreenshotText extractText = {}, const QRect &initialRegion = {},
-    const std::optional<TimedScreenshotOptions> &timing = {}, bool openTiming = false);
+    const std::optional<TimedScreenshotOptions> &timing = {}, CaptureStart start = CaptureStart::Edit);
