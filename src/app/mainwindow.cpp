@@ -7,7 +7,7 @@
 #include "capture/timedscreenshot.h"
 #include "display/eyes.h"
 #include "memo/memopage.h"
-#include "plugins/releasepage.h"
+#include "settings/updates.h"
 #include "recording/recordhud.h"
 #include "recording/recordresolution.h"
 #include "recording/worker.h"
@@ -178,9 +178,9 @@ class Panel final : public QWidget
         Health,
         Settings,
         SystemInfo,
-        Plugins,
-        ToolboxTools,
-        PersonalMemo
+        ToolboxTools = 6, // Keep persisted page IDs stable. ID 5 is retired.
+        PersonalMemo,
+        SkylineSettings
     };
 
     struct RecordingPlan
@@ -237,7 +237,6 @@ class Panel final : public QWidget
     HWND eyeSessionWindow = nullptr;
     HPOWERNOTIFY displayPowerNotification = nullptr;
     SettingsPage *preferences = nullptr;
-    ReleasePage *releases = nullptr;
     Toolbox *toolbox = nullptr;
     MemoPage *memo = nullptr;
     QHash<int, QPushButton *> shortcutTiles;
@@ -339,10 +338,7 @@ class Panel final : public QWidget
         if (workspace->isQuick())
             workspace->switchMode(false);
         cfg.setValue("ui/lastPage", int(index));
-        const bool changed = tabs->currentIndex() != index;
-        tabs->setCurrentIndex(index);
-        if (changed && tabs->currentWidget() == releases && releases)
-            releases->activate();
+        tabs->setCurrentIndex(index >= ToolboxTools ? index - 1 : index);
         if (auto *b = navigation->button(index))
         {
             b->setChecked(true);
@@ -883,11 +879,6 @@ class Panel final : public QWidget
     }
     void requestExit()
     {
-        if (releases && releases->hasOpenPlugins())
-        {
-            say("请先关闭插件窗口，再退出简助手。", Notification::Tone::Warning);
-            return;
-        }
         if (hud.preparing())
             hud.cancelPreparation();
         if (rec.busy())
@@ -937,14 +928,17 @@ class Panel final : public QWidget
                 case A::Alarm: go(ToolboxTools); break;
                 case A::Health: go(Health); break;
                 case A::System: go(navigation->button(SystemInfo)->isHidden() ? Settings : SystemInfo); break;
-                case A::Plugins: go(Plugins); break;
+                case A::More:
                 case A::Count: return;
                 }
                 showPanel();
             });
         };
-        connect(preferences->skylineToggle, &QCheckBox::toggled, &skyline, &Skyline::setRunning);
-        skyline.setRunning(preferences->skylineToggle->isChecked());
+        skyline.openSettings = [this] {
+            go(SkylineSettings);
+            showPanel();
+        };
+        skyline.setRunning(skyline.options().enabled);
     }
 
     void setupTray(const std::function<void()> &openFolderShortcut)
@@ -1008,10 +1002,6 @@ class Panel final : public QWidget
             QTimer::singleShot(0, this, [this] { runToolbox(Toolbox::Tool::PickColor); });
         });
         trayMenu.addSeparator();
-        trayAction(Glyph::Device, "插件中心", this, [this] {
-            go(Plugins);
-            showPanel();
-        });
         trayAction(Glyph::Folder, "打开保存目录", this, openFolderShortcut);
         trayAction(Glyph::Settings, "设置", this, [this] {
             go(Settings);
@@ -1226,15 +1216,13 @@ class Panel final : public QWidget
         group("屏幕");
         navItem(Screenshots, Glyph::Screenshot, "截图");
         navItem(Recording, Glyph::Video, "录屏");
+        navItem(SkylineSettings, Glyph::Skyline, "晾衣绳");
         nav->addSpacing(4);
         group("工具");
         navItem(ToolboxTools, Glyph::Toolbox, "工具箱");
         navItem(PersonalMemo, Glyph::Memo, "备忘录");
         navItem(Health, Glyph::Eye, "健康助手");
         navItem(SystemInfo, Glyph::Activity, "系统信息");
-        nav->addSpacing(4);
-        group("扩展");
-        navItem(Plugins, Glyph::Device, "插件中心");
         nav->addStretch();
         navItem(Settings, Glyph::Settings, "设置");
         auto *body = new QFrame;
@@ -1288,16 +1276,7 @@ class Panel final : public QWidget
         auto *screenshotSettings = PanelStyle::adaptiveRow(*screenshotPage, workspaceColumns, 16);
         auto *screenSettings = PanelStyle::workspaceSurface(*screenshotSettings, 348);
         screenSettings->parentWidget()->setMinimumHeight(250);
-        auto heading = [](QVBoxLayout *layout, Glyph glyph, const QString &name) {
-            auto *row = new QHBoxLayout;
-            auto *mark = new QLabel;
-            mark->setProperty("sectionIcon", int(glyph));
-            mark->setObjectName("sectionIcon");
-            row->addWidget(mark);
-            row->addWidget(text(name,"cardName"),1);
-            layout->addLayout(row);
-        };
-        heading(screenSettings,Glyph::Device,"全屏范围");
+        screenSettings->addLayout(PanelStyle::sectionHeading("全屏范围", Glyph::Device));
         auto *scope = PanelStyle::sectionTabs();
         scope->setExpanding(true);
         scope->setAccessibleName("全屏截图范围");
@@ -1329,7 +1308,7 @@ class Panel final : public QWidget
         });
         auto *recordingDetails = PanelStyle::adaptiveRow(*recordingPage, workspaceColumns, 16);
         auto *video = PanelStyle::workspaceSurface(*recordingDetails, 1);
-        heading(video,Glyph::Settings,"录制设置");
+        video->addLayout(PanelStyle::sectionHeading("录制设置", Glyph::Settings));
         video->parentWidget()->setMinimumHeight(250);
         auto *videoForm = workspaceForm(*video);
         resolution->setAccessibleName("录制分辨率");
@@ -1373,7 +1352,7 @@ class Panel final : public QWidget
         video->addStretch();
 
         auto *files = PanelStyle::workspaceSurface(*recordingDetails, 1);
-        heading(files,Glyph::Video,"录制状态");
+        files->addLayout(PanelStyle::sectionHeading("录制状态", Glyph::Video));
         auto *status = new QFrame;
         status->setObjectName("recordStatusInset");
         auto *current = new QVBoxLayout(status);
@@ -1570,6 +1549,7 @@ class Panel final : public QWidget
         for (auto *w : {from, until})
             connect(w, &QTimeEdit::timeChanged, this, [this] { guard([this] { saveSchedule(); }); });
         auto *settingsLayout = page("设置");
+        tabs->widget(Settings)->setObjectName("settingsScroll");
         auto refreshSurfaces = [this] {
             setStyleSheet(PanelStyle::stylesheet());
             update();
@@ -1623,14 +1603,13 @@ class Panel final : public QWidget
         healthLayout->addStretch();
         auto *systemInfo = new SystemInfoPage(tabs);
         tabs->addWidget(systemInfo);
-        releases = new ReleasePage(cfg, [this]() -> QString {
-            if (rec.busy() || hud.preparing() || recordingPlan || selecting || timedScreenshot.busy() ||
-                !releases->canRestart())
-                return "请完成当前截图、录制或关闭插件窗口后，再试一次。";
+        auto *releases = new UpdateController(cfg, [this]() -> QString {
+            if (rec.busy() || hud.preparing() || recordingPlan || selecting || timedScreenshot.busy())
+                return "请先完成当前截图或录制，再试一次。";
             cfg.sync();
             if (cfg.status() != QSettings::NoError)
                 return "无法保存当前配置。请确认设置存储可写，再重启安装。";
-            if (!ReleasePage::restartForUpdate())
+            if (!UpdateController::restartForUpdate())
                 return "无法启动更新助手，请重新打开简助手后重试。";
             quitting = true;
             memo->lock();
@@ -1642,12 +1621,12 @@ class Panel final : public QWidget
             else
                 tray.showMessage("简助手", text);
         }, tabs);
-        tabs->addWidget(releases);
         auto *toolboxPage = page("工具箱", true);
         toolbox = new Toolbox(toolboxPage, cfg, notifications, this,
                               [this](Toolbox::Tool tool) { runToolbox(tool); });
         memo = new MemoPage(cfg, tabs);
         tabs->addWidget(memo);
+        addSkylinePage(*page("晾衣绳", true), skyline, *titleRow);
         auto extraSection = [settingsLayout] {
             auto *section = new QWidget;
             auto *layout = new QVBoxLayout(section);
@@ -1689,7 +1668,6 @@ class Panel final : public QWidget
         workspace->addTool(Glyph::Memo, "备忘录", [this]{ go(PersonalMemo); });
         workspace->addTool(Glyph::Eye, "健康助手", [this]{ go(Health); });
         auto *monitorTool = workspace->addTool(Glyph::Activity, "系统信息", [this]{ go(SystemInfo); });
-        workspace->addTool(Glyph::Device, "插件中心", [this]{ go(Plugins); });
         workspace->addTool(Glyph::Settings, "设置", [this]{ go(Settings); });
         workspace->bindFooter(openFolderShortcut, [this]{ go(SystemInfo); });
         workspace->setFolder(output);
@@ -1937,6 +1915,6 @@ int runMainWindow(QApplication &app, bool startup)
     Panel panel;
     if (!startup || !QSystemTrayIcon::isSystemTrayAvailable())
         panel.show();
-    QTimer::singleShot(0, &panel, &ReleasePage::acknowledgeStartup);
+    QTimer::singleShot(0, &panel, &UpdateController::acknowledgeStartup);
     return app.exec();
 }

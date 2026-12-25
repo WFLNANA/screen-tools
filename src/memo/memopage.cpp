@@ -1,5 +1,6 @@
 #include "memopage.h"
 #include "ui/panelstyle.h"
+#include "ui/stepbox.h"
 
 #include <QtWidgets>
 #include <QStandardPaths>
@@ -1366,12 +1367,12 @@ void MemoPage::lock()
 void MemoPage::addLockSettings(QVBoxLayout &layout)
 {
     auto *card = PanelStyle::workspaceSurface(layout);
-    card->addWidget(label("备忘录锁定", "cardName"));
+    card->addLayout(PanelStyle::sectionHeading("备忘录锁定", Glyph::Lock));
     auto *form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     form->setHorizontalSpacing(16);
-    form->setVerticalSpacing(8);
+    form->setVerticalSpacing(12);
     card->addLayout(form);
     lockSetting = PanelStyle::toggle("密码锁定");
     lockSetting->setObjectName("memoSettingEnabled");
@@ -1386,7 +1387,7 @@ void MemoPage::addLockSettings(QVBoxLayout &layout)
     methodSetting->setObjectName("memoSettingMethod");
     methodSetting->addItems({"Windows 账户", "备忘录密码"});
     PanelStyle::addWorkspaceField(*form, "解锁方式", *methodSetting);
-    timeSetting = new QSpinBox;
+    timeSetting = new PanelStyle::StepBox;
     timeSetting->setObjectName("memoSettingMinutes");
     timeSetting->setRange(1, 1440);
     timeSetting->setSuffix(" 分钟");

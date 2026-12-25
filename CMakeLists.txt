@@ -16,11 +16,12 @@ set(DESK_PANEL_SOURCES
     src/app/mainwindow.cpp
     src/app/quickpanel.cpp
     src/app/skyline.cpp
+    src/app/skylinepage.cpp
     src/app/toolbox.cpp
     src/app/alarm.cpp
 )
 set(DESK_PANEL_LIBRARIES
-    desk_capture desk_display desk_plugins desk_builtin_plugins desk_memo
+    desk_capture desk_display desk_memo
     desk_recording desk_settings desk_system desk_ui dwmapi user32 wtsapi32
 )
 qt_add_executable(ScreenDesk WIN32 src/app/main.cpp ${DESK_PANEL_SOURCES} "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
@@ -35,8 +36,8 @@ if(DESK_BUILD_SEARCH_PLUGIN)
     set(DESKTOOLS_PRODUCT_NAME "文件快速搜索")
     set(DESKTOOLS_EXECUTABLE_NAME "FileSearch.exe")
     configure_file(package/app.rc.in filesearch.rc @ONLY)
-    qt_add_executable(FileSearch WIN32 src/plugins/filesearchmain.cpp "${CMAKE_CURRENT_BINARY_DIR}/filesearch.rc")
-    target_link_libraries(FileSearch PRIVATE desk_builtin_plugins desk_ui user32)
+    qt_add_executable(FileSearch WIN32 src/plugins/filesearchmain.cpp src/plugins/filesearch.cpp "${CMAKE_CURRENT_BINARY_DIR}/filesearch.rc")
+    target_link_libraries(FileSearch PRIVATE desk_ui user32)
 endif()
 
 option(DESK_TESTS "Build desktop smoke checks" OFF)
@@ -70,9 +71,6 @@ if(DESK_TESTS)
 
     add_executable(UpdateFlowTests tests/update_flow.cpp ${DESK_PANEL_SOURCES})
     target_link_libraries(UpdateFlowTests PRIVATE ${DESK_PANEL_LIBRARIES})
-
-    add_executable(PluginThemeTests tests/plugin_theme.cpp)
-    target_link_libraries(PluginThemeTests PRIVATE desk_plugins desk_ui)
 
     add_executable(DisplayTests tests/display.cpp)
     target_link_libraries(DisplayTests PRIVATE Qt6::Core advapi32)

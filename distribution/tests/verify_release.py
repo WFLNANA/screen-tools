@@ -90,8 +90,21 @@ def checked_installation(temp, public, files, setup, operator):
     resume_catalog = threading.Event()
     pause_catalog = threading.Event()
 
+    edge_requests = []
+
     class PausableFeed(Feed):
         def send_head(self):
+            if self.path.startswith("/cdn/"):
+                self.path = self.path[4:]
+                edge_requests.append((self.path, self.headers.get("Range")))
+                if self.path.endswith("/plugin.zip") or self.path.startswith("/objects/") and not self.headers.get("Range"):
+                    # Same length, wrong contents. Only the digest/inflation check can catch it.
+                    from io import BytesIO
+                    length = Path(self.translate_path(self.path)).stat().st_size
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(length))
+                    self.end_headers()
+                    return BytesIO(bytes(length))
             if pause_catalog.is_set() and self.path == "/catalog/stable.json":
                 catalog_requested.set()
                 resume_catalog.wait(timeout=10)
@@ -102,6 +115,7 @@ def checked_installation(temp, public, files, setup, operator):
     try:
         (app / "release-trust.json").write_text(json.dumps({
             "origin": f"http://127.0.0.1:{server.server_port}/", "allowLoopbackHttp": True,
+            "cdnOrigin": f"http://127.0.0.1:{server.server_port}/cdn/",
             "artifactKey": (temp / "artifact.pub.pem").read_text(),
             "catalogKey": (temp / "catalog.pub.pem").read_text()
         }))
@@ -128,6 +142,8 @@ def checked_installation(temp, public, files, setup, operator):
         assert result("prepare")["ready"]
         objects = [(path, header) for path, header in Feed.requests if path.startswith("/objects/")]
         assert objects == [(f"/objects/{digest}", "bytes=9-")], objects
+        assert (f"/objects/{digest}", "bytes=9-") in edge_requests
+        assert not any(path.startswith("/catalog/") and path.endswith("stable.json") for path, _ in edge_requests)
         staged = app / "versions/1.1.0"
         assert (staged / "unchanged.dll").read_bytes() == (files / "unchanged.dll").read_bytes()
         assert not (staged / "removed.txt").exists()
@@ -146,6 +162,8 @@ def checked_installation(temp, public, files, setup, operator):
         assert len(rows) == 1 and rows[0]["installed"] is None and rows[0]["available"] == "1.0.0"
         assert rows[0]["notes"] == "新增文件搜索。"
         result("plugin-install", "1.0.0", "sample", "1.0.0")
+        assert any(path.endswith("/plugin.zip") for path, _ in edge_requests)
+        assert any(path.endswith("/plugin.zip") for path, _ in Feed.requests)
         pause_catalog.set()
         with subprocess.Popen([options.dotnet, str(installed_agent), "plugins", "1.0.0", "online"], stdout=subprocess.PIPE,
                               text=True, encoding="utf-8") as refresh:
@@ -162,6 +180,8 @@ def checked_installation(temp, public, files, setup, operator):
         if os.name == "nt":
             operator("publish-tool", "stable", "1.2.0")
             assert result("prepare")["ready"]
+            assert any(path.startswith("/objects/") and header is None for path, header in edge_requests)
+            assert any(path.startswith("/objects/") and header is None for path, header in Feed.requests)
             run(installed_agent, "apply", str(2**31 - 1))
             installation = json.loads(state.read_text())
             assert installation == {"current": "1.2.0", "previous": "1.0.0", "pending": None}, installation
@@ -319,6 +339,7 @@ def checked_plugin_appearance(temp, public, icon):
         try:
             settings = json.loads(trust.read_text())
             settings["origin"] = f"http://127.0.0.1:{server.server_port}/"
+            settings.pop("cdnOrigin", None)
             trust.write_text(json.dumps(settings))
             row = result("plugins", "1.0.0", "online")["plugins"][0]
             assert (row["iconColor"], row["iconBackgroundColor"]) == ("#117744", "#F2DFAA")
@@ -377,7 +398,7 @@ with TemporaryDirectory(prefix="desktools-release-") as workspace:
         installer.write_text(f"installer fixture {version}")
         notes = temp / "notes.txt"
         notes.write_text("notes")
-        run(agent, "pack-tool", stage, repo, version, notes, "1")
+        run(agent, "pack-tool", stage, repo, version, notes, "1" if version == "1.0.0" else "2")
         run(agent, "seal-tool", repo, version, installer, temp / "artifact.key.pem")
         bundle = temp / f"{version}.zip"
         subprocess.run([os.sys.executable, str(root / "Installer/bundle.py"), str(repo), version, str(bundle)], check=True)

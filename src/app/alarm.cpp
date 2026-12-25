@@ -1,5 +1,6 @@
 #include "alarm.h"
 #include "ui/panelstyle.h"
+#include "ui/stepbox.h"
 #include <QAccessible>
 #include <algorithm>
 #include <array>
@@ -62,33 +63,12 @@ QPushButton *action(const QString &text)
     return button;
 }
 
-class DurationPart final : public QSpinBox
+class DurationPart final : public PanelStyle::StepBox
 {
   protected:
     QString textFromValue(int value) const override
     {
         return QStringLiteral("%1").arg(value, 2, 10, QChar('0'));
-    }
-
-    void paintEvent(QPaintEvent *event) override
-    {
-        QSpinBox::paintEvent(event);
-        QStyleOptionSpinBox option;
-        initStyleOption(&option);
-        const auto &theme = PanelStyle::tokens();
-        QPainter painter(this);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const auto chevron = [&](QStyle::SubControl control, StepEnabledFlag step, qreal direction) {
-            const QRect button = style()->subControlRect(QStyle::CC_SpinBox, &option, control, this);
-            const QPointF center = QRectF(button).center();
-            const auto ink = isEnabled() && option.stepEnabled.testFlag(step) ? theme.iconInk : theme.controlDisabledInk;
-            painter.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.drawPolyline(QPolygonF{center + QPointF(-3, direction * 1.5),
-                                           center + QPointF(0, -direction * 1.5),
-                                           center + QPointF(3, direction * 1.5)});
-        };
-        chevron(QStyle::SC_SpinBoxUp, StepUpEnabled, 1);
-        chevron(QStyle::SC_SpinBoxDown, StepDownEnabled, -1);
     }
 };
 

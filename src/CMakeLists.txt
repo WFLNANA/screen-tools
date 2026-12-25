@@ -32,13 +32,7 @@ target_link_libraries(desk_capture
 add_library(desk_display STATIC display/eyes.cpp)
 target_link_libraries(desk_display PUBLIC Qt6::Core PRIVATE advapi32 gdi32 user32)
 
-add_library(desk_builtin_plugins STATIC plugins/builtinplugins.cpp)
-target_link_libraries(desk_builtin_plugins PUBLIC Qt6::Widgets PRIVATE desk_ui user32)
-
-add_library(desk_plugins STATIC plugins/releasepage.cpp)
-target_link_libraries(desk_plugins PUBLIC Qt6::Widgets PRIVATE desk_builtin_plugins desk_ui user32)
-
-add_library(desk_settings STATIC settings/settingspage.cpp)
+add_library(desk_settings STATIC settings/settingspage.cpp settings/updates.cpp)
 target_link_libraries(desk_settings PUBLIC Qt6::Widgets PRIVATE desk_ui advapi32 user32)
 
 add_library(desk_system STATIC

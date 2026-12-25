@@ -163,13 +163,15 @@ internal sealed class PluginUpdates(LocalPaths paths, string hostVersion, Action
                     report(new(Progress: (double)bytes / release.Package.Size, Phase: "download"));
                     last = now;
                 }
+            }, path =>
+            {
+                if (!Matches(path, release.Package.Sha256, release.Package.Size))
+                    throw new InvalidDataException("插件包 SHA-256 校验失败。");
             }, cancellation);
             try
             {
                 cancellation.ThrowIfCancellationRequested();
                 report(new(Phase: "install"));
-                if (!Matches(archive, release.Package.Sha256, release.Package.Size))
-                    throw new InvalidDataException("插件包 SHA-256 校验失败。");
                 Payloads.ExtractPlugin(archive, stage, release);
             }
             finally { File.Delete(archive); }

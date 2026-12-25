@@ -75,11 +75,6 @@ int main(int argc, char **argv)
 {
     const QByteArray command = argc > 1 ? argv[1] : "";
     const QDir fixture(qEnvironmentVariable("DESKTOOLS_TEST_UPDATE_DIR"));
-    if (command == "plugins")
-    {
-        puts(R"({"ok":true,"plugins":[]})");
-        return 0;
-    }
     if (command == "check")
     {
         if (fixture.exists("downloaded"))

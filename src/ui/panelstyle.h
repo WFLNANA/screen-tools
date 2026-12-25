@@ -43,7 +43,6 @@ struct ThemeTokens
     int radiusCard = 16, radiusControl = 9, radiusChip = 6, radiusNav = 11, radiusMenu = 10;
     int radiusPanel = 18, radiusPopup = 12;
     // Component behaviour shared by every theme
-    bool pluginTileTint = true;
     bool bannerArtwork = false;
 };
 
@@ -100,7 +99,8 @@ enum class Glyph
     Copy,
     Delete,
     Add,
-    EyeOff
+    EyeOff,
+    Skyline
 };
 inline constexpr int iconTileSize = 48;
 inline constexpr QRectF iconTileBounds{1, 1, iconTileSize - 2, iconTileSize - 2};
@@ -135,6 +135,7 @@ QBoxLayout *adaptiveRow(QVBoxLayout &parent, int horizontalWidth, int spacing = 
 QFrame *surfaceCard();
 QVBoxLayout *workspaceSurface(QBoxLayout &parent, int stretch = 0);
 void addWorkspaceField(QFormLayout &form, const QString &name, QWidget &field);
+QHBoxLayout *sectionHeading(const QString &title, Glyph glyph);
 QFrame *sectionDivider();
 QFrame *toolBar();
 void paintFloatingSurface(QPainter &painter, const QRectF &bounds, qreal radius);

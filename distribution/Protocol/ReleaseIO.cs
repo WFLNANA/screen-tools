@@ -9,7 +9,7 @@ namespace DeskTools.Releases;
 public static partial class ReleaseIO
 {
     public const int MetadataLimit = 4 * 1024 * 1024;
-    public const int BootstrapVersion = 1;
+    public const int BootstrapVersion = 2;
     public const long FileLimit = 2L * 1024 * 1024 * 1024;
     public static readonly ReleaseJson Json = ReleaseJson.Default;
 

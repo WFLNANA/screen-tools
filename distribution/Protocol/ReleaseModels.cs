@@ -15,7 +15,8 @@ public sealed record PluginCatalog(PluginListing[] Plugins);
 public sealed record Catalog(string Channel, long Sequence, DateTimeOffset Expires, Asset? Tool, Asset Plugins,
     string[]? RollbackFrom = null);
 public sealed record Envelope(byte[] Payload, byte[] Signature);
-public sealed record Trust(string Origin, string ArtifactKey, string CatalogKey, string Channel = "stable", bool AllowLoopbackHttp = false);
+public sealed record Trust(string Origin, string ArtifactKey, string CatalogKey, string Channel = "stable",
+    bool AllowLoopbackHttp = false, string? CdnOrigin = null);
 public sealed record InstallState(string Current, string? Previous = null, string? Pending = null);
 public sealed record PluginLocal(PluginListing Listing, PluginRelease Manifest);
 public sealed record PluginRow(string Id, string Name, string Description, string Category, long Size,
@@ -25,7 +26,7 @@ public sealed record PluginRow(string Id, string Name, string Description, strin
 public sealed record Response(bool Ok = true, string? Message = null, string? Current = null,
     string? Version = null, string? Notes = null, long Download = 0, string? Installer = null,
     bool Ready = false, PluginRow[]? Plugins = null, string? Program = null, string? DataDir = null,
-    string[]? Incompatible = null, double Progress = -1, string? Phase = null);
+    double Progress = -1, string? Phase = null);
 
 public static class PluginUsage
 {

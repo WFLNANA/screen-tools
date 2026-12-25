@@ -1,4 +1,4 @@
-#include "builtinplugins.h"
+#include "filesearch.h"
 #include "ui/panelstyle.h"
 #include <windows.h>
 
@@ -30,7 +30,7 @@ int main(int argc, char **argv)
     };
     const auto theme = option("--theme");
     const bool dark = theme.isEmpty() ? app.styleHints()->colorScheme() == Qt::ColorScheme::Dark : theme == "dark";
-    const auto result = runBuiltinPlugin("file-search", dark, option("--data-dir"));
+    const auto result = runFileSearch(dark, option("--data-dir"));
     if (instance)
         CloseHandle(instance);
     return result;

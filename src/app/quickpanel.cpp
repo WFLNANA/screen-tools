@@ -1,10 +1,44 @@
 #include "quickpanel.h"
+#include "skyline.h"
 #include "ui/actionscene.h"
 #include "system/systemsampler.h"
 
 namespace
 {
 using PanelStyle::Glyph;
+
+// Keep the same visual landmarks in the quick panel and the screen-edge toolbar.
+QIcon quickToolIcon(Glyph glyph)
+{
+    using Action = Skyline::Action;
+    const auto artwork = [](Action action) { return QIcon(QPixmap::fromImage(Skyline::artwork(action))); };
+    switch (glyph)
+    {
+    case Glyph::Pin: return artwork(Action::Pin);
+    case Glyph::Pipette: return artwork(Action::Color);
+    case Glyph::Alarm: return artwork(Action::Alarm);
+    case Glyph::Memo: return artwork(Action::Memo);
+    case Glyph::Eye: return artwork(Action::Health);
+    case Glyph::Activity: return artwork(Action::System);
+    default: break;
+    }
+
+    // Settings has no strip artwork. Match the strip's inset and keep white ink legible in both themes.
+    QPixmap tile(144, 144);
+    tile.fill(Qt::transparent);
+    QPainter p(&tile);
+    p.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient slate(0, 9, 0, 135);
+    slate.setColorAt(0, QColor("#899ab3"));
+    slate.setColorAt(1, QColor("#4e617e"));
+    p.setPen(Qt::NoPen);
+    p.setBrush(slate);
+    p.drawRoundedRect(QRectF(9, 9, 126, 126), 32, 32);
+    PanelStyle::icon(glyph, false, Qt::white).paint(&p, QRect(12, 12, 120, 120));
+    p.end();
+    return QIcon(tile);
+}
+
 class LaunchButton final : public QPushButton
 {
     Glyph glyph;
@@ -118,8 +152,8 @@ QuickPanel::QuickPanel(QWidget *owner, PanelStyle::TitleBar *bar)
     auto *shelf = new QWidget;
     shelf->setFixedHeight(110);
     dock = new QHBoxLayout(shelf);
-    dock->setContentsMargins(14, 9, 14, 9);
-    dock->setSpacing(2);
+    dock->setContentsMargins(PanelStyle::cardInset, PanelStyle::textGap, PanelStyle::cardInset, 0);
+    dock->setSpacing(PanelStyle::textGap);
     column->addWidget(shelf);
     auto *bottom = new QWidget;
     bottom->setFixedHeight(56);
@@ -163,16 +197,26 @@ QHBoxLayout *QuickPanel::content() const
 
 QToolButton *QuickPanel::addTool(Glyph glyph, QString name, std::function<void()> trigger)
 {
+    // Group screen tools, daily utilities and app management without fixed column widths.
+    if (glyph == Glyph::Alarm || glyph == Glyph::Settings)
+    {
+        auto *divider = new QFrame;
+        divider->setObjectName("deskToolBarDivider");
+        divider->setFixedSize(1, 44);
+        dock->addWidget(divider, 0, Qt::AlignVCenter);
+    }
     auto *b = new QToolButton;
     b->setText(name);
     b->setAccessibleName(name);
     b->setCursor(Qt::PointingHandCursor);
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-    b->setIconSize({27, 27});
+    b->setIcon(quickToolIcon(glyph));
+    b->setIconSize({42, 42});
     b->setObjectName("quickTool");
     b->setFocusPolicy(Qt::StrongFocus);
-    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
-    dock->addWidget(b, 1);
+    b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    b->setFixedHeight(72);
+    dock->addWidget(b, 1, Qt::AlignVCenter);
     tools.insert(b, glyph);
     connect(b, &QToolButton::clicked, this, std::move(trigger));
     return b;
@@ -229,8 +273,6 @@ void QuickPanel::refresh()
             if (b->property("deskGlyph").isValid())
                 b->setIcon(PanelStyle::icon(Glyph(b->property("deskGlyph").toInt()), false, Qt::white));
     folder->setIcon(PanelStyle::icon(Glyph::Folder));
-    for (auto i = tools.cbegin(); i != tools.cend(); ++i)
-        i.key()->setIcon(PanelStyle::icon(i.value()));
     update();
 }
 
@@ -409,14 +451,14 @@ QMenu *QuickPanel::trayLauncher(std::function<void()> showPanel, std::function<v
                 showPanel();
         };
     };
-    for (auto g : {Glyph::Pin, Glyph::Pipette, Glyph::Toolbox, Glyph::Memo, Glyph::Eye, Glyph::Device})
+    for (auto g : {Glyph::Pin, Glyph::Pipette, Glyph::Toolbox, Glyph::Memo, Glyph::Eye})
     {
         auto *target = tools.key(g == Glyph::Toolbox ? Glyph::Alarm : g);
         add(g, g == Glyph::Toolbox ? "工具箱" : target->text(), openTool(target, g));
     }
+    add(Glyph::Folder, "保存目录", [this] { folder->click(); });
     auto *footer = new QHBoxLayout;
     root->addLayout(footer);
-    footer->addWidget(button("保存目录", [this] { folder->click(); }));
     footer->addStretch();
     footer->addWidget(button("设置", openTool(tools.key(Glyph::Settings), Glyph::Settings)));
     footer->addWidget(button("退出", exit));

@@ -4,7 +4,7 @@ param(
     [string]$BuildDir=(Join-Path $env:LOCALAPPDATA 'DeskToolsBuild'),
     [string]$Output=(Join-Path (Split-Path $PSScriptRoot) '简助手.exe'),
     [string]$Version='1.0.0',
-    [ValidateRange(1,2147483647)][int]$MinBootstrap=1,
+    [ValidateRange(1,2147483647)][int]$MinBootstrap=2,
     [switch]$Setup,
     [string]$ReleaseRepository,
     [string]$ReleaseTrust,

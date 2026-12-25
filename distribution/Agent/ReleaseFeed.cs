@@ -9,6 +9,7 @@ internal sealed class ReleaseFeed
 {
     private readonly Trust trust;
     private readonly Uri origin;
+    private readonly Uri? cdn;
     private readonly string cache;
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
     {
@@ -19,13 +20,22 @@ internal sealed class ReleaseFeed
     {
         trust = Load(settings, Json.Trust);
         Channel(trust.Channel);
-        if (!Uri.TryCreate(trust.Origin, UriKind.Absolute, out var address) ||
+        origin = BaseUri(trust.Origin);
+        if (trust.CdnOrigin != null)
+            cdn = BaseUri(trust.CdnOrigin);
+        else if (origin.AbsoluteUri == "https://likeme.cc/desktools/downloads/")
+            cdn = new Uri("https://dl.likeme.cc/desktools/downloads/");
+        this.cache = cache;
+    }
+
+    private Uri BaseUri(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var address) ||
             (address.Scheme != Uri.UriSchemeHttps &&
              !(trust.AllowLoopbackHttp && address.IsLoopback && address.Scheme == Uri.UriSchemeHttp)) ||
             address.UserInfo != "" || address.Query != "" || address.Fragment != "" || !address.AbsolutePath.EndsWith('/'))
             throw new InvalidDataException("下载站地址必须为 HTTPS 站点。");
-        origin = address;
-        this.cache = cache;
+        return address;
     }
 
     public string ArtifactKey => trust.ArtifactKey;
@@ -48,9 +58,24 @@ internal sealed class ReleaseFeed
 
     public async Task<byte[]> Metadata(string relative, Asset? expected = null, CancellationToken cancellation = default)
     {
+        // Mutable channel catalogs always come directly from the publisher.
+        if (cdn != null && expected != null)
+        {
+            try { return await ReadMetadata(Address(relative, cdn), expected, cancellation); }
+            catch (Exception e) when (RetryOrigin(e, cancellation)) { }
+        }
+        return await ReadMetadata(Address(relative), expected, cancellation);
+    }
+
+    private static bool RetryOrigin(Exception error, CancellationToken cancellation) =>
+        !cancellation.IsCancellationRequested &&
+        error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException;
+
+    private static async Task<byte[]> ReadMetadata(Uri url, Asset? expected, CancellationToken cancellation)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        using var response = await Http.GetAsync(Address(relative), HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        using var response = await Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         response.EnsureSuccessStatusCode();
         var length = response.Content.Headers.ContentLength;
         if (length > MetadataLimit || expected?.Size > MetadataLimit)
@@ -70,7 +95,7 @@ internal sealed class ReleaseFeed
         return bytes;
     }
 
-    public async Task<string> Download(string relative, string key, long size, Action<long> progress,
+    public async Task<string> Download(string relative, string key, long size, Action<long> progress, Action<string> verify,
         CancellationToken cancellation = default)
     {
         Hash(key);
@@ -79,15 +104,37 @@ internal sealed class ReleaseFeed
         var downloads = Path.Combine(cache, "downloads");
         Directory.CreateDirectory(downloads);
         var part = SafePath(downloads, key + ".partial");
+        async Task<string> Attempt(Uri url)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            await Receive(url, part, size, progress, cancellation);
+            try { verify(part); }
+            catch { File.Delete(part); throw; }
+            return part;
+        }
+        if (cdn != null)
+        {
+            try { return await Attempt(Address(relative, cdn)); }
+            catch (Exception e) when (RetryOrigin(e, cancellation))
+            {
+                // A partial edge response may contain corrupt bytes. Restart from the origin.
+                File.Delete(part);
+            }
+        }
+        return await Attempt(Address(relative));
+    }
+
+    private static async Task Receive(Uri url, string part, long size, Action<long> progress, CancellationToken cancellation)
+    {
         var offset = File.Exists(part) ? new FileInfo(part).Length : 0;
         if (offset == size && File.Exists(part))
-            return part;
+            return;
         if (offset > size)
         {
             File.Delete(part);
             offset = 0;
         }
-        using var request = new HttpRequestMessage(HttpMethod.Get, Address(relative));
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (offset > 0)
             request.Headers.Range = new RangeHeaderValue(offset, null);
         using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellation);
@@ -98,8 +145,12 @@ internal sealed class ReleaseFeed
             if (range?.From != offset || range.To != size - 1 || range.Length != size)
                 throw new InvalidDataException("服务器断点响应不一致。");
         }
-        else
+        else if (response.StatusCode == HttpStatusCode.OK)
             offset = 0;
+        else
+            throw new InvalidDataException("下载响应状态无效。");
+        if (response.Content.Headers.ContentLength is long length && length != size - offset)
+            throw new InvalidDataException("下载响应大小与清单不符。");
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(TimeSpan.FromMinutes(30));
@@ -117,14 +168,29 @@ internal sealed class ReleaseFeed
         }
         if (offset != size)
             throw new EndOfStreamException("下载中断，可重试。");
-        return part;
     }
 
-    public string Link(Asset asset) => Address(asset.Path).AbsoluteUri;
+    public async Task<string> Link(Asset asset)
+    {
+        if (cdn != null)
+        {
+            var url = Address(asset.Path, cdn);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            using var request = new HttpRequestMessage(HttpMethod.Head, url);
+            try
+            {
+                using var response = await Http.SendAsync(request, deadline.Token);
+                if (response.StatusCode == HttpStatusCode.OK && response.Content.Headers.ContentLength == asset.Size)
+                    return url.AbsoluteUri;
+            }
+            catch (Exception e) when (RetryOrigin(e, default)) { }
+        }
+        return Address(asset.Path).AbsoluteUri;
+    }
 
-    private Uri Address(string relative)
+    private Uri Address(string relative, Uri? root = null)
     {
         SafePath(Path.GetTempPath().TrimEnd(Path.DirectorySeparatorChar), relative);
-        return new Uri(origin, string.Join("/", relative.Split('/').Select(Uri.EscapeDataString)));
+        return new Uri(root ?? origin, string.Join("/", relative.Split('/').Select(Uri.EscapeDataString)));
     }
 }

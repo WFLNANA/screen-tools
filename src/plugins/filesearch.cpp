@@ -1,19 +1,16 @@
-#include "builtinplugins.h"
+#include "filesearch.h"
 #include "ui/panelstyle.h"
 #include <QDesktopServices>
 #include <QDirIterator>
-#include <QDropEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMimeData>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QShortcut>
 #include <QStandardPaths>
 #include <algorithm>
 #include <atomic>
-#include <filesystem>
 #include <memory>
 #include <windows.h>
 
@@ -21,14 +18,12 @@ namespace
 {
 using PanelStyle::Glyph;
 
-class PluginPanel final : public QWidget
+class SearchPanel final : public QWidget
 {
   public:
-    std::function<void(const QList<QUrl> &)> acceptFiles;
-    bool writingFiles = false;
     QVBoxLayout *content;
 
-    PluginPanel(const QString &title, Glyph glyph)
+    SearchPanel(const QString &title, Glyph glyph)
     {
         setWindowTitle(title);
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinimizeButtonHint);
@@ -68,32 +63,9 @@ class PluginPanel final : public QWidget
     {
         return PanelStyle::panelResizeEvent(*this, message, result) || QWidget::nativeEvent(kind, message, result);
     }
-
-    void closeEvent(QCloseEvent *event) override
-    {
-        if (writingFiles)
-            event->ignore();
-        else
-            QWidget::closeEvent(event);
-    }
-
-    void dragEnterEvent(QDragEnterEvent *event) override
-    {
-        if (acceptFiles && !writingFiles && event->mimeData()->hasUrls())
-            event->acceptProposedAction();
-    }
-
-    void dropEvent(QDropEvent *event) override
-    {
-        if (acceptFiles && !writingFiles && event->mimeData()->hasUrls())
-        {
-            acceptFiles(event->mimeData()->urls());
-            event->acceptProposedAction();
-        }
-    }
 };
 
-class PluginSettingsDialog final : public QDialog
+class SearchSettingsDialog final : public QDialog
 {
   public:
     using QDialog::QDialog;
@@ -105,7 +77,7 @@ class PluginSettingsDialog final : public QDialog
     }
 };
 
-QHBoxLayout *toolbar(PluginPanel &panel)
+QHBoxLayout *toolbar(SearchPanel &panel)
 {
     auto *card = PanelStyle::surfaceCard();
     panel.content->addWidget(card);
@@ -145,7 +117,7 @@ struct Results
     QHBoxLayout *feedback;
 };
 
-Results results(PluginPanel &panel, const QStringList &columns, const QString &empty)
+Results results(SearchPanel &panel, const QStringList &columns, const QString &empty)
 {
     auto *card = PanelStyle::surfaceCard();
     panel.content->addWidget(card, 1);
@@ -312,7 +284,7 @@ QListWidget *exclusionEditor(QVBoxLayout *layout, const QStringList &paths)
 
 bool editExcludedDirectories(QWidget *parent, const QString &path, QStringList &excludedDirectories)
 {
-    PluginSettingsDialog dialog(parent);
+    SearchSettingsDialog dialog(parent);
     dialog.setWindowTitle("排除目录");
     dialog.setObjectName("panel");
     PanelStyle::roundWindow(dialog, 16);
@@ -428,7 +400,7 @@ FileIndex buildIndex(const QStringList &roots, const QStringList &excludedDirect
 
 int fileSearch(const QString &dataDir)
 {
-    PluginPanel panel("文件快速搜索", Glyph::Search);
+    SearchPanel panel("文件快速搜索", Glyph::Search);
     auto *controls = toolbar(panel);
     auto *keyword = new QLineEdit;
     keyword->setProperty("searchField", true);
@@ -616,228 +588,11 @@ int fileSearch(const QString &dataDir)
     return result;
 }
 
-struct RenameRow
-{
-    QString source, target, status;
-    bool ready = false, completed = false;
-};
-
-bool validWindowsName(const QString &name)
-{
-    static const QRegularExpression forbidden(R"([<>:"/\\|?*\x00-\x1f])");
-    static const QRegularExpression reserved(
-        R"(^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$)", QRegularExpression::CaseInsensitiveOption);
-    return !name.isEmpty() && name.size() <= 255 && !name.endsWith('.') && !name.endsWith(' ') &&
-           !name.contains(forbidden) && !reserved.match(name.section('.', 0, 0)).hasMatch();
 }
 
-int batchRename()
+int runFileSearch(bool dark, const QString &dataDir)
 {
-    PluginPanel panel("批量重命名", Glyph::Rename);
-    auto *actions = toolbar(panel);
-    auto *add = button(actions, "添加文件");
-    auto *chooseFolder = button(actions, "选择目录");
-    auto *clear = button(actions, "清空");
-    actions->addStretch();
-    auto *apply = button(actions, "执行重命名", true);
-    auto *rules = toolbar(panel);
-    auto *prefix = field(rules, "前缀");
-    auto *find = field(rules, "查找");
-    auto *replace = field(rules, "替换为");
-    const QString empty = "添加文件、选择目录，或将文件拖入此处。";
-    const auto view = results(panel, {"原文件名", "新文件名", "状态"}, empty);
-    QHash<QString, QString> files;
-    QString lastFolder;
-    bool readingFolder = false;
-    const auto setBusy = [&](bool busy) {
-        actions->parentWidget()->setEnabled(!busy);
-        rules->parentWidget()->setEnabled(!busy);
-        view.spinner->setVisible(busy);
-    };
-    const auto preview = [&] {
-        QStringList ordered = files.values();
-        std::sort(ordered.begin(), ordered.end(), [](const QString &a, const QString &b) {
-            return QString::localeAwareCompare(a, b) < 0;
-        });
-        QList<RenameRow> rows;
-        QHash<QString, int> targets;
-        for (const auto &path : ordered)
-        {
-            const QFileInfo info(path);
-            auto stem = info.completeBaseName();
-            if (!find->text().isEmpty())
-                stem.replace(find->text(), replace->text());
-            const auto name = prefix->text() + stem +
-                              (info.suffix().isEmpty() ? QString{} : "." + info.suffix());
-            RenameRow row;
-            row.source = path;
-            if (!validWindowsName(name))
-                row.status = "文件名无效";
-            else
-            {
-                row.target = info.dir().filePath(name);
-                ++targets[row.target.toCaseFolded()];
-                if (row.target == row.source)
-                    row.status = "名称不变";
-                else if (!info.isFile())
-                    row.status = "原文件已不存在";
-                else if (QFileInfo::exists(row.target))
-                    row.status = "名称冲突";
-                else
-                {
-                    row.status = "待重命名";
-                    row.ready = true;
-                }
-            }
-            rows.append(row);
-        }
-        for (auto &row : rows)
-            if (row.ready && targets.value(row.target.toCaseFolded()) > 1)
-            {
-                row.status = "名称冲突";
-                row.ready = false;
-            }
-        return rows;
-    };
-    const auto paintRows = [&](const QList<RenameRow> &rows) {
-        view.table->setUpdatesEnabled(false);
-        view.table->setRowCount(rows.size());
-        for (int index = 0; index < rows.size(); ++index)
-        {
-            const auto &row = rows.at(index);
-            cell(view.table, index, 0, QFileInfo(row.source).fileName());
-            cell(view.table, index, 1, QFileInfo(row.target).fileName());
-            cell(view.table, index, 2, row.status);
-        }
-        view.table->setUpdatesEnabled(true);
-    };
-    const auto redraw = [&] {
-        const auto rows = preview();
-        paintRows(rows);
-        clear->setEnabled(!rows.isEmpty());
-        apply->setEnabled(std::any_of(rows.begin(), rows.end(), [](const RenameRow &row) { return row.ready; }));
-        view.status->setText(rows.isEmpty() ? empty : QString("%1 个文件").arg(rows.size()));
-    };
-    const auto addPaths = [&](const QStringList &paths) {
-        const auto previous = files.size();
-        for (const auto &path : paths)
-            if (QFileInfo(path).isFile())
-            {
-                const auto full = QFileInfo(path).absoluteFilePath();
-                files.insert(full.toCaseFolded(), full);
-            }
-        redraw();
-        return files.size() - previous;
-    };
-    panel.acceptFiles = [&](const QList<QUrl> &urls) {
-        if (readingFolder)
-            return;
-        QStringList paths;
-        for (const auto &url : urls)
-            if (url.isLocalFile())
-                paths.append(url.toLocalFile());
-        addPaths(paths);
-    };
-    panel.setAcceptDrops(true);
-    QObject::connect(add, &QPushButton::clicked, &panel, [&] {
-        addPaths(QFileDialog::getOpenFileNames(&panel, "添加要重命名的文件"));
-    });
-    QObject::connect(chooseFolder, &QPushButton::clicked, &panel, [&] {
-        const auto folder = QFileDialog::getExistingDirectory(&panel, "选择要批量重命名的目录", lastFolder);
-        if (folder.isEmpty())
-            return;
-        lastFolder = folder;
-        readingFolder = true;
-        setBusy(true);
-        view.status->setText("正在读取目录…");
-        struct FolderFiles
-        {
-            QStringList paths;
-            std::error_code error;
-        };
-        const auto contents = std::make_shared<FolderFiles>();
-        auto *thread = QThread::create([folder, contents] {
-            namespace fs = std::filesystem;
-            auto &error = contents->error;
-            for (fs::directory_iterator entry(folder.toStdWString(), error), end;
-                 !error && entry != end; entry.increment(error))
-            {
-                const auto path = QString::fromStdWString(entry->path().native());
-                if (QFileInfo(path).isFile())
-                    contents->paths.append(path);
-            }
-        });
-        QObject::connect(thread, &QThread::finished, &panel, [&, contents] {
-            readingFolder = false;
-            setBusy(false);
-            if (contents->error)
-                view.status->setText("无法读取所选目录。");
-            else if (contents->paths.isEmpty())
-                view.status->setText("该目录下没有文件。");
-            else if (addPaths(contents->paths) == 0)
-                view.status->setText("该目录下的文件已在列表中。");
-        });
-        QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-        thread->start();
-    });
-    QObject::connect(clear, &QPushButton::clicked, &panel, [&] { files.clear(); redraw(); });
-    for (auto *edit : {prefix, find, replace})
-        QObject::connect(edit, &QLineEdit::textChanged, &panel, redraw);
-    QObject::connect(apply, &QPushButton::clicked, &panel, [&] {
-        auto rows = std::make_shared<QList<RenameRow>>(preview());
-        const auto ready = std::count_if(rows->begin(), rows->end(), [](const RenameRow &row) { return row.ready; });
-        if (!ready || !PanelStyle::confirm(&panel, "确认重命名", QString("修改 %1 个文件的名称？").arg(ready), "重命名"))
-            return;
-        panel.writingFiles = true;
-        setBusy(true);
-        view.status->setText("正在重命名…");
-        auto *thread = QThread::create([rows] {
-            for (auto &row : *rows)
-                if (row.ready)
-                {
-                    QFile file(row.source);
-                    row.completed = file.rename(row.target);
-                    row.status = row.completed ? "已完成" : "失败 · " + file.errorString();
-                }
-        });
-        QObject::connect(thread, &QThread::finished, &panel, [&, rows] {
-            panel.writingFiles = false;
-            setBusy(false);
-            int done = 0;
-            for (const auto &row : *rows)
-                if (row.completed)
-                {
-                    ++done;
-                    files.remove(row.source.toCaseFolded());
-                }
-            redraw();
-            paintRows(*rows);
-            view.status->setText(QString("完成 %1 项，跳过或失败 %2 项。").arg(done).arg(rows->size() - done));
-        });
-        QObject::connect(thread, &QThread::finished, thread, &QObject::deleteLater);
-        thread->start();
-    });
-    redraw();
-    panel.show();
-    return qApp->exec();
-}
-}
-
-bool usesBuiltinPluginWindow(const QString &id, const QString &version)
-{
-    // Older signed packages still contain the WinForms UI. Run their Qt counterpart after verification.
-    if (id == "file-search" && version == "1.1.0")
-        return true;
-    return (id == "file-search" || id == "batch-rename") && (version == "1.0.0" || version == "1.0.1");
-}
-
-int runBuiltinPlugin(const QString &id, bool dark, const QString &dataDir, const QString &theme, bool softGlow)
-{
-    PanelStyle::setTheme(dark, PanelStyle::themeFromKey(theme), softGlow);
-    if (id == "file-search")
-        return fileSearch(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-                                             "/DeskTools/Plugins/file-search/data" : dataDir);
-    if (id == "batch-rename")
-        return batchRename();
-    return 2;
+    PanelStyle::setTheme(dark);
+    return fileSearch(dataDir.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+                                         "/DeskTools/Plugins/file-search/data" : dataDir);
 }

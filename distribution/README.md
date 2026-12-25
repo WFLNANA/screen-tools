@@ -2,6 +2,12 @@
 
 适用于 Windows x64 安装版及 Linux x64 发布后台。客户端从固定 HTTPS 地址获取签名目录。安装包、更新对象、插件包和后台分别由各自的构建命令输出。
 
+## 官网更新与 CDN
+
+官方源 `https://likeme.cc/desktools/downloads/` 的渠道目录始终从原站读取，检查签名、序号和有效期。带摘要的版本清单、增量对象、插件目录、图标和插件包优先请求 `https://dl.likeme.cc/desktools/downloads/` 下的相同路径。下载或校验失败时从原站重试一次，取消下载不会触发重试。完整安装器在交给浏览器前使用 HEAD 检查 CDN 的状态和大小。自建站默认仅使用原站，可在本地信任配置中指定以斜杠结尾的 HTTPS `cdnOrigin`。
+
+CDN 支持随引导器 2 交付。安装版的更新助手位于版本目录外，原有引导器 1 只会从原站下载。新安装包默认发布 `MinBootstrap=2`，旧版用户需按提示运行一次新版完整安装器，随后可使用 CDN 增量更新。仅希望保留旧助手的兼容发布可显式传 `-MinBootstrap 1`。免安装版请重新获取包含新版助手的包，主程序仍沿用手动替换方式。
+
 ## Windows 构建
 
 安装 VS 2022 或 VS 2026 的 x64 C++ 工作负载、CMake、Qt 6.8.3 MSVC x64、FFmpeg、Python、PowerShell 7、.NET 10 SDK、Inno Setup 6 和 Windows SignTool。若 Inno Setup 缺少 `Languages/ChineseSimplified.isl`，从[官方语言文件页面](https://jrsoftware.org/inno-setup/translations)取得简体中文语言文件，用 `-InnoChinese` 指定路径。

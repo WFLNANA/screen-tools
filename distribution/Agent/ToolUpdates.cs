@@ -47,7 +47,7 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
             return new(Current: state.Current);
         if (manifest.MinBootstrap > BootstrapVersion)
             return new(Current: state.Current, Version: manifest.Version, Notes: manifest.Notes,
-                Installer: manifest.Installer == null ? null : feed.Link(manifest.Installer),
+                Installer: manifest.Installer == null ? null : await feed.Link(manifest.Installer),
                 Message: "此版本需要更新安装引导器。");
 
         var sources = LocalFiles(state, manifest);
@@ -56,7 +56,6 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
         var download = missing.Sum(file => file.DownloadSize);
         var ready = File.Exists(Prepared) && File.ReadAllBytes(Prepared).AsSpan().SequenceEqual(signed) &&
             ValidVersion(paths.Version(manifest.Version), manifest.Files);
-        var incompatible = Incompatible(manifest.Version);
         if (prepare && !ready)
         {
             await Stage(manifest, sources, feed, download);
@@ -64,7 +63,7 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
             ready = true;
         }
         return new(Current: state.Current, Version: manifest.Version, Notes: manifest.Notes,
-            Download: ready ? 0 : download, Ready: ready, Incompatible: incompatible);
+            Download: ready ? 0 : download, Ready: ready);
     }
 
     private static void Validate(ToolRelease manifest)
@@ -73,16 +72,6 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
         ValidateFiles(manifest.Files, "ScreenDesk.exe");
         if (manifest.MinBootstrap <= 0 || manifest.Files.Any(file => file.DownloadSize <= 0))
             throw new InvalidDataException("主程序发布清单无效。");
-    }
-
-    private string[] Incompatible(string version)
-    {
-        if (!Directory.Exists(paths.Plugins))
-            return [];
-        return Directory.EnumerateDirectories(paths.Plugins)
-            .Select(PluginUpdates.ReadLocal).OfType<PluginLocal>()
-            .Where(local => !Compatible(version, local.Manifest.MinHost, local.Manifest.MaxHost))
-            .Select(local => local.Listing.Name).ToArray();
     }
 
     private Dictionary<string, string> LocalFiles(InstallState state, ToolRelease manifest)
@@ -120,9 +109,8 @@ internal sealed class ToolUpdates(LocalPaths paths, Action<Response> report)
                 else
                 {
                     var archive = await feed.Download("objects/" + file.Sha256, file.Sha256, file.DownloadSize,
-                        bytes => Progress(completed + bytes, total));
-                    try { Payloads.Inflate(archive, destination, file); }
-                    finally { File.Delete(archive); }
+                        bytes => Progress(completed + bytes, total), path => Payloads.Inflate(path, destination, file));
+                    File.Delete(archive);
                     completed += file.DownloadSize;
                 }
                 if (!Matches(destination, file.Sha256, file.Size))
