@@ -94,7 +94,14 @@ int main(int argc, char **argv)
         return recordingWorker(worker);
     }
 
+    // Use Qt's FreeType backend to avoid loading the full DirectWrite font database at startup.
+    // Respect explicit platform overrides and keep this selection local to the GUI process.
+    const bool defaultPlatform = !qEnvironmentVariableIsSet("QT_QPA_PLATFORM");
+    if (defaultPlatform)
+        qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
     QApplication app(argc, argv);
+    if (defaultPlatform)
+        qunsetenv("QT_QPA_PLATFORM");
     app.setOrganizationName("DeskTools");
     app.setApplicationName("ScreenDesk");
     app.setApplicationDisplayName("简助手");

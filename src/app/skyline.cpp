@@ -32,11 +32,6 @@ QStringList keys(const Skyline::Order &order)
         result.append(entries[int(a)].key);
     return result;
 }
-const QImage &strip()
-{
-    static const QImage icons(":/themes/skyline-icons.png");
-    return icons;
-}
 } // namespace
 
 QString Skyline::label(Action action)
@@ -45,8 +40,16 @@ QString Skyline::label(Action action)
 }
 QImage Skyline::artwork(Action action)
 {
-    const auto cell = strip().height();
-    return strip().copy(int(action) * cell, 0, cell, cell);
+    // Share the decoded cells between the live toolbar, quick tools and settings preview.
+    static const auto icons = [] {
+        const QImage strip(":/themes/skyline-icons.png");
+        const int cell = strip.height();
+        std::array<QImage, count> images;
+        for (int i = 0; i < count; ++i)
+            images[i] = strip.copy(i * cell, 0, cell, cell).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        return images;
+    }();
+    return int(action) >= 0 && int(action) < count ? icons[int(action)] : QImage{};
 }
 
 Skyline::Skyline(QSettings &settings) : Skyline(Mode::Desktop, nullptr)
@@ -569,7 +572,7 @@ void Skyline::paintEvent(QPaintEvent *)
         QPainterPath clip;
         clip.addRoundedRect(rect(), 14, 14);
         p.setClipPath(clip);
-        const auto &bg = PanelStyle::landscape(PanelStyle::darkTheme());
+        const auto bg = PanelStyle::landscape(PanelStyle::darkTheme(), QSizeF(size()) * devicePixelRatioF());
         QSizeF fit = bg.size();
         fit.scale(size(), Qt::KeepAspectRatioByExpanding);
         p.drawPixmap(QRectF((width() - fit.width()) * (opt.edge == Edge::Left    ? .2
@@ -687,10 +690,7 @@ void Skyline::paintTag(QPainter &p, Action a, int slot)
             p.drawEllipse(iconBox.center() + QPointF(i * size * .34, 0), size * .105, size * .105);
     }
     else
-    {
-        const int cell = strip().height();
-        p.drawImage(iconBox, strip(), QRect(int(a) * cell, 0, cell, cell));
-    }
+        p.drawImage(iconBox, artwork(a));
     if (opt.labels)
     {
         p.setFont(labelFont);

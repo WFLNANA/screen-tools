@@ -13,7 +13,7 @@ struct ThemeTokens
     // Palette roles
     QColor window, base, alternateBase, midlight, text, placeholder, link, highlight, highlightedText;
     // Surfaces and separators
-    QColor surface, surfaceBorder, divider, scrollbar, sidebar, tintA, tintB;
+    QColor surface, surfaceBorder, divider, scrollbar, sidebar, rail, railInk, tintA, tintB;
     // Controls
     QColor control, controlHover, controlPressed, controlDisabledInk;
     QColor keycapInk, keycapSurface, keycapBorder;
@@ -40,7 +40,7 @@ struct ThemeTokens
     QColor selectionInk, selectionRecordingInk, selectionShadow, overlayEdge, overlayBorder;
     QColor overlayBadge, overlayBadgeInk, cursorShadow;
     // Geometry shared by every theme
-    int radiusCard = 16, radiusControl = 9, radiusChip = 6, radiusNav = 11, radiusMenu = 10;
+    int radiusCard = 14, radiusControl = 8, radiusChip = 6, radiusNav = 9, radiusMenu = 10;
     int radiusPanel = 18, radiusPopup = 12;
     // Component behaviour shared by every theme
     bool bannerArtwork = false;

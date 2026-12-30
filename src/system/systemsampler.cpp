@@ -5,6 +5,13 @@
 #include <iphlpapi.h>
 #include <pdh.h>
 #include <pdhmsg.h>
+#include <dxgi.h>
+#include <winternl.h>
+#include <d3dkmthk.h>
+#include <QSet>
+#include <QDir>
+#include <QSettings>
+#include <QStorageInfo>
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QHash>
@@ -21,12 +28,154 @@ quint64 ticks(FILETIME value)
 {
     return (quint64(value.dwHighDateTime) << 32) | value.dwLowDateTime;
 }
+
+// Optional telemetry for the first NVIDIA adapter. Only load the system driver,
+// and pair each successful init with shutdown on the sampling thread.
+class NvidiaSensors
+{
+    using Device = void *;
+    using Simple = int (*)(Device, unsigned *);
+    using Indexed = int (*)(Device, unsigned, unsigned *);
+    HMODULE library = nullptr;
+    Device device = nullptr;
+    QString name;
+    int (*shutdownDriver)() = nullptr;
+    Indexed temperature = nullptr, clock = nullptr;
+    Simple power = nullptr, fan = nullptr;
+
+    template <class T> T resolve(const char *name) const { return reinterpret_cast<T>(GetProcAddress(library, name)); }
+
+  public:
+    NvidiaSensors(const NvidiaSensors &) = delete;
+    NvidiaSensors &operator=(const NvidiaSensors &) = delete;
+
+    NvidiaSensors()
+    {
+        library = LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!library)
+            return;
+        auto init = resolve<int (*)()>("nvmlInit_v2");
+        auto stop = resolve<int (*)()>("nvmlShutdown");
+        auto get = resolve<int (*)(unsigned, Device *)>("nvmlDeviceGetHandleByIndex_v2");
+        if (!init || !stop || !get || init() != 0)
+            return;
+        shutdownDriver = stop;
+        if (get(0, &device) != 0)
+            return;
+        auto getName = resolve<int (*)(Device, char *, unsigned)>("nvmlDeviceGetName");
+        char model[128]{};
+        name = getName && getName(device, model, sizeof(model)) == 0 ? QString::fromUtf8(model)
+                                                                     : QStringLiteral("NVIDIA GPU 0");
+        temperature = resolve<Indexed>("nvmlDeviceGetTemperature");
+        clock = resolve<Indexed>("nvmlDeviceGetClockInfo");
+        fan = resolve<Simple>("nvmlDeviceGetFanSpeed");
+        power = resolve<Simple>("nvmlDeviceGetPowerUsage");
+    }
+    ~NvidiaSensors()
+    {
+        if (shutdownDriver)
+            shutdownDriver();
+        if (library)
+            FreeLibrary(library);
+    }
+    void read(SystemSample &s) const
+    {
+        s.gpuSensorsRequested = true;
+        s.sensorName = name;
+        unsigned value = 0;
+        if (temperature && temperature(device, 0, &value) == 0)
+            s.temperature = value;
+        if (clock && clock(device, 0, &value) == 0)
+            s.gpuMHz = value;
+        if (fan && fan(device, &value) == 0)
+            s.fan = value;
+        if (power && power(device, &value) == 0)
+            s.watts = value / 1000.;
+    }
+};
+
+// Indirect-display drivers can mirror the rendering GPU's name and VRAM.
+bool displayOnly(LUID id)
+{
+    D3DKMT_OPENADAPTERFROMLUID adapter{};
+    adapter.AdapterLuid = id;
+    if (D3DKMTOpenAdapterFromLuid(&adapter) < 0)
+        return false;
+    D3DKMT_ADAPTERTYPE type{};
+    D3DKMT_QUERYADAPTERINFO query{};
+    query.hAdapter = adapter.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &type;
+    query.PrivateDriverDataSize = sizeof(type);
+    const bool valid = D3DKMTQueryAdapterInfo(&query) >= 0;
+    D3DKMT_CLOSEADAPTER close{adapter.hAdapter};
+    D3DKMTCloseAdapter(&close);
+    return valid && (type.IndirectDisplayDevice || !type.RenderSupported || type.SoftwareDevice);
+}
+
+SystemSample machine()
+{
+    SystemSample h;
+    QSettings processor(R"(HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0)",
+                        QSettings::NativeFormat);
+    h.cpuName = processor.value("ProcessorNameString").toString().simplified();
+    h.threads = int(GetActiveProcessorCount(ALL_PROCESSOR_GROUPS));
+    DWORD size = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &size);
+    QByteArray data(size, Qt::Uninitialized);
+    auto entry = [&](DWORD i) { return reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(data.data() + i); };
+    if (size && GetLogicalProcessorInformationEx(RelationProcessorCore, entry(0), &size))
+        for (DWORD i = 0; i < size && entry(i)->Size; i += entry(i)->Size)
+            ++h.cores;
+    IDXGIFactory1 *factory = nullptr;
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+    {
+        QStringList names;
+        QSet<quint64> seen;
+        IDXGIAdapter1 *card = nullptr;
+        for (UINT i = 0; factory->EnumAdapters1(i, &card) == S_OK; ++i)
+        {
+            DXGI_ADAPTER_DESC1 info{};
+            if (SUCCEEDED(card->GetDesc1(&info)) && !(info.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+            {
+                const auto id = info.AdapterLuid;
+                const auto key = (quint64(DWORD(id.HighPart)) << 32) | id.LowPart;
+                if (!seen.contains(key) && !displayOnly(id))
+                {
+                    seen.insert(key);
+                    names << QString::fromWCharArray(info.Description);
+                    h.dedicatedCapacity += info.DedicatedVideoMemory;
+                }
+            }
+            card->Release();
+        }
+        factory->Release();
+        h.gpuName = names.join("  /  ");
+    }
+    h.drive = QDir::toNativeSeparators(QStorageInfo::root().rootPath());
+    return h;
+}
+
+double counterValue(PDH_HCOUNTER counter)
+{
+    PDH_FMT_COUNTERVALUE v{};
+    if (counter &&
+        PdhGetFormattedCounterValue(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, nullptr, &v) == ERROR_SUCCESS &&
+        (v.CStatus == PDH_CSTATUS_NEW_DATA || v.CStatus == PDH_CSTATUS_VALID_DATA))
+        return v.doubleValue;
+    return -1;
+}
+
 } // namespace
 
 struct SystemSampler::Data
 {
     PDH_HQUERY query = nullptr;
     PDH_HCOUNTER engines = nullptr, allProcessors = nullptr;
+    PDH_HCOUNTER cpuClock = nullptr, diskRead = nullptr, diskWrite = nullptr, diskIdle = nullptr;
+    PDH_HCOUNTER dedicated = nullptr, shared = nullptr;
+    SystemSample hardware = machine();
+    std::unique_ptr<NvidiaSensors> sensors;
     QByteArray buffer;
     quint64 previousIdle = 0, previousTotal = 0;
     QHash<quint64, Bytes> interfaces;
@@ -40,6 +189,12 @@ struct SystemSampler::Data
             if (GetActiveProcessorGroupCount() > 1)
                 PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\% Processor Time", 0, &allProcessors);
             PdhAddEnglishCounterW(query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &engines);
+            PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\Processor Frequency", 0, &cpuClock);
+            PdhAddEnglishCounterW(query, L"\\PhysicalDisk(_Total)\\Disk Read Bytes/sec", 0, &diskRead);
+            PdhAddEnglishCounterW(query, L"\\PhysicalDisk(_Total)\\Disk Write Bytes/sec", 0, &diskWrite);
+            PdhAddEnglishCounterW(query, L"\\PhysicalDisk(_Total)\\% Idle Time", 0, &diskIdle);
+            PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &dedicated);
+            PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Shared Usage", 0, &shared);
         }
     }
     ~Data()
@@ -48,14 +203,14 @@ struct SystemSampler::Data
             PdhCloseQuery(query);
     }
 
-    double gpuUsage()
+    template <class Visitor> void counters(PDH_HCOUNTER counter, Visitor visit)
     {
-        if (!engines || first)
-            return -1;
+        if (!counter)
+            return;
         DWORD bytes = DWORD(buffer.size()), count = 0;
         auto items = [&] { return reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W *>(buffer.data()); };
         auto collect = [&] {
-            return PdhGetFormattedCounterArrayW(engines, PDH_FMT_DOUBLE, &bytes, &count,
+            return PdhGetFormattedCounterArrayW(counter, PDH_FMT_DOUBLE, &bytes, &count,
                                                 buffer.isEmpty() ? nullptr : items());
         };
         auto status = collect();
@@ -65,24 +220,45 @@ struct SystemSampler::Data
             status = collect();
         }
         if (status != ERROR_SUCCESS)
-            return -1;
-        // Instances are per process. Combine processes on each physical engine before taking the busiest.
-        QHash<QString, double> totals;
-        double busiest = -1;
+            return;
         for (DWORD i = 0; i < count; ++i)
         {
             const auto &item = items()[i];
             if (item.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && item.FmtValue.CStatus != PDH_CSTATUS_NEW_DATA)
                 continue;
-            const QString name = QString::fromWCharArray(item.szName);
+            visit(QString::fromWCharArray(item.szName), item.FmtValue.doubleValue);
+        }
+    }
+
+    double adapterTotal(PDH_HCOUNTER counter)
+    {
+        double sum = -1;
+        counters(counter, [&](const QString &name, double bytes) {
+            if (name.startsWith("luid_", Qt::CaseInsensitive))
+                sum = std::max(0., sum) + bytes;
+        });
+        return sum;
+    }
+
+    void gpuUsage(SystemSample &s)
+    {
+        // Combine processes per physical engine before taking each maximum.
+        QHash<QString, double> totals;
+        counters(engines, [&](const QString &name, double value) {
             const auto luid = name.indexOf("_luid_"), type = name.indexOf("_engtype_");
             if (luid < 0 || type <= luid)
-                continue;
+                return;
             auto &engine = totals[name.mid(luid, type - luid)];
-            engine += item.FmtValue.doubleValue;
-            busiest = std::max(busiest, engine);
-        }
-        return std::min(100.0, busiest);
+            engine = std::min(100., engine + value);
+            s.gpu = std::max(s.gpu, engine);
+            const auto kind = name.mid(type + 9);
+            if (kind.startsWith("3D"))
+                s.gpu3d = std::max(s.gpu3d, engine);
+            if (kind.startsWith("VideoEncode"))
+                s.gpuEncode = std::max(s.gpuEncode, engine);
+            if (kind.startsWith("VideoDecode"))
+                s.gpuDecode = std::max(s.gpuDecode, engine);
+        });
     }
 
     void network(SystemSample &s)
@@ -102,12 +278,14 @@ struct SystemSampler::Data
         QHash<quint64, Bytes> next;
         quint64 received = 0, sent = 0;
         bool comparable = false;
+        QStringList adapters;
         for (ULONG i = 0; i < table->NumEntries; ++i)
         {
             const auto &row = table->Table[i];
             if (row.OperStatus != IfOperStatusUp || !row.InterfaceAndOperStatusFlags.HardwareInterface ||
                 row.InterfaceAndOperStatusFlags.FilterInterface)
                 continue;
+            adapters << QString::fromWCharArray(row.Description);
             const auto id = row.InterfaceLuid.Value;
             next.insert(id, {row.InOctets, row.OutOctets});
             const auto old = interfaces.constFind(id);
@@ -118,6 +296,7 @@ struct SystemSampler::Data
             comparable = true;
         }
         FreeMibTable(table);
+        s.adapters = adapters.join("  /  ");
         interfaces.swap(next);
         if (ms > 0 && comparable)
         {
@@ -133,9 +312,9 @@ SystemSampler::SystemSampler() : d(std::make_unique<Data>())
 }
 SystemSampler::~SystemSampler() = default;
 
-SystemSample SystemSampler::read()
+SystemSample SystemSampler::read(bool gpuSensors)
 {
-    SystemSample sample;
+    SystemSample sample = d->hardware;
     sample.warmingUp = d->first;
     FILETIME idle, kernel, user;
     const bool collected = d->query && PdhCollectQueryData(d->query) == ERROR_SUCCESS;
@@ -165,7 +344,45 @@ SystemSample SystemSampler::read()
     }
     d->network(sample);
     if (collected)
-        sample.gpu = d->gpuUsage();
+    {
+        sample.cpuMHz = counterValue(d->cpuClock);
+        sample.gpuDedicated = d->adapterTotal(d->dedicated);
+        sample.gpuShared = d->adapterTotal(d->shared);
+        if (!d->first)
+        {
+            d->gpuUsage(sample);
+            sample.diskRead = counterValue(d->diskRead);
+            sample.diskWrite = counterValue(d->diskWrite);
+            const double idleTime = counterValue(d->diskIdle);
+            if (idleTime >= 0)
+                sample.diskBusy = std::clamp(100. - idleTime, 0., 100.);
+        }
+    }
+    // GPU utilization and memory come from PDH. Only the optional hardware readings need NVML.
+    if (gpuSensors)
+    {
+        if (!d->sensors)
+            d->sensors = std::make_unique<NvidiaSensors>();
+        d->sensors->read(sample);
+    }
+    else
+        d->sensors.reset();
+    sample.uptime = GetTickCount64() / 1000.;
+    SYSTEM_POWER_STATUS power{};
+    if (GetSystemPowerStatus(&power))
+    {
+        if (power.BatteryLifePercent <= 100 && !(power.BatteryFlag & 128))
+            sample.battery = power.BatteryLifePercent;
+        if (power.ACLineStatus != 255)
+            sample.power = power.ACLineStatus ? "外接电源" : "电池供电";
+    }
+    ULARGE_INTEGER free{}, total{};
+    if (!sample.drive.isEmpty() &&
+        GetDiskFreeSpaceExW(reinterpret_cast<LPCWSTR>(sample.drive.utf16()), nullptr, &total, &free))
+    {
+        sample.driveTotal = double(total.QuadPart);
+        sample.driveFree = double(free.QuadPart);
+    }
     d->first = false;
     return sample;
 }

@@ -5,6 +5,9 @@
 #include <functional>
 
 class SamplingThread;
+class DesktopMetrics;
+class QCheckBox;
+class QComboBox;
 class QBoxLayout;
 class QLabel;
 class QPushButton;
@@ -15,7 +18,7 @@ namespace SystemCharts
 {
 class LevelMeter;
 class Sparkline;
-}
+} // namespace SystemCharts
 
 class SystemInfoPage final : public QScrollArea
 {
@@ -30,6 +33,10 @@ class SystemInfoPage final : public QScrollArea
     void resizeEvent(QResizeEvent *event) override;
 
   private:
+    DesktopMetrics *desktop;
+    QCheckBox *desktopSwitch;
+    QComboBox *desktopStyle;
+    void syncDesktop();
     void syncSampling();
     void arrangeCards();
     void display(const SystemSample &sample);

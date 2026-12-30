@@ -36,6 +36,10 @@ add_library(desk_settings STATIC settings/settingspage.cpp settings/updates.cpp)
 target_link_libraries(desk_settings PUBLIC Qt6::Widgets PRIVATE desk_ui advapi32 user32)
 
 add_library(desk_system STATIC
+    system/desktopmetrics.cpp
+    system/monitorlayout.cpp
+    system/monitorview.cpp
+    system/monitoreditor.cpp
     system/systemcharts.cpp
     system/systeminfopage.cpp
     system/systemsampler.cpp
@@ -43,5 +47,5 @@ add_library(desk_system STATIC
 )
 target_link_libraries(desk_system
     PUBLIC Qt6::Widgets
-    PRIVATE desk_ui pdh iphlpapi ole32 oleaut32 uiautomationcore uuid user32 gdi32
+    PRIVATE desk_ui dxgi pdh iphlpapi ole32 oleaut32 uiautomationcore uuid user32 gdi32
 )

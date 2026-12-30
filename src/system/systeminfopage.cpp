@@ -1,8 +1,11 @@
 #include "systeminfopage.h"
 #include "systemcharts.h"
+#include "desktopmetrics.h"
+#include "monitoreditor.h"
 #include "systemsampler.h"
 #include "ui/panelstyle.h"
 #include <algorithm>
+#include <atomic>
 #include <functional>
 
 using SystemCharts::LevelMeter;
@@ -25,25 +28,9 @@ QVBoxLayout *cardContent(QBoxLayout *parent, QString title, PanelStyle::Glyph gl
     auto *card = PanelStyle::surfaceCard();
     parent->addWidget(card);
     auto *box = new QVBoxLayout(card);
-    box->setContentsMargins(20, 15, 20, 17);
-    box->setSpacing(12);
-    auto *head = new QHBoxLayout;
-    head->setSpacing(7);
-    // The leading icon follows the text palette when the user switches themes.
-    class HeadingIcon final : public QWidget
-    {
-        PanelStyle::Glyph glyph;
-      public:
-        explicit HeadingIcon(PanelStyle::Glyph g) : glyph(g) { setFixedSize(19, 19); }
-        void paintEvent(QPaintEvent *) override
-        {
-            QPainter p(this);
-            PanelStyle::icon(glyph, false, palette().color(QPalette::WindowText)).paint(&p, rect());
-        }
-    };
-    head->addWidget(new HeadingIcon(glyph));
-    head->addWidget(label(title, "section"));
-    head->addStretch();
+    box->setContentsMargins(20, 13, 20, 13);
+    box->setSpacing(10);
+    auto *head = PanelStyle::sectionHeading(title, glyph);
     if (controls)
         head->addLayout(controls);
     box->addLayout(head);
@@ -56,14 +43,14 @@ QString rate(double speed)
         return QStringLiteral("—");
     if (speed < 1024)
         return QString::number(qRound64(speed)) + " B/s";
-    return QLocale::c().formattedDataSize(qRound64(speed), 1, QLocale::DataSizeIecFormat)
-               .replace(QStringLiteral("KiB"), QStringLiteral("kb")) + "/s";
+    return QLocale::c().formattedDataSize(qRound64(speed), 1, QLocale::DataSizeIecFormat) + "/s";
 }
-}
+} // namespace
 
 class SamplingThread final : public QThread
 {
   public:
+    std::atomic_bool gpuSensors{false};
     std::function<void(SystemSample)> publish;
     void run() override
     {
@@ -73,7 +60,7 @@ class SamplingThread final : public QThread
         timer.setTimerType(Qt::PreciseTimer);
         auto read = [&] {
             if (!isInterruptionRequested())
-                publish(sampler.read());
+                publish(sampler.read(gpuSensors.load()));
         };
         QObject::connect(&timer, &QTimer::timeout, &timer, read);
         timer.start();
@@ -91,16 +78,92 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     auto *body = new QWidget;
     auto *layout = new QVBoxLayout(body);
     layout->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, PanelStyle::workspaceInset);
-    layout->setSpacing(16);
+    layout->setSpacing(14);
+    desktop = new DesktopMetrics(this);
+    desktop->sensorDemandChanged = [this] {
+        if (worker)
+            worker->gpuSensors = desktop->needsGpuSensors();
+    };
+    auto *toolbar = PanelStyle::adaptiveRow(*layout, 752, 8);
+    toolbar->addLayout(PanelStyle::sectionHeading("桌面监控", PanelStyle::Glyph::Device), 1);
+    desktopStyle = PanelStyle::choiceBox();
+    desktopStyle->setObjectName("desktopStyle");
+    desktopStyle->setMinimumWidth(136);
+    desktopStyle->setAccessibleName("桌面监控样式");
+    desktopStyle->addItems(Monitor::styleNames);
+    desktopSwitch = PanelStyle::toggle("显示桌面监控");
+    desktopSwitch->setObjectName("desktopSwitch");
+    desktopSwitch->setChecked(QSettings().value("monitor/desktop/visible", false).toBool());
+    auto *controls = new QHBoxLayout;
+    toolbar->addLayout(controls);
+    auto action = [&](const QString &name, const QString &id) {
+        auto *tool = new QToolButton;
+        tool->setObjectName("level");
+        tool->setAccessibleName(id);
+        tool->setText(name);
+        tool->setCursor(Qt::PointingHandCursor);
+        tool->setFocusPolicy(Qt::StrongFocus);
+        tool->setMinimumHeight(34);
+        controls->addWidget(tool);
+        return tool;
+    };
+    auto *unlock = action("解除穿透", "解除鼠标穿透");
+    unlock->setCheckable(true);
+    unlock->setChecked(true);
+    connect(unlock, &QToolButton::clicked, this, [this, unlock] {
+        desktop->unlock();
+        unlock->setChecked(true);
+    });
+    auto *hardware = action("硬件信息", "硬件信息");
+    connect(hardware, &QToolButton::clicked, this, [this] { desktop->configure(Monitor::HardwarePage); });
+    auto *custom = action("自定义挂件", "自定义桌面监控");
+    connect(custom, &QToolButton::clicked, this, [this] { desktop->configure(); });
+    auto *display = new QHBoxLayout;
+    toolbar->addLayout(display);
+    auto *target = PanelStyle::choiceBox();
+    target->setObjectName("desktopTarget");
+    target->setAccessibleName("当前挂件");
+    target->setMinimumWidth(134);
+    display->addWidget(target);
+    connect(target, &QComboBox::currentIndexChanged, this, [this](int i) { desktop->select(i); });
+    display->addWidget(desktopStyle);
+    display->addWidget(desktopSwitch);
+    desktopSwitch->setProperty("deskFocusRing", true);
+    desktop->optionsChanged = [this, unlock, custom, target] {
+        unlock->setVisible(desktop->through());
+        auto &layout = desktop->layout();
+        QSignalBlocker refresh(target);
+        target->clear();
+        for (const auto &w : layout.widgets)
+            target->addItem(w.name + (w.visible ? "" : "（隐藏）"));
+        target->setCurrentIndex(layout.current);
+        target->setVisible(layout.widgets.size() > 1);
+        target->setToolTip(layout.active().name);
+        QSignalBlocker block(desktopStyle);
+        desktopStyle->setCurrentIndex(layout.active().style);
+        desktopStyle->setToolTip("切换「" + layout.active().name + "」的样式");
+        custom->setText(layout.widgets.size() == 1 ? QStringLiteral("自定义挂件")
+                                                   : QString("管理挂件 · %1").arg(layout.widgets.size()));
+    };
+    desktop->optionsChanged();
+    desktop->toggle = [this](bool on) { desktopSwitch->setChecked(on); };
+    connect(desktopSwitch, &QCheckBox::toggled, this, [this](bool on) {
+        QSettings().setValue("monitor/desktop/visible", on);
+        syncDesktop();
+    });
+    connect(desktopStyle, &QComboBox::currentIndexChanged, this, [this](int mode) {
+        if (mode >= 0)
+            desktop->changeStyle(mode);
+    });
     metrics = new QHBoxLayout;
     metrics->setSpacing(16);
     for (Signal s : {Signal::Cpu, Signal::Memory, Signal::Gpu})
     {
         auto *frame = PanelStyle::surfaceCard();
-        frame->setMinimumHeight(142);
-        metrics->addWidget(frame,1);
+        frame->setMinimumHeight(136);
+        metrics->addWidget(frame, 1);
         auto *metric = new QHBoxLayout(frame);
-        metric->setContentsMargins(20,16,20,16);
+        metric->setContentsMargins(20, 16, 20, 16);
         auto *stack = new QVBoxLayout;
         stack->addWidget(label(resourceNames[s], "section"));
         readings[s] = label("—", "metricValue");
@@ -115,10 +178,10 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     layout->addLayout(metrics);
 
     lower = new QHBoxLayout;
-    lower->setSpacing(16);
+    lower->setSpacing(14);
     auto *header = new QHBoxLayout;
     header->addWidget(label("每秒更新", "muted"));
-    auto *history = cardContent(lower, "资源趋势", PanelStyle::Glyph::Activity,header);
+    auto *history = cardContent(lower, "资源趋势", PanelStyle::Glyph::Activity, header);
     for (Signal s : {Signal::Cpu, Signal::Memory, Signal::Gpu})
     {
         auto *row = new QHBoxLayout;
@@ -126,7 +189,9 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
         name->setFixedWidth(36);
         row->addWidget(name);
         charts[s] = new Sparkline(s);
-        charts[s]->setAccessibleName(QString("%1最近 %2 秒使用率，范围 0 到 100%").arg(resourceNames[s]).arg(SystemCharts::resourceHistorySeconds));
+        charts[s]->setAccessibleName(QString("%1最近 %2 秒使用率，范围 0 到 100%")
+                                         .arg(resourceNames[s])
+                                         .arg(SystemCharts::resourceHistorySeconds));
         row->addWidget(charts[s]);
         history->addLayout(row, 1);
     }
@@ -178,8 +243,14 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     });
 }
 
+void SystemInfoPage::syncDesktop()
+{
+    desktop->present(samplingEnabled && desktopSwitch->isChecked());
+}
+
 SystemInfoPage::~SystemInfoPage()
 {
+    delete desktop;
     if (worker)
     {
         worker->requestInterruption();
@@ -203,6 +274,7 @@ void SystemInfoPage::syncSampling()
     if (!samplingEnabled)
         return;
     worker = new SamplingThread;
+    worker->gpuSensors = desktop->needsGpuSensors();
     worker->setParent(this);
     worker->publish = [this, generation = samplingGeneration](SystemSample sample) {
         QMetaObject::invokeMethod(
@@ -236,12 +308,13 @@ void SystemInfoPage::display(const SystemSample &s)
     for (Signal id : {Signal::Memory, Signal::Cpu, Signal::Gpu})
     {
         const double v = values[id];
-        readings[id]->setText(v < 0 ? QStringLiteral("—") :
-            QStringLiteral("%1<span style='font-size:14px'> %</span>").arg(qRound(v)));
+        readings[id]->setText(v < 0 ? QStringLiteral("—")
+                                    : QStringLiteral("%1<span style='font-size:14px'> %</span>").arg(qRound(v)));
         meters[id]->setReading(v);
         readings[id]->setAccessibleDescription(v < 0 ? pending : QString::number(v, 'f', 1) + "%");
     }
-    details[Signal::Memory]->setText(s.memory < 0 ? pending : QString("%1 / %2 GiB").arg(gib(s.usedBytes), gib(s.totalBytes)));
+    details[Signal::Memory]->setText(s.memory < 0 ? pending
+                                                  : QString("%1 / %2 GiB").arg(gib(s.usedBytes), gib(s.totalBytes)));
     details[Signal::Cpu]->setText(s.cpu < 0 ? pending : "处理器总使用率");
     details[Signal::Gpu]->setText(s.gpu < 0 ? pending : "最繁忙引擎");
     speeds[0]->setText(rate(s.download));
@@ -250,6 +323,7 @@ void SystemInfoPage::display(const SystemSample &s)
     chartMotion->stop();
     const bool animate = hasReading && isVisible() && !window()->isMinimized() && PanelStyle::motionEnabled();
     const auto now = clock.elapsed();
+    desktop->sample(s, now);
     for (size_t i = 0; i < charts.size(); ++i)
     {
         charts[i]->append(values[i], now);
@@ -274,6 +348,7 @@ void SystemInfoPage::setSamplingEnabled(bool enabled)
     samplingEnabled = enabled;
     ++samplingGeneration;
     hasReading = false;
+    syncDesktop();
     syncSampling();
 }
 
@@ -290,5 +365,3 @@ void SystemInfoPage::resizeEvent(QResizeEvent *event)
     QScrollArea::resizeEvent(event);
     arrangeCards();
 }
-
-

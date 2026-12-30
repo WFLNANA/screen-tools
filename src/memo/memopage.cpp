@@ -253,10 +253,10 @@ class RecordDelegate final : public QStyledItemDelegate
         }
         const auto type = index.data(Qt::UserRole + 1).toInt();
         const QRect iconRect(bounds.left() + 7, bounds.center().y() - 15, 32, 32);
-        p->setBrush(tokens.midlight);
+        p->setBrush(selected ? tokens.highlight : tokens.alternateBase);
         p->setPen(Qt::NoPen);
-        p->drawRoundedRect(iconRect, 7, 7);
-        PanelStyle::icon(typeIcons[type], false, tokens.link).paint(p, iconRect.adjusted(6, 6, -6, -6));
+        p->drawRoundedRect(iconRect, 9, 9);
+        PanelStyle::icon(typeIcons[type], false, selected ? tokens.highlightedText : tokens.iconInk).paint(p, iconRect.adjusted(6, 6, -6, -6));
         const QRect content = bounds.adjusted(48, 4, -23, -4);
         auto titleFont = option.font;
         titleFont.setWeight(QFont::DemiBold);

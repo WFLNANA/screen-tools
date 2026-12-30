@@ -4,6 +4,17 @@
 #include "ui/actionscene.h"
 #include <QtWidgets>
 #include <windows.h>
+#include <psapi.h>
+
+static void reportMemory(const char *phase)
+{
+    PROCESS_MEMORY_COUNTERS_EX usage{};
+    if (!GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&usage), sizeof usage))
+        qFatal("Cannot read process memory");
+    printf("%-16s private %6.1f MiB   working set %6.1f MiB   widgets %lld\n", phase,
+           usage.PrivateUsage / 1048576., usage.WorkingSetSize / 1048576., QApplication::allWidgets().size());
+    fflush(stdout);
+}
 
 unsigned int showPanelMessage()
 {
@@ -405,6 +416,12 @@ int main(int argc, char **argv)
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, storage.path());
     const auto args = app.arguments();
+    const bool measure = args.contains("--memory");
+    if (measure)
+    {
+        reportMemory("application");
+        QSettings().setValue("monitor/enabled", !args.contains("--no-monitor"));
+    }
     const auto preview = qEnvironmentVariable("DESKTOOLS_WORKSPACE_PREVIEWS");
     QSettings().setValue("ui/lastPage", 5); // A retired page must fall back to screenshots.
     QSettings().setValue("keys/capture", "Ctrl+Shift+F8");
@@ -414,7 +431,23 @@ int main(int argc, char **argv)
         for (auto *w : app.topLevelWidgets())
             if (w->objectName() == "panel")
                 panel = w;
+        if (measure)
+        {
+            require(panel, "panel constructed");
+            settle(2300);
+            reportMemory(panel->isVisible() ? "startup-visible" : "startup-tray");
+            panel->setAttribute(Qt::WA_ShowWithoutActivating);
+            panel->show();
+            settle(1000);
+            reportMemory("quick");
+            panel->hide();
+            settle(1600);
+            reportMemory("hidden");
+            panel->show();
+            settle();
+        }
         require(panel && panel->isVisible(), "panel opens");
+        require(!panel->findChild<QWidget *>("skylinePreview"), "quick mode defers the skyline settings editor");
         require(QSettings().value("ui/lastPage").toInt() == 0, "unknown saved page falls back to screenshots");
         if (args.contains("--skyline"))
         {
@@ -437,7 +470,29 @@ int main(int argc, char **argv)
                 }
             qFatal("missing visible action: %s", qPrintable(name));
         };
-        require(!PanelStyle::landscape(false).isNull() && !PanelStyle::landscape(true).isNull(), "artwork embedded");
+        if (measure)
+        {
+            press("展开面板");
+            reportMemory("screenshot");
+            press("录屏");
+            reportMemory("recording");
+            press("设置");
+            reportMemory("settings");
+            panel->hide();
+            settle(2500);
+            reportMemory("tray");
+            app.exit();
+            return;
+        }
+        require(PanelStyle::landscape(false).size() == PanelStyle::landscapeSize &&
+                    PanelStyle::landscape(true).size() == PanelStyle::landscapeSize, "artwork embedded");
+        const auto key = PanelStyle::landscape(false).cacheKey();
+        panel->hide();
+        const auto small = PanelStyle::landscape(false, {160, 90});
+        require(small.cacheKey() != key && small.size() == QSize(842, 222), "hiding releases full-size panoramas");
+        require(PanelStyle::landscape(false, {160, 90}).cacheKey() == small.cacheKey(), "reuse the preview image");
+        panel->show();
+        settle();
         auto checkQuickTools = [&](int expected) {
             int visible = 0;
             QRect previous;
@@ -620,5 +675,5 @@ int main(int argc, char **argv)
         puts("PASS: quick panel, navigation, themes and restored recording workspace");
         app.exit();
     });
-    return runMainWindow(app, false);
+    return runMainWindow(app, measure);
 }

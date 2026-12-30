@@ -151,7 +151,7 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.frameAlpha = 0.84;
         t.chart[0] = dark ? QColor("#61d5ac") : QColor("#149a76");
         t.chart[1] = dark ? QColor("#80b4ff") : QColor("#397de5");
-        t.chart[2] = dark ? QColor("#c6a1ff") : QColor("#8966cb");
+        t.chart[2] = dark ? QColor("#ffb876") : QColor("#cf702d");
         t.chart[3] = dark ? QColor("#80b4ff") : QColor("#347ee4");
         t.chart[4] = dark ? QColor("#61d5ac") : QColor("#149a76");
         t.chartInactive = dark ? QColor("#4b5768") : QColor("#dce6ec");
@@ -204,7 +204,7 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.frameAccentLine = true;
         t.chart[0] = QColor("#61d5ac");
         t.chart[1] = QColor("#80b4ff");
-        t.chart[2] = QColor("#c6a1ff");
+        t.chart[2] = QColor("#ffb876");
         t.chart[3] = QColor("#80b4ff");
         t.chart[4] = QColor("#61d5ac");
         t.chartInactive = QColor("#4b5768");
@@ -323,14 +323,14 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         break;
     case Theme::Classic:
     default:
-        t.window = dark ? QColor("#111824") : QColor("#f2f5f9");
+        t.window = dark ? QColor("#111824") : QColor("#edf2f7");
         t.base = dark ? QColor("#1d2737") : QColor("#ffffff");
         t.alternateBase = dark ? QColor("#293649") : QColor("#eff3f8");
         t.midlight = dark ? QColor("#263e61") : QColor("#e6efff");
         t.text = dark ? QColor("#ecf2ff") : QColor("#15233b");
         t.placeholder = dark ? QColor("#9caec9") : QColor("#64748a");
-        t.link = dark ? QColor("#8ebbff") : QColor("#245ee4");
-        t.highlight = dark ? QColor("#3974ea") : QColor("#235fe5");
+        t.link = dark ? QColor("#8ebbff") : QColor("#1564d8");
+        t.highlight = dark ? QColor("#3974ea") : QColor("#1964da");
         t.highlightedText = QColor("#ffffff");
         t.surface = t.base;
         t.surfaceBorder = dark ? QColor("#38465a") : rgba("#18233b", 24);
@@ -354,7 +354,7 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
         t.frameAlpha = 1.0;
         t.chart[0] = dark ? QColor("#61d5ac") : QColor("#149a76");
         t.chart[1] = dark ? QColor("#80b4ff") : QColor("#397de5");
-        t.chart[2] = dark ? QColor("#c6a1ff") : QColor("#8966cb");
+        t.chart[2] = dark ? QColor("#ffb876") : QColor("#cf702d");
         t.chart[3] = dark ? QColor("#80b4ff") : QColor("#347ee4");
         t.chart[4] = dark ? QColor("#61d5ac") : QColor("#149a76");
         t.chartInactive = dark ? QColor("#4b5768") : QColor("#dce6ec");
@@ -374,6 +374,10 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
     // Derived values that must stay consistent inside one theme.
     if (!t.sidebar.alpha())
         t.sidebar = mixColor(t.window, t.base, dark ? .38 : .68);
+    // Keep navigation distinct from the quick panel's tool shelf.
+    t.rail = theme == Theme::Classic ? QColor(dark ? "#0c1421" : "#172943")
+                                    : mixColor(t.sidebar, t.link, dark ? .035 : .055);
+    t.railInk = theme == Theme::Classic ? QColor("#d8e4f4") : mixColor(t.text, t.placeholder, .25);
     t.control = t.alternateBase;
     t.controlHover = t.midlight;
     t.controlPressed = t.midlight;
@@ -442,11 +446,13 @@ void setTheme(bool dark, Theme theme, bool soft)
 
 QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage &artwork)
 {
-    QPixmap image(128, 128);
+    // Ordinary toolbar glyphs are at most 24 logical pixels. The quick settings tile paints at 120.
+    const int pixels = tile || !artwork.isNull() || g == Glyph::Settings ? 128 : 72;
+    QPixmap image(pixels, pixels);
     image.fill(Qt::transparent);
     QPainter p(&image);
     p.setRenderHint(QPainter::Antialiasing);
-    p.scale(128. / iconTileSize, 128. / iconTileSize);
+    p.scale(qreal(pixels) / iconTileSize, qreal(pixels) / iconTileSize);
     QColor neonInk;
     if (tile && theme() == Theme::Jigui && !background.isValid() && artwork.isNull())
     {
@@ -881,6 +887,7 @@ QIcon icon(Glyph g, bool tile, QColor lineColor, QColor background, const QImage
         p.drawEllipse(QPointF(24, 24), 13, 13);
         p.drawEllipse(QPointF(24, 24), 4, 4);
     }
+    p.end();
     return QIcon(image);
 }
 // Only shade the silhouette. Text and live charts can paint directly at the display's resolution.
@@ -1035,7 +1042,8 @@ QHBoxLayout *sectionHeading(const QString &title, Glyph glyph)
     auto *icon = new QLabel;
     icon->setObjectName("sectionIcon");
     icon->setProperty("sectionIcon", int(glyph));
-    icon->setFixedSize(20, 20);
+    icon->setFixedSize(30, 30);
+    icon->setAlignment(Qt::AlignCenter);
     icon->setPixmap(PanelStyle::icon(glyph, false, tokens().link).pixmap({20, 20}, icon->devicePixelRatioF()));
     auto *heading = new QLabel(title);
     heading->setObjectName("section");
@@ -1672,7 +1680,10 @@ QString themedStylesheet()
     const qreal opacity = cardOpacity();
     QString style = QStringLiteral(R"(
 QWidget#panel{color:{{text}};background:transparent;border:0;}
-QFrame#brand,QFrame#sidebar{background:{{sidebar}};border:0;}
+QFrame#brand,QFrame#sidebar{background:{{rail}};border:0;}
+QFrame#brand QLabel#appTitle{color:{{railInk}};}
+QFrame#sidebar QFrame#workspaceDivider{background:{{railRule}};}
+QLabel#sectionIcon{background:{{accentChip}};border-radius:8px;}
 QFrame#brand{border-top-left-radius:18px;}
 QFrame#sidebar{border-bottom-left-radius:18px;}
 QFrame#panelBody{background:transparent;border:0;}
@@ -1681,9 +1692,9 @@ QLabel{background:transparent;color:{{text}};}
 QLabel#appTitle{font-size:19px;font-weight:700;}
 QLabel#section,QLabel#cardName,QLabel#ocrStatus{font-size:16px;font-weight:600;}
 QLabel#featureName{font-size:20px;font-weight:600;}
-QLabel#navGroup{font-size:12px;color:{{placeholder}};padding-left:14px;}
+QLabel#navGroup{font-size:12px;font-weight:600;color:{{railMuted}};padding-left:14px;}
 QToolButton#quickTool{color:{{text}};font-size:14px;padding:0;border-radius:8px;}
-QToolButton#quickTool:enabled:hover,QToolButton#quickTool:focus{color:{{link}};}
+QToolButton#quickTool:enabled:hover,QToolButton#quickTool:focus{background:{{accentChip}};color:{{link}};}
 QToolButton#quickTool:enabled:pressed{background:{{controlPressed}};}
 QToolButton#quickTool:disabled{color:{{placeholder}};}
 QPushButton#quickFooter{background:transparent;color:{{navInk}};font-size:13px;}
@@ -1693,11 +1704,11 @@ QPushButton#quickOption:hover,QPushButton#quickOption:focus{background:rgba(255,
 QPushButton#quickOption:disabled{color:rgba(255,255,255,130);}
 QPushButton#quickSwitch{background:{{accentChip}};color:{{link}};font-size:13px;padding:3px 12px;}
 QPushButton#quickSwitch:hover{background:{{navPressed}};}
-QLabel#pageTitle{font-size:24px;font-weight:700;}
+QLabel#pageTitle{font-size:25px;font-weight:700;}
 QLabel#workspaceActionTitle{font-size:17px;font-weight:600;}
 QLabel#pluginHeading{font-size:21px;font-weight:700;}
 QFrame#workspaceSurface,QFrame#whiteCard{
-    background:{{cardFill}};border:0;border-radius:{{rCard}};
+    background:{{cardFill}};border:1px solid {{hairline}};border-radius:{{rCard}};
 }
 QLabel#workspaceField{font-size:14px;font-weight:600;}
 QLabel#recordClock{font-family:"Segoe UI";font-size:40px;font-weight:500;}
@@ -1709,7 +1720,7 @@ QListWidget#memoRecords{border:0;background:transparent;outline:0;}
 QFrame#memoFields,QFrame#memoCredentialEntry{background:{{workspaceInset}};border:0;border-radius:{{rControl}};}
 QPushButton#memoRemoveCredential{padding:2px 8px;min-height:22px;}
 QPushButton#memoFilter,QPushButton#memoIconButton,QPushButton#memoDeleteSelected{background:transparent;padding:5px 8px;border:1px solid transparent;}
-QPushButton#memoFilter:checked{background:{{accentChip}};color:{{link}};}
+QPushButton#memoFilter:checked,QPushButton#memoFilter:checked:hover{background:{{accentGradient}};color:{{accentInk}};}
 QPushButton#memoFilter:hover,QPushButton#memoIconButton:hover,QPushButton#memoDeleteSelected:hover{background:{{controlHover}};}
 QPushButton#memoFilter:focus,QPushButton#memoIconButton:focus,QPushButton#memoDeleteSelected:focus{border-color:{{link}};}
 QDialog[memoRole="memoEditor"] QLineEdit,QDialog[memoRole="memoEditor"] QPlainTextEdit{
@@ -1754,7 +1765,7 @@ QTabBar#alarmMode::tab:!selected:hover{background:{{controlHover}};}
 QTabBar#alarmMode::tab:selected{background:{{accentChip}};color:{{text}};}
 QLabel#metricDetail{font-size:12px;color:{{placeholder}};}
 QLabel#keycap{font-family:"Consolas";font-size:12px;color:{{keycapInk}};background:{{keycapSurface}};border:1px solid {{keycapBorder}};border-radius:{{rChip}};padding:3px 7px;}
-QLabel#metricValue{font-family:"Segoe UI";font-size:31px;font-weight:600;}
+QLabel#metricValue{font-family:"Segoe UI";font-size:34px;font-weight:600;}
 QLabel#speedValue{font-family:"Segoe UI";font-size:17px;font-weight:600;}
 QPushButton,QToolButton,QCheckBox,QRadioButton{border:0;outline:0;}
 QPushButton{background:{{control}};color:{{text}};border-radius:{{rControl}};padding:6px 12px;min-height:20px;font-size:14px;}
@@ -1796,23 +1807,23 @@ QToolButton#updateShortcut:enabled:pressed{background:{{controlPressed}};}
 QToolButton#updateShortcut:focus{border-color:{{link}};}
 QToolButton#updateShortcut:disabled{color:{{text}};}
 QToolButton#level{color:{{navInk}};background:{{control}};border-radius:7px;padding:4px 10px;font-size:13px;}
-QToolButton#level:checked{background:{{accentChip}};color:{{link}};font-weight:700;}
+QToolButton#level:checked{background:{{accentGradient}};color:{{accentInk}};font-weight:700;}
 QScrollArea{border:0;background:transparent;}
 QScrollBar:vertical{width:8px;background:transparent;}
 QScrollBar::handle:vertical{min-height:24px;background:{{scrollbar}};border-radius:4px;}
 QScrollBar::sub-line:vertical,QScrollBar::add-line:vertical{height:0;}
 QScrollBar::sub-page:vertical,QScrollBar::add-page:vertical{background:transparent;}
-QPushButton#navItem{background:transparent;color:{{navInk}};border:0;border-radius:{{rNav}};min-height:40px;padding:0 14px;text-align:left;font-size:14px;}
+QPushButton#navItem{background:transparent;color:{{railInk}};border:0;border-radius:{{rNav}};min-height:42px;padding:0 14px;text-align:left;font-size:15px;}
 QPushButton#navItem:enabled:hover:!checked:!pressed{background:{{navHover}};}
-QPushButton#navItem:checked{background:{{accentChip}};color:{{link}};font-weight:600;}
-QPushButton#navItem:pressed{background:{{navPressed}};}
-QPushButton#navItem:checked:pressed{background:{{navPressed}};}
+QPushButton#navItem:checked{background:{{accentGradient}};color:{{accentInk}};font-weight:600;}
+QPushButton#navItem:pressed{background:{{navHover}};}
+QPushButton#navItem:checked:pressed{background:{{accentPressed}};}
 QTabBar[sectionTabs="true"]::tab{background:transparent;color:{{placeholder}};padding:7px 12px;border:0;outline:0;border-radius:7px;}
 QTabBar[sectionTabs="true"]::tab:selected{color:{{link}};background:{{controlHover}};font-weight:600;}
-QTabBar[sectionTabs="true"]::tab:hover{background:{{controlHover}};}
-QTabBar#settingsTabs::tab{color:{{navInk}};padding:8px 5px 10px;border-radius:0;border-bottom:2px solid {{divider}};}
-QTabBar#settingsTabs::tab:hover{color:{{link}};background:transparent;}
-QTabBar#settingsTabs::tab:selected{color:{{link}};background:transparent;border-bottom:2px solid {{link}};}
+QTabBar[sectionTabs="true"]::tab:!selected:hover{background:{{controlHover}};}
+QTabBar#settingsTabs::tab{color:{{navInk}};padding:9px 5px;border-radius:8px;}
+QTabBar#settingsTabs::tab:hover{color:{{link}};background:{{controlHover}};}
+QTabBar#settingsTabs::tab:selected{color:{{accentInk}};background:{{accentGradient}};}
 QPushButton#metricChoice{border:1px solid transparent;padding:5px 10px;}
 QPushButton#metricChoice:checked{background:{{accentChip}};color:{{link}};border-color:{{link}};font-weight:600;}
 QPushButton#metricChoice:focus{border-color:{{text}};}
@@ -1837,6 +1848,7 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
     const QHash<QString, QString> map{
         {QStringLiteral("{{text}}"), cssColor(t.text)},
         {QStringLiteral("{{placeholder}}"), cssColor(t.placeholder)},
+        {QStringLiteral("{{hairline}}"), cssColor(withOpacity(mixColor(surface, t.text, dark ? .105 : .09), opacity))},
         {QStringLiteral("{{cardFill}}"), cssColor(withOpacity(surface, opacity))},
         {QStringLiteral("{{cardHover}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .055 : .045), qMax(.15, opacity)))},
         {QStringLiteral("{{cardPressed}}"), cssColor(withOpacity(mixColor(surface, t.link, dark ? .15 : .11), qMax(.15, opacity)))},
@@ -1857,7 +1869,10 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
         {QStringLiteral("{{border}}"), cssColor(t.surfaceBorder)},
         {QStringLiteral("{{divider}}"), cssColor(t.divider)},
         {QStringLiteral("{{scrollbar}}"), cssColor(t.scrollbar)},
-        {QStringLiteral("{{sidebar}}"), cssColor(withOpacity(t.sidebar, backgroundOpacity()))},
+        {QStringLiteral("{{rail}}"), cssColor(withOpacity(t.rail, backgroundOpacity()))},
+        {QStringLiteral("{{railInk}}"), cssColor(t.railInk)},
+        {QStringLiteral("{{railMuted}}"), cssColor(mixColor(t.railInk, t.rail, .25))},
+        {QStringLiteral("{{railRule}}"), cssColor(mixColor(t.rail, t.railInk, .15))},
         {QStringLiteral("{{tintAGradient}}"), cssGradient(t.tintA, t.surface)},
         {QStringLiteral("{{tintBGradient}}"), cssGradient(t.tintB, t.surface)},
         {QStringLiteral("{{accentGradient}}"), cssGradient(t.accentFrom, t.accentTo)},
@@ -1870,7 +1885,7 @@ QFrame#deskToolBar[deskTransparentControl=true] QPushButton[toolBarAction=true]:
         {QStringLiteral("{{knob}}"), cssColor(t.switchKnob)},
         {QStringLiteral("{{closePressed}}"), cssColor(mixColor(t.window, t.closeTint, 0.38))},
         {QStringLiteral("{{navInk}}"), cssColor(mixColor(t.placeholder, t.text, .38))},
-        {QStringLiteral("{{navHover}}"), cssColor(t.alternateBase)},
+        {QStringLiteral("{{navHover}}"), cssColor(mixColor(t.rail, t.railInk, .10))},
         {QStringLiteral("{{navPressed}}"), cssColor(t.midlight)},
         {QStringLiteral("{{toolbarBorder}}"), cssColor(t.divider)},
         {QStringLiteral("{{toolbarGhostHover}}"), cssColor(mixColor(t.base, t.link, 0.14))},

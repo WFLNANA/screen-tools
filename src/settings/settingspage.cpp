@@ -29,8 +29,8 @@ QVBoxLayout *section(QBoxLayout *parent, const QString &name = {}, std::optional
 {
     auto *frame = PanelStyle::surfaceCard();
     auto *box = new QVBoxLayout(frame);
-    box->setContentsMargins(20, 16, 20, 16);
-    box->setSpacing(12);
+    box->setContentsMargins(20, 13, 20, 13);
+    box->setSpacing(10);
     if (glyph)
         box->addLayout(PanelStyle::sectionHeading(name, *glyph));
     parent->addWidget(frame);
@@ -84,8 +84,9 @@ class AppearanceOption final : public QRadioButton
         p.setClipPath(clip);
         if (jigui || *previewTheme == PanelStyle::Theme::Qinglan)
         {
-            static const QPixmap orbit(":/themes/jigui-banner.png");
-            const auto &art = jigui ? orbit : PanelStyle::landscape(dark);
+            static const QPixmap orbit = QPixmap::fromImage(
+                QImage(":/themes/jigui-banner.png").scaledToWidth(580, Qt::SmoothTransformation));
+            const auto art = jigui ? orbit : PanelStyle::landscape(dark, box.size() * devicePixelRatioF());
             const qreal scale = qMax(box.width() / art.width(), box.height() / art.height());
             const QSizeF size = art.size() * scale;
             const qreal x = (size.width() - box.width()) * (jigui ? .95 : .12);

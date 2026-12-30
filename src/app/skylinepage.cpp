@@ -34,7 +34,7 @@ class ToolChoice final : public QAbstractButton
                                            : t.divider;
         p.setPen(QPen(outline, hasFocus() ? 2. : 1.));
         auto fill = t.highlight;
-        fill.setAlpha(underMouse() ? 42 : isChecked() ? 20 : 0);
+        fill.setAlpha(isChecked() ? (underMouse() ? 46 : 28) : underMouse() ? 16 : 0);
         p.setBrush(fill);
         p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 10, 10);
         const int mid = height() / 2;
@@ -43,7 +43,7 @@ class ToolChoice final : public QAbstractButton
         if (panel)
         {
             p.setPen(Qt::NoPen);
-            p.setBrush(QColor("#2863ee"));
+            p.setBrush(t.highlight);
             p.drawRoundedRect(art, 6, 6);
             art.adjust(3, 3, -3, -3);
         }
@@ -51,6 +51,7 @@ class ToolChoice final : public QAbstractButton
         p.setPen(t.text);
         QRect textBox(margin + 31, 0, width() - 2 * margin - 50, height());
         auto f = font();
+        f.setWeight(isChecked() ? QFont::DemiBold : QFont::Normal);
         if (QFontMetrics(f).horizontalAdvance(text()) > textBox.width())
             f.setPixelSize(qMax(11, textBox.width() / 4));
         p.setFont(f);

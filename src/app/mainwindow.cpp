@@ -57,10 +57,9 @@ class HealthBanner final : public QWidget
         QPainterPath clip;
         clip.addRoundedRect(rect(),PanelStyle::tokens().radiusCard,PanelStyle::tokens().radiusCard);
         p.setClipPath(clip);
-        const auto &art = PanelStyle::landscape(PanelStyle::darkTheme());
-        p.drawPixmap(rect(),art,QRect(0,112,art.width(),376));
+        PanelStyle::drawLandscape(p, PanelStyle::darkTheme(), rect(), QRectF(0, 112, PanelStyle::landscapeSize.width(), 376));
         QLinearGradient mist(0,0,qMax(360,width()*2/3),0);
-        const auto tint = PanelStyle::darkTheme() ? PanelStyle::tokens().surface : QColor("#fff0d7");
+        const auto tint = PanelStyle::darkTheme() ? PanelStyle::tokens().surface : QColor("#dff3ed");
         mist.setColorAt(0,tint);
         mist.setColorAt(.45,tint);
         mist.setColorAt(1,Qt::transparent);
@@ -122,8 +121,8 @@ class NavigationButton final : public QPushButton
 
     void refreshIcon()
     {
-        const QColor normal = PanelStyle::tokens().iconInk;
-        const QColor accent = PanelStyle::tokens().link;
+        const QColor normal = PanelStyle::tokens().railInk;
+        const QColor accent = PanelStyle::tokens().accentInk;
         QIcon artwork;
         artwork.addPixmap(PanelStyle::icon(graphic, false, normal).pixmap(128), QIcon::Normal, QIcon::Off);
         artwork.addPixmap(PanelStyle::icon(graphic, false, accent).pixmap(128), QIcon::Normal, QIcon::On);
@@ -159,11 +158,10 @@ class NavigationButton final : public QPushButton
         initStyleOption(&option);
         QPainter painter(this);
         painter.setRenderHint(QPainter::Antialiasing);
-        const QColor accent = palette().color(QPalette::Link);
         if (option.state.testFlag(QStyle::State_HasFocus))
         {
             painter.setBrush(Qt::NoBrush);
-            painter.setPen(QPen(isChecked() ? PanelStyle::tokens().accentInk : accent, 1.5));
+            painter.setPen(QPen(isChecked() ? PanelStyle::tokens().accentInk : PanelStyle::tokens().railInk, 1.5));
             painter.drawRoundedRect(QRectF(rect()).adjusted(2, 2, -2, -2), 6, 6);
         }
     }
@@ -201,6 +199,7 @@ class Panel final : public QWidget
     Eyes eyes;
     QSettings cfg;
     Skyline skyline{cfg};
+    std::function<void()> createSkylineSettings;
     QSystemTrayIcon tray;
     QMenu trayMenu;
     QMenu *quickTray = nullptr;
@@ -335,6 +334,11 @@ class Panel final : public QWidget
     }
     void go(Page index)
     {
+        if (index == SkylineSettings && createSkylineSettings)
+        {
+            createSkylineSettings();
+            createSkylineSettings = {};
+        }
         if (workspace->isQuick())
             workspace->switchMode(false);
         cfg.setValue("ui/lastPage", int(index));
@@ -348,11 +352,9 @@ class Panel final : public QWidget
                 b->setFocus(Qt::OtherFocusReason);
         }
     }
-    void toggleRow(QBoxLayout *box, QString name, QCheckBox *sw)
+    void toggleRow(QBoxLayout *box, QString name, Glyph glyph, QCheckBox *sw)
     {
-        auto *r = new QHBoxLayout;
-        r->addWidget(text(name, "section"));
-        r->addStretch();
+        auto *r = PanelStyle::sectionHeading(name, glyph);
         r->addWidget(sw);
         box->addLayout(r);
     }
@@ -946,6 +948,10 @@ class Panel final : public QWidget
         trayMenu.setObjectName("trayMenu");
         PanelStyle::styleMenu(trayMenu);
         quickTray = workspace->trayLauncher([this]{ showPanel(); }, [this]{ requestExit(); });
+        connect(quickTray, &QMenu::aboutToHide, this, [this] {
+            if (!isVisible())
+                PanelStyle::releaseLandscapes();
+        });
         tray.setContextMenu(quickTray);
         auto trayAction = [this](Glyph glyph, const QString &title, auto *target, auto handler) {
             const QColor normal(PanelStyle::tokens().iconInk);
@@ -1194,12 +1200,12 @@ class Panel final : public QWidget
         sideLayout->addWidget(navScroll);
         auto *nav = new QVBoxLayout(navBody);
         nav->setContentsMargins(12, 0, 12, 18);
-        nav->setSpacing(6);
+        nav->setSpacing(4);
         auto navItem = [&](Page index, Glyph graphic, QString title) {
             auto *b = new NavigationButton(graphic);
             b->setFocusPolicy(Qt::StrongFocus);
             b->setObjectName("navItem");
-            b->setIconSize({23, 23});
+            b->setIconSize({21, 21});
             b->setText(title);
             b->setAccessibleName(title);
             b->setCursor(Qt::PointingHandCursor);
@@ -1213,17 +1219,19 @@ class Panel final : public QWidget
             heading->setFixedHeight(24);
             nav->addWidget(heading);
         };
-        group("屏幕");
+        group("屏幕操作");
         navItem(Screenshots, Glyph::Screenshot, "截图");
         navItem(Recording, Glyph::Video, "录屏");
         navItem(SkylineSettings, Glyph::Skyline, "晾衣绳");
-        nav->addSpacing(4);
-        group("工具");
+        nav->addSpacing(12);
+        group("日常工具");
         navItem(ToolboxTools, Glyph::Toolbox, "工具箱");
         navItem(PersonalMemo, Glyph::Memo, "备忘录");
         navItem(Health, Glyph::Eye, "健康助手");
         navItem(SystemInfo, Glyph::Activity, "系统信息");
         nav->addStretch();
+        nav->addWidget(PanelStyle::sectionDivider());
+        nav->addSpacing(6);
         navItem(Settings, Glyph::Settings, "设置");
         auto *body = new QFrame;
         body->setObjectName("panelBody");
@@ -1520,11 +1528,11 @@ class Panel final : public QWidget
         button(eyeActions, "系统夜间模式", [] { QDesktopServices::openUrl(QUrl("ms-settings:nightlight")); });
         auto *outer = PanelStyle::adaptiveRow(*healthLayout,630,16);
         auto *doc = card(outer);
-        toggleRow(doc, "豆沙绿护眼", green);
+        toggleRow(doc, "豆沙绿护眼", Glyph::Eye, green);
         green->setChecked(cfg.value("eyes/green", false).toBool());
         doc->addWidget(docSample);
         auto *pauseCard = card(outer);
-        toggleRow(pauseCard, "全屏暂停护眼", fullPause);
+        toggleRow(pauseCard, "全屏暂停护眼", Glyph::Fullscreen, fullPause);
         fullPause->setChecked(cfg.value("fullPause", false).toBool());
         pauseCard->addWidget(text("进入全屏时暂停护眼，退出全屏后自动恢复。"));
         outer->setStretch(0, 1);
@@ -1626,7 +1634,7 @@ class Panel final : public QWidget
                               [this](Toolbox::Tool tool) { runToolbox(tool); });
         memo = new MemoPage(cfg, tabs);
         tabs->addWidget(memo);
-        addSkylinePage(*page("晾衣绳", true), skyline, *titleRow);
+        createSkylineSettings = [this, titleRow] { addSkylinePage(*page("晾衣绳", true), skyline, *titleRow); };
         auto extraSection = [settingsLayout] {
             auto *section = new QWidget;
             auto *layout = new QVBoxLayout(section);
@@ -1764,6 +1772,11 @@ class Panel final : public QWidget
         if (eyeSessionWindow)
             WTSUnRegisterSessionNotification(eyeSessionWindow);
         delete preferences;
+    }
+    void hideEvent(QHideEvent *event) override
+    {
+        QWidget::hideEvent(event);
+        PanelStyle::releaseLandscapes();
     }
     void closeEvent(QCloseEvent *e) override
     {

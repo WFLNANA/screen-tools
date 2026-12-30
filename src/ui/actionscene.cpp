@@ -1,11 +1,45 @@
 #include "actionscene.h"
+#include <QImageReader>
+#include <array>
 
 namespace PanelStyle
 {
-const QPixmap &landscape(bool night)
+namespace
 {
-    static const QPixmap day(":/themes/jianshan-day.png"), dusk(":/themes/jianshan-night.png");
-    return night ? dusk : day;
+// The panorama assets are 3x. Keep only the largest requested size of each until the panel hides.
+std::array<QPixmap, 2> &landscapes()
+{
+    static std::array<QPixmap, 2> images;
+    return images;
+}
+} // namespace
+
+QPixmap landscape(bool night, QSizeF targetPixels)
+{
+    auto &image = landscapes()[night];
+    const qreal scale = qMax(targetPixels.width() / landscapeSize.width(), targetPixels.height() / landscapeSize.height());
+    const QSize size = landscapeSize * (qBound(1, qCeil(scale * 3), 3) / 3.);
+    if (image.width() < size.width())
+    {
+        // Loading by filename through QPixmap would leave a second reference in Qt's pixmap cache.
+        QImageReader reader(night ? ":/themes/jianshan-night.png" : ":/themes/jianshan-day.png");
+        reader.setScaledSize(size);
+        image = QPixmap::fromImage(reader.read());
+    }
+    return image;
+}
+
+void drawLandscape(QPainter &p, bool night, QRectF target, QRectF source)
+{
+    const qreal scale = qMax(target.width() / source.width(), target.height() / source.height());
+    const auto image = landscape(night, QSizeF(landscapeSize) * (scale * p.device()->devicePixelRatioF()));
+    const qreal ratio = image.width() / qreal(landscapeSize.width());
+    p.drawPixmap(target, image, QRectF(source.topLeft() * ratio, source.size() * ratio));
+}
+
+void releaseLandscapes()
+{
+    landscapes() = {};
 }
 
 void paintFinder(QPainter &p, Glyph glyph, QPointF center, bool quick)
@@ -108,7 +142,10 @@ class SceneButton final : public QPushButton
     void paintTool(QPainter &p)
     {
         const bool pin = glyph == Glyph::Pin;
-        p.fillRect(rect(), darkTheme() ? tokens().midlight : QColor(pin ? "#dceaff" : "#dbf3f1"));
+        QLinearGradient wash(0, 0, width(), height());
+        wash.setColorAt(0, tokens().surface);
+        wash.setColorAt(1, darkTheme() ? tokens().midlight : QColor(pin ? "#c5ddff" : "#bcece1"));
+        p.fillRect(rect(), wash);
         p.save();
         p.translate(width() - 104, 54);
         p.setPen(Qt::NoPen);
@@ -160,15 +197,19 @@ class SceneButton final : public QPushButton
         {
             const bool video = glyph == Glyph::Video || glyph == Glyph::EntireRecord;
             // Each tile opens a window on the same panorama, including the gaps between tiles.
-            const auto &image = landscape(video || darkTheme());
             const int start = glyph == Glyph::Fullscreen     ? 352
                               : glyph == Glyph::LongShot     ? 603
                               : glyph == Glyph::EntireRecord ? 427
                                                              : 0;
             const int span = video ? 415 : glyph == Glyph::Screenshot ? 340 : 239;
-            const qreal unit = image.width() / 842.;
-            p.drawPixmap(QRectF(rect()), image, QRectF(start * unit, 0, span * unit, image.height()));
-            paintFinder(p, glyph, {width() / 2., 81});
+            drawLandscape(p, video || darkTheme(), rect(), QRectF(start * 3, 0, span * 3, landscapeSize.height()));
+            QLinearGradient shade(0, 0, 0, height());
+            shade.setColorAt(0, QColor(10, 32, 60, 10));
+            shade.setColorAt(.52, QColor(10, 32, 60, 36));
+            shade.setColorAt(1, QColor(5, 20, 42, 200));
+            p.fillRect(rect(), shade);
+            paintFinder(p, glyph, {width() / 2., 76});
+            p.fillRect(20, 144, width() - 40, 1, QColor(255, 255, 255, 65));
         }
         if (!isEnabled())
             p.fillRect(rect(), QColor(9, 22, 42, 142));
@@ -202,7 +243,7 @@ class SceneButton final : public QPushButton
             if (!tool())
             {
                 p.setPen(Qt::NoPen);
-                p.setBrush(QColor(255, 255, 255, 45));
+                p.setBrush(underMouse() ? QColor(255,255,255,86) : QColor(255,255,255,38));
                 p.drawEllipse(QPoint(), 15, 15);
             }
             p.setPen(QPen(ink, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));

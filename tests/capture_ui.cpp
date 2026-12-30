@@ -437,6 +437,7 @@ static void checkScopedScreenshot()
     check(display.has_value(), "physical screenshot display is available");
     const auto frame = freezeDesktop({*display});
     check(frame.bounds == display->bounds && frame.image.size() == display->bounds.size() &&
+              frame.image.format() == QImage::Format_RGB32 && frame.image.devicePixelRatio() == 1 &&
               frame.monitors.size() == 1 && frame.monitors.first().screen == QGuiApplication::primaryScreen(),
           "the full-screen screenshot freezes just the selected screen");
     auto disconnected = *display;
@@ -451,6 +452,17 @@ static void checkScopedScreenshot()
         rejected = true;
     }
     check(rejected, "a missing selected screen cannot fall back to a different screenshot");
+    bool shared = false;
+    QTimer::singleShot(120, [] {
+        auto *overlay = surface("captureOverlay");
+        check(overlay, "full-screen editor opens");
+        button(overlay, "提取文字")->click();
+        button(overlay, "取消 (Esc)")->click();
+    });
+    captureScreenshot(frame, {}, true, false, [&](QImage image, QWidget &) {
+        shared = image.constBits() == frame.image.constBits();
+    });
+    check(shared, "unmarked full screen reuses frozen pixels");
     puts("Full-screen screenshot display filtering passed.");
 }
 

@@ -8,12 +8,12 @@ using System.Windows.Forms;
 internal static class PluginWindow
 {
     private static bool dark;
-    private static Color Background => dark ? Color.FromArgb(17, 24, 36) : Color.FromArgb(242, 245, 249);
+    private static Color Background => dark ? Color.FromArgb(17, 24, 36) : Color.FromArgb(237, 242, 247);
     private static Color Surface => dark ? Color.FromArgb(29, 39, 55) : Color.White;
     private static Color Ink => dark ? Color.FromArgb(236, 242, 255) : Color.FromArgb(21, 35, 59);
     private static Color Muted => dark ? Color.FromArgb(156, 174, 201) : Color.FromArgb(100, 116, 138);
     private static Color Border => dark ? Color.FromArgb(56, 70, 90) : Color.FromArgb(212, 223, 231);
-    private static Color Accent => dark ? Color.FromArgb(57, 116, 234) : Color.FromArgb(35, 95, 229);
+    private static Color Accent => dark ? Color.FromArgb(57, 116, 234) : Color.FromArgb(25, 100, 218);
     private static Color FocusColor => dark ? Color.FromArgb(148, 185, 255) : Color.FromArgb(72, 122, 193);
 
     internal static void Run(string id, string title, string[] args, Func<Form> create)

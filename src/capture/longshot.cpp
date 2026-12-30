@@ -174,7 +174,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
         PanelStyle::information(nullptr, "长截图", "请选择至少 40 × 80 像素且小于 4000 万像素的滚动内容区域。");
         return;
     }
-    const QImage first = frame.image.copy(region.translated(-frame.bounds.topLeft()));
+    QImage first = region == frame.bounds ? frame.image : frame.image.copy(region.translated(-frame.bounds.topLeft()));
     StitchedImage stitch(first);
     if (stitch.height() == 0)
     {
@@ -299,6 +299,7 @@ void runLongShot(const DesktopFrame &frame, QRect region, const QString &directo
     std::atomic_bool cancelExport{false};
     QThread captureThread;
     auto *worker = new CaptureWorker(region, stitch, first);
+    first = {}; // Tiles and row signatures now own everything needed for scrolling.
     worker->moveToThread(&captureThread);
     QObject::connect(&captureThread, &QThread::finished, worker, &QObject::deleteLater);
     captureThread.start();

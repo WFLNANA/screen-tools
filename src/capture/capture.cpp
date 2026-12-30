@@ -79,18 +79,30 @@ DesktopFrame freezeDesktop(const QList<DesktopDisplay> &selected)
     }
     if (!selected.isEmpty() && f.monitors.size() != selected.size())
         throw std::runtime_error("显示器布局已变化，请重新截图。");
-    snapshotWindows(f);
-    f.image = QImage(f.bounds.size(), QImage::Format_RGB32);
-    if (f.image.isNull())
+    if (f.bounds.isEmpty())
         throw std::runtime_error("无法分配桌面图像。");
-    f.image.fill(Qt::black);
-    QPainter painter(&f.image);
+    snapshotWindows(f);
+    QPainter painter;
     for (const auto &tile : f.monitors)
     {
         auto shot = tile.screen->grabWindow(0).toImage();
         if (shot.isNull())
             throw std::runtime_error("显示器暂时无法截图。");
         shot.setDevicePixelRatio(1);
+        // A native single-screen grab is already the complete canvas.
+        if (f.monitors.size() == 1 && shot.size() == f.bounds.size() && shot.format() == QImage::Format_RGB32)
+        {
+            f.image = std::move(shot);
+            return f;
+        }
+        if (f.image.isNull())
+        {
+            f.image = QImage(f.bounds.size(), QImage::Format_RGB32);
+            if (f.image.isNull())
+                throw std::runtime_error("无法分配桌面图像。");
+            f.image.fill(Qt::black);
+            painter.begin(&f.image);
+        }
         painter.drawImage(tile.physical.translated(-f.bounds.topLeft()), shot);
     }
     return f;
@@ -1531,7 +1543,11 @@ void Session::finish(bool accept)
 }
 QImage Session::result() const
 {
+    if (strokes.isEmpty() && selection == frame.bounds)
+        return frame.image;
     QImage out = frame.image.copy(selection.translated(-frame.bounds.topLeft()));
+    if (strokes.isEmpty() || out.isNull())
+        return out;
     QPainter p(&out);
     p.translate(-selection.topLeft());
     p.setRenderHint(QPainter::Antialiasing);

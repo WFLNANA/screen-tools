@@ -75,7 +75,7 @@ class LaunchButton final : public QPushButton
                        glyph == Glyph::Video ? "框选录制范围" : "框选或标注");
         }
         p.translate(width() - 42, height() - 67);
-        p.setBrush(QColor(255, 255, 255, 43));
+        p.setBrush(underMouse() ? QColor(255,255,255,90) : QColor(255,255,255,43));
         p.setPen(Qt::NoPen);
         p.drawEllipse(QPoint(), 20, 20);
         p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -320,8 +320,8 @@ void QuickPanel::paintEvent(QPaintEvent *)
     mask.addRoundedRect(rect(), t.radiusPanel, t.radiusPanel);
     p.setClipPath(mask);
     const int h = height() - 166;
-    const auto &image = PanelStyle::landscape(PanelStyle::darkTheme());
-    p.drawPixmap(QRectF(0, 0, width(), h), image, QRectF(44, 0, 1812, image.height()));
+    PanelStyle::drawLandscape(p, PanelStyle::darkTheme(), QRectF(0, 0, width(), h),
+                              QRectF(44, 0, 1812, PanelStyle::landscapeSize.height()));
     QLinearGradient shade(0, 0, 0, 106);
     shade.setColorAt(0, QColor(6, 25, 48, 167));
     shade.setColorAt(1, Qt::transparent);
@@ -334,9 +334,14 @@ void QuickPanel::paintEvent(QPaintEvent *)
         lower.setColorAt(1, Qt::transparent);
         p.fillRect(0, h - 175, width(), 107, lower);
     }
-    p.fillRect(0, h, width(), 110, t.sidebar);
+    QLinearGradient fade(0, h - 122, 0, h);
+    fade.setColorAt(0, Qt::transparent);
+    fade.setColorAt(1, QColor(6, 23, 44, 160));
+    p.fillRect(0, h - 122, width(), 122, fade);
+    p.fillRect(0, h, width(), 110, t.surface);
     p.fillRect(0, h + 110, width(), 56, t.alternateBase);
-    p.fillRect(width() / 2, h - 90, 1, 71, QColor(255, 255, 255, 65));
+    p.fillRect(22, h + 110, width() - 44, 1, t.divider);
+    p.fillRect(width() / 2, 68, 1, qMax(0, h - 86), QColor(255, 255, 255, 70));
     if (!metrics->isHidden() && history.size() > 1)
     {
         QPolygonF curve;
@@ -392,8 +397,7 @@ QMenu *QuickPanel::trayLauncher(std::function<void()> showPanel, std::function<v
             QPainterPath mask;
             mask.addRoundedRect(rect(), 12, 12);
             p.setClipPath(mask);
-            const auto &art = PanelStyle::landscape(video);
-            p.drawPixmap(rect(), art, QRect(0, 0, 1040, art.height()));
+            PanelStyle::drawLandscape(p, video, rect(), QRectF(0, 0, 1040, PanelStyle::landscapeSize.height()));
             p.fillRect(rect(), QColor(5, 20, 45, underMouse() ? 58 : 95));
             auto f = font();
             f.setBold(true);
