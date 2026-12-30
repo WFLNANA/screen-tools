@@ -245,7 +245,8 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     }
     for (int column = 0; column < themeIndex; ++column)
         styles->setColumnStretch(column, 1);
-    const auto savedTheme = PanelStyle::themeFromKey(cfg.value("ui/themeStyle", "frost").toString());
+    const auto savedTheme = PanelStyle::themeFromKey(
+        cfg.value("ui/themeStyle", PanelStyle::themeKey(PanelStyle::defaultTheme)).toString());
     themeStyle->button(int(savedTheme))->setChecked(true);
 
     auto options = [&](const QString &label, const QStringList &names, QButtonGroup *&group, int selection) {

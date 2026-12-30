@@ -214,7 +214,10 @@ int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setStyle("Fusion");
+    check(PanelStyle::theme() == PanelStyle::Theme::Frost && PanelStyle::tokens().frosted,
+          "initial theme and tokens use frosted glass");
     PanelStyle::setTheme(false);
+    check(PanelStyle::theme() == PanelStyle::Theme::Frost, "implicit theme uses frosted glass");
     checkStartupRecovery();
     checkScreenEdges(app);
     const QString customFamily = "Georgia";

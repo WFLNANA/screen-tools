@@ -11,7 +11,8 @@ bool darkTheme()
 }
 Theme theme()
 {
-    return Theme(qApp->property("deskTheme").toInt());
+    const QVariant saved = qApp->property("deskTheme");
+    return saved.isValid() ? Theme(saved.toInt()) : defaultTheme;
 }
 bool softGlow()
 {
@@ -449,7 +450,7 @@ ThemeTokens buildTokens(Theme theme, bool dark, bool soft)
 
 ThemeTokens &mutableTokens()
 {
-    static ThemeTokens current = buildTokens(Theme::Classic, false, false);
+    static ThemeTokens current = buildTokens(defaultTheme, false, false);
     return current;
 }
 } // namespace

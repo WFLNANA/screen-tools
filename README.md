@@ -6,7 +6,9 @@
 
 ## 页面预览
 
-预览图使用演示快捷键。系统信息和设置详见 [界面与操作](docs/界面与操作.md)。
+以下主界面预览使用默认的「冰雾磨砂」主题，快捷键为演示配置。系统信息和设置详见 [界面与操作](docs/界面与操作.md)。
+
+![冰雾磨砂浅色设置页，显示主题预览和界面选项](docs/images/settings-light.png)
 
 ### 晾衣绳
 
@@ -24,7 +26,7 @@
 
 ### 截图预览
 
-![截图页，显示区域截图、全屏截图、长截图和定时参数](docs/images/screenshot-jianshan.png)
+![冰雾磨砂截图页，显示区域截图、全屏截图、长截图和定时参数](docs/images/screenshot-frost.png)
 
 - **区域截图**：点击「区域截图」或按默认快捷键 `Ctrl+Alt+A`。进入时自动框出前台窗口，移动鼠标可预览指针下的窗口，单击或按 `Enter` 确认。也可以直接拖动框选，按 `Esc` 取消。
 - **全屏截图**：在「全屏范围」选择鼠标所在屏幕或多个屏幕。双屏默认全选，勾选缩略图下方的显示器名称可调整本次运行期间使用的屏幕。
@@ -84,28 +86,9 @@
 
 在「样式」中可直接比较 12 种实时缩略图，点选后桌面立即切换。进入「外观」可以为当前挂件选择字体、字号、指标间距、圆角、边框和背景模糊。修改会随布局方案保存。
 
-![双屏工作台与实时样式库](docs/images/desktop-styles.png)
-
-| 样式 | 实机预览 |
-| --- | --- |
-| 数字条 | ![数字条](docs/images/desktop-0.png) |
-| 仪表盘 | ![环形仪表与网速](docs/images/desktop-1.png) |
-| 趋势图 | ![最近 30 秒的占用趋势与网速](docs/images/desktop-2.png) |
-| 同心轨道 | ![同心轨道](docs/images/desktop-3.png) |
-| 分段刻度 | ![分段刻度](docs/images/desktop-4.png) |
-| 数据磁贴 | ![数据磁贴](docs/images/desktop-5.png) |
-| 浮动胶囊 | ![浮动胶囊](docs/images/desktop-6.png) |
-| 精密指针 | ![精密指针](docs/images/desktop-7.png) |
-| 山脊波形 | ![山脊波形](docs/images/desktop-8.png) |
-| 像素点阵 | ![像素点阵](docs/images/desktop-9.png) |
-| 时序频谱 | ![时序频谱](docs/images/desktop-10.png) |
-| 叠层曲线 | ![叠层曲线](docs/images/desktop-11.png) |
-
 启用鼠标穿透后，可在主面板「系统信息」选中相应挂件并点击「解除穿透」。[查看指标来源和设置方法](docs/界面与操作.md#桌面监控)。
 
 ### 设置
-
-![浅色设置页，显示主题预览、界面显示和开机自启动](docs/images/settings-light.png)
 
 ![冰雾磨砂深色设置页，显示主题、透明度和启动选项](docs/images/settings-dark.png)
 
@@ -126,9 +109,7 @@
 
 中文安装向导支持选择安装目录。安装版可在「设置 → 版本更新」检查更新，并复用哈希相同的本地文件。
 
-安装 EXE、插件包、差异文件和独立发布后台的构建与维护参见 [发布与维护](distribution/README.md)。
-
-独立程序的发布接口和开发示例参见 [简助手插件开发规范与教程](docs/简助手插件开发规范与教程.md)。
+安装包、更新文件和独立发布后台的构建与维护参见 [发布与维护](distribution/README.md)。
 
 ## 源码结构
 
@@ -139,7 +120,7 @@
 | `src/display`、`src/system` | 护眼、系统采样与任务栏指标 |
 | `src/settings` | 设置和版本更新 |
 | `src/ui` | 共享界面样式、控件和动效 |
-| `tests`、`package`、`distribution` | 桌面测试、便携打包、发布工具和独立插件 |
+| `tests`、`package`、`distribution` | 桌面测试、便携打包和发布工具 |
 
 ## 从源码构建
 

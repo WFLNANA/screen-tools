@@ -5,6 +5,7 @@
 namespace PanelStyle
 {
 enum class Theme { Classic, Qinglan, Jigui, Moyu, Chenxi, Frost, Count };
+inline constexpr Theme defaultTheme = Theme::Frost;
 
 // Every theme shares one component anatomy: the same radii, the same state rules and the same
 // interaction model. A theme only supplies colours, so switching themes never changes layout.
@@ -114,7 +115,7 @@ Theme themeFromKey(const QString &key);
 bool motionEnabled();
 void installHoverMotion();
 void styleTimeEditor(QDateTimeEdit *editor);
-void setTheme(bool dark, Theme theme = Theme::Classic, bool softGlow = false);
+void setTheme(bool dark, Theme theme = defaultTheme, bool softGlow = false);
 void setThemeOpacity(int percent);
 void setThemeTransparency(int backgroundPercent, int cardPercent);
 qreal backgroundOpacity();
