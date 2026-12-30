@@ -19,7 +19,7 @@ using Memo::Type;
 constexpr int privateMs = 15 * 1000;
 constexpr auto loginPlaceholder = "请输入用户名、邮箱或手机号";
 constexpr auto passwordPlaceholder = "请输入密码";
-constexpr std::array<Glyph, 4> typeIcons{Glyph::Key, Glyph::Identity, Glyph::BankCard, Glyph::MemberCard};
+constexpr std::array<Glyph, 3> typeIcons{Glyph::Key, Glyph::Identity, Glyph::BankCard};
 
 QString localVaultPath()
 {
@@ -376,7 +376,7 @@ class MemoEditor final : public QDialog
           saveRecord(std::move(save))
     {
         setModal(true);
-        auto *layout = dialogLayout(*this, "memoEditor", record ? Glyph::Rename : Glyph::Memo, record ? "编辑记录" : "新建记录");
+        auto *layout = dialogLayout(*this, "memoEditor", record ? Glyph::Edit : Glyph::Memo, record ? "编辑记录" : "新建记录");
         auto *card = PanelStyle::workspaceSurface(*layout);
         const auto stackedField = [card](const QString &name, QWidget &input) {
             auto *field = new QVBoxLayout;
@@ -859,9 +859,9 @@ MemoPage::MemoPage(QString file, QSettings &preferences, Verifier authenticate, 
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *body = new QWidget;
     body->setProperty("deskWorkspace", true);
+    setWidget(body);
     body->setAutoFillBackground(false);
     viewport()->setAutoFillBackground(false);
-    setWidget(body);
     auto *main = new QVBoxLayout(body);
     main->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, PanelStyle::workspaceInset);
     main->setSpacing(16);
@@ -921,7 +921,6 @@ MemoPage::MemoPage(QString file, QSettings &preferences, Verifier authenticate, 
     auto *filter = new QHBoxLayout;
     filter->setSpacing(3);
     categories = new QButtonGroup(this);
-    // Keep the legacy member template readable, but do not offer it as a category.
     for (int i = -1; i <= int(Type::Bank); ++i)
     {
         auto *button = i < 0 ? new QPushButton("全部") : action(Memo::recordTemplate(Type(i)).label, typeIcons[i]);
@@ -1660,7 +1659,7 @@ void MemoPage::renderDetails()
     const auto &type = Memo::recordTemplate(record->type);
     meta->addWidget(label(type.label + " · 更新于 " + record->updated.toLocalTime().toString("yyyy/MM/dd"), "muted"));
     header->addLayout(meta, 1);
-    auto *edit = action("编辑", Glyph::Rename);
+    auto *edit = action("编辑", Glyph::Edit);
     edit->setObjectName("memoEdit");
     header->addWidget(edit, 0, Qt::AlignTop);
     connect(edit, &QPushButton::clicked, this, [this] { editRecord(false); });

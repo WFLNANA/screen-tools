@@ -50,7 +50,7 @@ QString rate(double speed)
 class SamplingThread final : public QThread
 {
   public:
-    std::atomic_bool gpuSensors{false};
+    std::atomic<SystemSampler::Mode> demand{SystemSampler::Mode::Basic};
     std::function<void(SystemSample)> publish;
     void run() override
     {
@@ -60,7 +60,7 @@ class SamplingThread final : public QThread
         timer.setTimerType(Qt::PreciseTimer);
         auto read = [&] {
             if (!isInterruptionRequested())
-                publish(sampler.read(gpuSensors.load()));
+                publish(sampler.read(demand.load()));
         };
         QObject::connect(&timer, &QTimer::timeout, &timer, read);
         timer.start();
@@ -80,10 +80,7 @@ SystemInfoPage::SystemInfoPage(QWidget *parent) : QScrollArea(parent)
     layout->setContentsMargins(PanelStyle::workspaceInset, 0, PanelStyle::workspaceInset, PanelStyle::workspaceInset);
     layout->setSpacing(14);
     desktop = new DesktopMetrics(this);
-    desktop->sensorDemandChanged = [this] {
-        if (worker)
-            worker->gpuSensors = desktop->needsGpuSensors();
-    };
+    desktop->sensorDemandChanged = [this] { syncDemand(); };
     auto *toolbar = PanelStyle::adaptiveRow(*layout, 752, 8);
     toolbar->addLayout(PanelStyle::sectionHeading("桌面监控", PanelStyle::Glyph::Device), 1);
     desktopStyle = PanelStyle::choiceBox();
@@ -260,6 +257,22 @@ SystemInfoPage::~SystemInfoPage()
     }
 }
 
+void SystemInfoPage::setTaskbarGpu(bool enabled)
+{
+    taskbarGpu = enabled;
+    syncDemand();
+}
+
+void SystemInfoPage::syncDemand()
+{
+    if (!worker)
+        return;
+    using Mode = SystemSampler::Mode;
+    worker->demand = desktop->needsGpuSensors() ? Mode::Sensors :
+                     desktop->needsDetails() ? Mode::Desktop :
+                     taskbarGpu || chartRequested ? Mode::Graphics : Mode::Basic;
+}
+
 void SystemInfoPage::syncSampling()
 {
     if (worker)
@@ -274,7 +287,7 @@ void SystemInfoPage::syncSampling()
     if (!samplingEnabled)
         return;
     worker = new SamplingThread;
-    worker->gpuSensors = desktop->needsGpuSensors();
+    syncDemand();
     worker->setParent(this);
     worker->publish = [this, generation = samplingGeneration](SystemSample sample) {
         QMetaObject::invokeMethod(
@@ -302,6 +315,28 @@ void SystemInfoPage::display(const SystemSample &s)
 {
     if (hasReading && s.warmingUp)
         return;
+    latest = s;
+    const bool visible = isVisible() && !window()->isMinimized();
+    if (visible)
+        updateLabels(s);
+    chartMotion->stop();
+    const bool animate = hasReading && visible && PanelStyle::motionEnabled();
+    const auto now = clock.elapsed();
+    desktop->sample(s, now);
+    const std::array<double, 5> values = {s.memory, s.cpu, s.gpu, s.download, s.upload};
+    for (size_t i = 0; i < charts.size(); ++i)
+    {
+        charts[i]->append(values[i], now);
+        if (visible)
+            charts[i]->setProgress(animate ? 0. : 1.);
+    }
+    if (animate)
+        chartMotion->start();
+    hasReading = true;
+}
+
+void SystemInfoPage::updateLabels(const SystemSample &s)
+{
     const QString pending = s.warmingUp ? "等待采样" : "暂不可用";
     const auto gib = [](quint64 bytes) { return QString::number(bytes / 1073741824., 'f', 1); };
     const std::array<double, 5> values = {s.memory, s.cpu, s.gpu, s.download, s.upload};
@@ -311,27 +346,26 @@ void SystemInfoPage::display(const SystemSample &s)
         readings[id]->setText(v < 0 ? QStringLiteral("—")
                                     : QStringLiteral("%1<span style='font-size:14px'> %</span>").arg(qRound(v)));
         meters[id]->setReading(v);
-        readings[id]->setAccessibleDescription(v < 0 ? pending : QString::number(v, 'f', 1) + "%");
+        const auto unavailable = id == Signal::Gpu && s.gpuPending ? QStringLiteral("等待采样") : pending;
+        readings[id]->setAccessibleDescription(v < 0 ? unavailable : QString::number(v, 'f', 1) + "%");
     }
     details[Signal::Memory]->setText(s.memory < 0 ? pending
                                                   : QString("%1 / %2 GiB").arg(gib(s.usedBytes), gib(s.totalBytes)));
     details[Signal::Cpu]->setText(s.cpu < 0 ? pending : "处理器总使用率");
-    details[Signal::Gpu]->setText(s.gpu < 0 ? pending : "最繁忙引擎");
+    details[Signal::Gpu]->setText(s.gpu < 0 ? readings[Signal::Gpu]->accessibleDescription() : "最繁忙引擎");
     speeds[0]->setText(rate(s.download));
     speeds[1]->setText(rate(s.upload));
     networkDetail->setText(s.networkDetail.isEmpty() ? pending : s.networkDetail);
-    chartMotion->stop();
-    const bool animate = hasReading && isVisible() && !window()->isMinimized() && PanelStyle::motionEnabled();
-    const auto now = clock.elapsed();
-    desktop->sample(s, now);
-    for (size_t i = 0; i < charts.size(); ++i)
-    {
-        charts[i]->append(values[i], now);
-        charts[i]->setProgress(animate ? 0. : 1.);
-    }
-    if (animate)
-        chartMotion->start();
-    hasReading = true;
+}
+
+void SystemInfoPage::showEvent(QShowEvent *event)
+{
+    QScrollArea::showEvent(event);
+    // Keep the chart continuous once opened, including while in the tray.
+    chartRequested = true;
+    syncDemand();
+    if (hasReading)
+        updateLabels(latest);
 }
 
 void SystemInfoPage::arrangeCards()
@@ -348,6 +382,7 @@ void SystemInfoPage::setSamplingEnabled(bool enabled)
     samplingEnabled = enabled;
     ++samplingGeneration;
     hasReading = false;
+    chartRequested = isVisible();
     syncDesktop();
     syncSampling();
 }

@@ -161,13 +161,6 @@ QString description(Metric m)
     return QString::fromUtf8(definitions[m].help);
 }
 
-Options Options::load()
-{
-    QSettings s;
-    s.beginGroup("monitor/desktop");
-    return read(s);
-}
-
 Options Options::read(QSettings &s)
 {
     Options o;
@@ -198,13 +191,6 @@ Options Options::read(QSettings &s)
     for (int i = 0; i < Count; ++i)
         o.inks[i] = s.value(QString("ink/") + definitions[i].key).value<QColor>();
     return o;
-}
-
-void Options::save() const
-{
-    QSettings s;
-    s.beginGroup("monitor/desktop");
-    write(s);
 }
 
 void Options::write(QSettings &s) const

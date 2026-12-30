@@ -1,6 +1,6 @@
 #include "displayselection.h"
 #include "ui/panelstyle.h"
-#include "ui/actionscene.h"
+#include "ui/glass.h"
 #include <QtGui/qscreen_platform.h>
 #include <QtWidgets>
 #include <algorithm>
@@ -146,7 +146,7 @@ void DisplayPreview::paintEvent(QPaintEvent *)
     if (bounds.isEmpty())
         return;
     const auto &t = PanelStyle::tokens();
-    const auto image = PanelStyle::landscape(PanelStyle::darkTheme(), QSizeF(width(), 90) * devicePixelRatioF());
+    const auto &image = PanelStyle::mist(PanelStyle::darkTheme());
     const qreal scale = qMin((width()-8.)/bounds.width(),90./bounds.height());
     for (int i=0; i<screens.size(); ++i)
     {

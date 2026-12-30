@@ -17,6 +17,7 @@
 #include "ui/notification.h"
 #include "ui/panelstyle.h"
 #include "ui/actionscene.h"
+#include "ui/glass.h"
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -57,7 +58,7 @@ class HealthBanner final : public QWidget
         QPainterPath clip;
         clip.addRoundedRect(rect(),PanelStyle::tokens().radiusCard,PanelStyle::tokens().radiusCard);
         p.setClipPath(clip);
-        PanelStyle::drawLandscape(p, PanelStyle::darkTheme(), rect(), QRectF(0, 112, PanelStyle::landscapeSize.width(), 376));
+        PanelStyle::paintGlassScene(p, rect(), Glyph::Eye, true);
         QLinearGradient mist(0,0,qMax(360,width()*2/3),0);
         const auto tint = PanelStyle::darkTheme() ? PanelStyle::tokens().surface : QColor("#dff3ed");
         mist.setColorAt(0,tint);
@@ -176,7 +177,7 @@ class Panel final : public QWidget
         Health,
         Settings,
         SystemInfo,
-        ToolboxTools = 6, // Keep persisted page IDs stable. ID 5 is retired.
+        ToolboxTools,
         PersonalMemo,
         SkylineSettings
     };
@@ -208,6 +209,9 @@ class Panel final : public QWidget
     DisplayPreview *displayPreview = nullptr;
     QStackedWidget *tabs = new QStackedWidget;
     QLabel *pageTitle = new QLabel;
+    QFrame *brand = new QFrame, *side = new QFrame;
+    QVBoxLayout *nav = nullptr;
+    QList<QLabel *> groupLabels;
     QButtonGroup *navigation = new QButtonGroup(this);
     QLabel *recordState = new QLabel, *recordClock = new QLabel;
     QLabel *timedState = nullptr;
@@ -341,8 +345,8 @@ class Panel final : public QWidget
         }
         if (workspace->isQuick())
             workspace->switchMode(false);
-        cfg.setValue("ui/lastPage", int(index));
-        tabs->setCurrentIndex(index >= ToolboxTools ? index - 1 : index);
+        cfg.setValue("ui/page", int(index));
+        tabs->setCurrentIndex(index);
         if (auto *b = navigation->button(index))
         {
             b->setChecked(true);
@@ -777,7 +781,7 @@ class Panel final : public QWidget
     {
         if (sessionLocked || suspended)
             return;
-        bool fullscreen = fullPause->isChecked() && fullscreenOther();
+        bool fullscreen = (blue->isChecked() || green->isChecked()) && fullPause->isChecked() && fullscreenOther();
         bool active = blue->isChecked() && (mode->currentIndex() == 0 || inPeriod()) && !fullscreen;
         bool doc = green->isChecked() && !fullscreen;
         QStringList errors;
@@ -1119,16 +1123,13 @@ class Panel final : public QWidget
         tray.setToolTip("简助手");
         setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowMinimizeButtonHint);
         setObjectName("panel");
-        setStyleSheet(PanelStyle::stylesheet());
         constexpr int margin = PanelStyle::panelShadowMargin;
         PanelStyle::roundWindow(*this, 19);
         setMinimumSize(620 + 2 * margin, 440 + 2 * margin);
         const QSize preferred(1060 + 2 * margin, 684 + 2 * margin);
         resize(preferred.boundedTo(screen()->availableGeometry().size()));
         const auto movies = QStandardPaths::writableLocation(QStandardPaths::MoviesLocation);
-        const auto legacyOutput = movies + "/屏幕工具";
-        const auto defaultOutput = QDir(legacyOutput).exists() ? legacyOutput : movies + "/简助手";
-        output = cfg.value("output", defaultOutput).toString();
+        output = cfg.value("output", movies + "/简助手").toString();
         auto *shell = new QVBoxLayout(this);
         shell->setContentsMargins(margin, margin, margin, margin);
         shell->setSpacing(0);
@@ -1144,15 +1145,13 @@ class Panel final : public QWidget
             workspace->setQuick(quick);
             cfg.setValue("ui/quick", quick);
         };
-        constexpr int railWidth = 170;
         titleBar->setFixedHeight(76);
-        auto *brand = new QFrame;
         brand->setObjectName("brand");
-        brand->setFixedWidth(railWidth);
+        brand->setFixedWidth(170);
         brand->setAttribute(Qt::WA_TransparentForMouseEvents);
         auto *brandRow = new QHBoxLayout(brand);
         brandRow->setContentsMargins(24, 0, 0, 0);
-        brandRow->setSpacing(11);
+        brandRow->setSpacing(10);
         auto *logo = new QLabel;
         logo->setObjectName("appLogo");
         logo->setPixmap(windowIcon().pixmap(QSize(30, 30), devicePixelRatioF()));
@@ -1177,15 +1176,14 @@ class Panel final : public QWidget
         updateButton->setFocusPolicy(Qt::StrongFocus);
         updateButton->setCursor(Qt::PointingHandCursor);
         updateButton->hide();
-        titleBar->actions->setContentsMargins(0, 8, 0, 0);
+        titleBar->actions->setContentsMargins(0, 0, 0, 0);
         titleBar->actions->insertWidget(0, updateButton);
-        titleRow->setAlignment(titleBar->actions, Qt::AlignTop);
+        titleRow->setAlignment(titleBar->actions, Qt::AlignVCenter);
         notifications.attachTo(*titleBar);
 
         auto *content = workspace->content();
-        auto *side = new QFrame;
         side->setObjectName("sidebar");
-        side->setFixedWidth(railWidth);
+        side->setFixedWidth(170);
         content->addWidget(side);
         auto *sideLayout = new QVBoxLayout(side);
         sideLayout->setContentsMargins(0, 0, 0, 0);
@@ -1198,7 +1196,7 @@ class Panel final : public QWidget
         navBody->setObjectName("navigationBody");
         navScroll->setWidget(navBody);
         sideLayout->addWidget(navScroll);
-        auto *nav = new QVBoxLayout(navBody);
+        nav = new QVBoxLayout(navBody);
         nav->setContentsMargins(12, 0, 12, 18);
         nav->setSpacing(4);
         auto navItem = [&](Page index, Glyph graphic, QString title) {
@@ -1214,8 +1212,9 @@ class Panel final : public QWidget
             navigation->addButton(b, index);
             nav->addWidget(b);
         };
-        auto group = [nav](const QString &name) {
+        auto group = [this](const QString &name) {
             auto *heading = text(name,"navGroup");
+            groupLabels.append(heading);
             heading->setFixedHeight(24);
             nav->addWidget(heading);
         };
@@ -1568,7 +1567,10 @@ class Panel final : public QWidget
                 refreshSurfaces();
                 PanelStyle::styleMenu(trayMenu);
                 if (quickTray)
+                {
                     PanelStyle::styleMenu(*quickTray);
+                    quickTray->setProperty("commandsStyled", false);
+                }
                 const QColor normal = PanelStyle::tokens().iconInk;
                 openLast->setIcon(PanelStyle::icon(Glyph::Play, false, normal));
                 for (auto *folderMark : folderMarks)
@@ -1692,9 +1694,10 @@ class Panel final : public QWidget
             monitorTool->setVisible(enabled);
             workspace->setMonitoring(enabled);
             taskbarMetrics.setMetrics(enabled ? items : QList<TaskMetric>{}, rows, position);
+            systemInfo->setTaskbarGpu(items.contains(TaskMetric::Gpu));
             systemInfo->setSamplingEnabled(enabled);
         };
-        const auto savedPage = cfg.value("ui/lastPage", int(Screenshots)).toInt();
+        const auto savedPage = cfg.value("ui/page", int(Screenshots)).toInt();
         // Do not reopen personal records without an explicit action.
         go(navigation->button(savedPage) && savedPage != PersonalMemo ? Page(savedPage) : Screenshots);
         setupTray(openFolderShortcut);
@@ -1739,7 +1742,10 @@ class Panel final : public QWidget
         connect(&tick, &QTimer::timeout, this, [this] {
             const auto now = QDateTime::currentDateTime();
             checkRecordingPlan(now);
-            refreshTimedScreenshot();
+            if (timedScreenshot.busy())
+                refreshTimedScreenshot();
+            else if (rec.busy())
+                recordingUI();
             preferences->tick(now);
             guard([this] { applyEyes(false); });
         });
@@ -1772,6 +1778,26 @@ class Panel final : public QWidget
         if (eyeSessionWindow)
             WTSUnRegisterSessionNotification(eyeSessionWindow);
         delete preferences;
+    }
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        if (!nav)
+            return;
+        const int railWidth = width() < 810 ? 148 : 170;
+        if (brand->width() != railWidth)
+        {
+            brand->setFixedWidth(railWidth);
+            side->setFixedWidth(railWidth);
+        }
+        const bool compact = height() < 600;
+        if (compact != (nav->spacing() == 0))
+        {
+            for (auto *label : groupLabels)
+                label->setVisible(!compact);
+            nav->setSpacing(compact ? 0 : 4);
+            nav->setContentsMargins(12, 0, 12, compact ? 6 : 18);
+        }
     }
     void hideEvent(QHideEvent *event) override
     {

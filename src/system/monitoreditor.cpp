@@ -897,7 +897,7 @@ class Editor final : public QDialog
     void buildAppearance()
     {
         auto *body = scrollBody(*addPage("外观"));
-        auto *head = PanelStyle::sectionHeading("字体与排版", Glyph::Rename);
+        auto *head = PanelStyle::sectionHeading("字体与排版", Glyph::Edit);
         auto *reset = button("重置外观");
         head->addWidget(reset);
         body->addLayout(head);

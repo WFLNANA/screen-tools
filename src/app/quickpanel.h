@@ -18,7 +18,10 @@ class QuickPanel final : public QWidget
     QSize expanded;
     bool active = false;
 
-    void resizeEvent(QResizeEvent *) override;
+    QString latestMetrics;
+    void positionOptions();
+    bool eventFilter(QObject *, QEvent *) override;
+    void showEvent(QShowEvent *) override;
     void paintEvent(QPaintEvent *) override;
 
   public:

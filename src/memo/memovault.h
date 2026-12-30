@@ -12,7 +12,7 @@ class QLockFile;
 
 namespace Memo
 {
-enum class Type { Account, Identity, Bank, Member };
+enum class Type { Account, Identity, Bank };
 enum class Mask { Plain, Hidden, Tail };
 
 struct Field

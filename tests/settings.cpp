@@ -35,6 +35,8 @@ static void clickAt(QWidget &widget, QPoint position)
 {
     const QPoint global = widget.mapToGlobal(position);
     QWidget *hit = QApplication::widgetAt(global);
+    if (hit != &widget && !widget.isAncestorOf(hit))
+        qWarning() << widget.accessibleName() << global << widget.window()->geometry() << widget.screen()->availableGeometry() << hit;
     check(hit == &widget || widget.isAncestorOf(hit), "visible pointer target at control center");
     for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
     {
@@ -236,6 +238,11 @@ int main(int argc, char **argv)
         const QSettings saved(cfg.fileName(), QSettings::IniFormat);
         app.setFont(PanelStyle::interfaceFont(saved.value(PanelStyle::interfaceFontKey).toString()));
         QWidget host;
+        // This fixture mounts every settings section together. Give the native
+        // window the same column width as the app and keep pointer targets exposed.
+        host.resize(850, 860);
+        host.move(30, 25);
+        host.setWindowFlag(Qt::WindowStaysOnTopHint);
         auto *pages = new QStackedLayout(&host);
         auto *settings = new QWidget;
         auto *health = new QWidget;
@@ -267,6 +274,7 @@ int main(int argc, char **argv)
         auto *dark = named<QRadioButton>(host, "深色");
         auto *follow = named<QRadioButton>(host, "跟随系统");
         auto *classic = named<QRadioButton>(host, "经典");
+        auto *frost = named<QRadioButton>(host, "冰雾磨砂");
         auto *qinglan = named<QRadioButton>(host, "晴岚");
         auto *jigui = named<QRadioButton>(host, "极轨");
         auto *standard = named<QRadioButton>(host, "标准辉光");
@@ -327,6 +335,14 @@ int main(int argc, char **argv)
             continue;
         }
         check(!PanelStyle::darkTheme() && !on->isChecked(), "new user defaults");
+        check(frost->isChecked() && PanelStyle::tokens().frosted && opacity->isVisible(), "new installs use frosted glass");
+        cards->setValue(18);
+        classic->click();
+        frost->click();
+        check(cards->value() == 18 && cfg.value("ui/themeStyle") == "frost" &&
+                  PanelStyle::themeFromKey(PanelStyle::themeKey(PanelStyle::Theme::Frost)) == PanelStyle::Theme::Frost,
+              "frosted theme round-trip and independent card opacity");
+        classic->click();
         check(background->isVisible() && cards->isVisible() && background->value() == 0 && cards->value() == 0,
               "both transparency controls start at their original appearance in classic");
         check(fonts->currentText() == "默认字体" && edit->font().family() == defaultFont.family(), "default interface font");
@@ -337,12 +353,12 @@ int main(int argc, char **argv)
                   app.font().pixelSize() == defaultFont.pixelSize() && app.font().families().contains(defaultFont.family()),
               "custom font applies immediately with the original size and fallback family");
         check(classic->isChecked() && PanelStyle::theme() == PanelStyle::Theme::Classic && !opacity->isVisible(),
-              "legacy settings use classic theme by default");
+              "classic remains selectable without rim opacity");
         for (auto *option : {classic, qinglan, jigui, light, dark, follow})
             check(option->isVisible(), "all appearance options visible at once");
         check(monitor->isChecked() && !gpu->isChecked(), "monitor defaults");
-        check(rows->currentText() == "自动" && appliedRows == TaskbarRows::Automatic, "legacy automatic layout");
-        check(position->currentText() == "默认" && appliedPosition == TaskbarPosition::Default, "legacy taskbar position");
+        check(rows->currentText() == "自动" && appliedRows == TaskbarRows::Automatic, "default automatic layout");
+        check(position->currentText() == "默认" && appliedPosition == TaskbarPosition::Default, "default taskbar position");
         position->setCurrentText("最右侧");
         check(appliedPosition == TaskbarPosition::Right, "switch to right immediately");
         position->setCurrentText("最左侧");

@@ -14,7 +14,7 @@ import './styles.css';
 
 const sections = {
   tool: { title: '工具版本', description: '管理 Windows 安装包和差异更新产物。', icon: Package },
-  catalog: { title: '插件目录', description: '管理插件中心的条目、排序和展示状态。', icon: Boxes },
+  catalog: { title: '插件目录', description: '管理目录条目、排序和展示状态。', icon: Boxes },
   versions: { title: '插件版本', description: '上传签名产物，发布、撤回或回退插件版本。', icon: GitBranch },
   history: { title: '发布记录', description: '查看操作人、发布目标和执行结果。', icon: Clock3 },
   users: { title: '账号管理', description: '管理发布管理员和维护者。', icon: Users },

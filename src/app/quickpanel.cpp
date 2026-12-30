@@ -1,5 +1,5 @@
 #include "quickpanel.h"
-#include "skyline.h"
+#include "ui/glass.h"
 #include "ui/actionscene.h"
 #include "system/systemsampler.h"
 
@@ -7,34 +7,34 @@ namespace
 {
 using PanelStyle::Glyph;
 
-// Keep the same visual landmarks in the quick panel and the screen-edge toolbar.
 QIcon quickToolIcon(Glyph glyph)
 {
-    using Action = Skyline::Action;
-    const auto artwork = [](Action action) { return QIcon(QPixmap::fromImage(Skyline::artwork(action))); };
+    // Strong silhouettes in a consistent set of enamel tiles, legible on both glass surfaces.
+    QColor start, end;
     switch (glyph)
     {
-    case Glyph::Pin: return artwork(Action::Pin);
-    case Glyph::Pipette: return artwork(Action::Color);
-    case Glyph::Alarm: return artwork(Action::Alarm);
-    case Glyph::Memo: return artwork(Action::Memo);
-    case Glyph::Eye: return artwork(Action::Health);
-    case Glyph::Activity: return artwork(Action::System);
-    default: break;
+    case Glyph::Pin: start = "#62b3ff"; end = "#2754e2"; break;
+    case Glyph::Pipette: start = "#41e3ca"; end = "#007b95"; break;
+    case Glyph::Alarm: start = "#ffa176"; end = "#ed4749"; break;
+    case Glyph::Memo: start = "#ffcb56"; end = "#ec8411"; break;
+    case Glyph::Eye: start = "#61dfad"; end = "#079175"; break;
+    case Glyph::Activity: start = "#69bcfc"; end = "#2461bf"; break;
+    default: start = "#a1b6c8"; end = "#485c77"; break;
     }
-
-    // Settings has no strip artwork. Match the strip's inset and keep white ink legible in both themes.
-    QPixmap tile(144, 144);
+    QPixmap tile(112, 112);
     tile.fill(Qt::transparent);
     QPainter p(&tile);
     p.setRenderHint(QPainter::Antialiasing);
-    QLinearGradient slate(0, 9, 0, 135);
-    slate.setColorAt(0, QColor("#899ab3"));
-    slate.setColorAt(1, QColor("#4e617e"));
+    QLinearGradient enamel(16, 2, 91, 106);
+    enamel.setColorAt(0, start);
+    enamel.setColorAt(1, end);
     p.setPen(Qt::NoPen);
-    p.setBrush(slate);
-    p.drawRoundedRect(QRectF(9, 9, 126, 126), 32, 32);
-    PanelStyle::icon(glyph, false, Qt::white).paint(&p, QRect(12, 12, 120, 120));
+    p.setBrush(enamel);
+    p.drawRoundedRect(QRectF(3, 3, 106, 106), 31, 31);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(255, 255, 255, 66), 2));
+    p.drawRoundedRect(QRectF(6, 6, 100, 100), 28, 28);
+    PanelStyle::icon(glyph, false, Qt::white).paint(&p, QRect(16, 16, 80, 80));
     p.end();
     return QIcon(tile);
 }
@@ -46,50 +46,43 @@ class LaunchButton final : public QPushButton
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        if (isDown() || underMouse())
-            p.fillRect(rect(), isDown() ? QColor(4, 17, 40, 55) : QColor(255, 255, 255, 18));
-        p.save();
-        const int reserve = width() < 416 ? 140 : 85;
-        const qreal scale = qBound(.25, qMin(width() / 380., (height() - reserve) / 136.), 1.);
-        p.translate(width() / 2., qMax(64. * scale, (height() - reserve) * .32));
-        p.scale(scale, scale);
-        PanelStyle::paintFinder(p, glyph, {}, true);
-        p.restore();
-        const int left = width() >= 405 ? 28 : 14;
+        const auto &t = PanelStyle::tokens();
+        constexpr int radius = 21;
+        const auto bounds = QRectF(rect()).adjusted(.6, .6, -.6, -.6);
+        QPainterPath clip;
+        clip.addRoundedRect(bounds, radius, radius);
+        p.setClipPath(clip);
+        PanelStyle::paintGlassScene(p, rect(), glyph, true);
+        const bool hot = isEnabled() && (underMouse() || hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange));
+        if (isDown())
+            p.fillRect(rect(), QColor(15, 39, 74, 28));
+        const int left = width() < 350 ? 18 : 25;
+        const int y = qMax(28, (height() - 59) / 2 - 33);
         QFont f = font();
-        f.setPixelSize(23);
+        f.setPixelSize(width() < 350 ? 21 : 25);
         f.setBold(true);
         p.setFont(f);
-        p.setPen(Qt::white);
-        p.drawText(QRect(left, height() - 87, width() - left, 36), Qt::AlignVCenter, accessibleName());
-        auto shortcut = property("shortcutLabel").toString();
+        p.setPen(t.text);
+        p.drawText(QRect(left, y, width() - left, 36), Qt::AlignVCenter, accessibleName());
+        const auto shortcut = property("shortcutLabel").toString();
+        const QRect keys(left, y + 45, width() / 2 - left, 23);
         if (!shortcut.isEmpty())
-            PanelStyle::paintShortcut(p, QRect(left, height() - 42, width() >= 416 ? 113 : width() - 70, 21), shortcut);
+            PanelStyle::paintShortcut(p, keys, shortcut);
         else
         {
             f.setPixelSize(13);
             f.setBold(false);
             p.setFont(f);
-            p.setPen(QColor("#d1e3f3"));
-            p.drawText(QRect(left, height() - 42, 118, 21), Qt::AlignVCenter,
-                       glyph == Glyph::Video ? "框选录制范围" : "框选或标注");
+            p.setPen(t.placeholder);
+            p.drawText(keys, Qt::AlignVCenter, glyph == Glyph::Video ? "框选录制范围" : "框选或标注");
         }
-        p.translate(width() - 42, height() - 67);
-        p.setBrush(underMouse() ? QColor(255,255,255,90) : QColor(255,255,255,43));
-        p.setPen(Qt::NoPen);
-        p.drawEllipse(QPoint(), 20, 20);
-        p.setPen(QPen(Qt::white, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        p.drawLine(-6, 6, 6, -6);
-        p.drawPolyline(QPolygonF{{-4, -6}, {6, -6}, {6, 4}});
-        p.resetTransform();
-        if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange))
-        {
-            p.setPen(QPen(Qt::white, 2));
-            p.setBrush(Qt::NoBrush);
-            p.drawRoundedRect(rect().adjusted(6, 3, -6, -5), 12, 12);
-        }
+        PanelStyle::paintLaunchArrow(p, {width() - 38., height() - 36.}, hot);
         if (!isEnabled())
-            p.fillRect(rect(), QColor(8, 19, 40, 115));
+            p.fillRect(rect(), QColor(63, 80, 101, 97));
+        p.setClipping(false);
+        p.setPen(QPen(hot ? t.link : t.surfaceBorder, hot ? 2 : 1.2));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(bounds, radius, radius);
     }
 
   public:
@@ -123,10 +116,10 @@ QuickPanel::QuickPanel(QWidget *owner, PanelStyle::TitleBar *bar)
     connect(mode, &QPushButton::clicked, this, [this] { switchMode(!active); });
 
     auto *column = new QVBoxLayout(quick);
-    column->setContentsMargins(0, 0, 0, 0);
+    column->setContentsMargins(21, 0, 21, 0);
     column->setSpacing(0);
     auto *launch = new QHBoxLayout;
-    launch->setSpacing(0);
+    launch->setSpacing(14);
     column->addLayout(launch, 1);
     for (auto id : {Area, Record})
     {
@@ -139,7 +132,7 @@ QuickPanel::QuickPanel(QWidget *owner, PanelStyle::TitleBar *bar)
         auto *b = new QPushButton(name, quick);
         b->setAccessibleName(name);
         b->setObjectName("quickOption");
-        b->setFixedHeight(29);
+        b->setFixedHeight(32);
         b->setCursor(Qt::PointingHandCursor);
         actions[id] = b;
     };
@@ -149,8 +142,9 @@ QuickPanel::QuickPanel(QWidget *owner, PanelStyle::TitleBar *bar)
     add(FullRecord, "全屏录制");
     add(RecordSettings, "录制设置");
     // Options form separate hit targets over the two launch surfaces.
-    auto *shelf = new QWidget;
-    shelf->setFixedHeight(110);
+    auto *shelf = PanelStyle::surfaceCard();
+    shelf->setFixedHeight(108);
+    column->addSpacing(14);
     dock = new QHBoxLayout(shelf);
     dock->setContentsMargins(PanelStyle::cardInset, PanelStyle::textGap, PanelStyle::cardInset, 0);
     dock->setSpacing(PanelStyle::textGap);
@@ -158,7 +152,7 @@ QuickPanel::QuickPanel(QWidget *owner, PanelStyle::TitleBar *bar)
     auto *bottom = new QWidget;
     bottom->setFixedHeight(56);
     auto *row = new QHBoxLayout(bottom);
-    row->setContentsMargins(14, 6, 88, 6);
+    row->setContentsMargins(0, 6, 78, 6);
     for (auto *b : {folder, metrics})
     {
         b->setObjectName("quickFooter");
@@ -168,24 +162,32 @@ QuickPanel::QuickPanel(QWidget *owner, PanelStyle::TitleBar *bar)
             row->addStretch();
     }
     column->addWidget(bottom);
+    for (auto id : {Area, Record})
+        actions[id]->installEventFilter(this);
     quick->hide();
     refresh();
 }
 
-void QuickPanel::resizeEvent(QResizeEvent *e)
+bool QuickPanel::eventFilter(QObject *object, QEvent *event)
 {
-    QWidget::resizeEvent(e);
-    const int half = width() / 2;
-    const bool narrow = half < 416;
-    const int y = height() - 166 - title->height() - (narrow ? 129 : 46);
-    for (auto group : {QList<Action>{Entire, Long, Timed}, QList<Action>{FullRecord, RecordSettings}})
+    if (event->type() == QEvent::Resize || event->type() == QEvent::Move)
+        positionOptions();
+    return QWidget::eventFilter(object, event);
+}
+
+void QuickPanel::positionOptions()
+{
+    for (auto main : {Area, Record})
     {
-        int x = (group.front() == Entire ? 0 : half) + (narrow ? 14 : 151);
+        const auto box = actions[main]->geometry();
+        const bool narrow = box.width() < 350;
+        int x = box.x() + (narrow ? 14 : 25);
+        const auto group = main == Area ? QList<Action>{Entire, Long, Timed} : QList<Action>{FullRecord, RecordSettings};
         for (auto id : group)
         {
-            const int w = id == Long ? 56 : 71;
-            actions[id]->setGeometry(x, y, w, 29);
-            x += w + 6;
+            const int w = (id == Long ? 62 : 76) - (narrow ? 8 : 0);
+            actions[id]->setGeometry(x, box.bottom() - 51, w, 32);
+            x += w + (narrow ? 5 : 8);
         }
     }
 }
@@ -211,11 +213,11 @@ QToolButton *QuickPanel::addTool(Glyph glyph, QString name, std::function<void()
     b->setCursor(Qt::PointingHandCursor);
     b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     b->setIcon(quickToolIcon(glyph));
-    b->setIconSize({42, 42});
+    b->setIconSize({40, 40});
     b->setObjectName("quickTool");
     b->setFocusPolicy(Qt::StrongFocus);
     b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    b->setFixedHeight(72);
+    b->setFixedHeight(84);
     dock->addWidget(b, 1, Qt::AlignVCenter);
     tools.insert(b, glyph);
     connect(b, &QToolButton::clicked, this, std::move(trigger));
@@ -243,35 +245,36 @@ void QuickPanel::setMonitoring(bool enabled)
 {
     metrics->setVisible(enabled);
     history.clear();
-    metrics->setText("CPU   —      内存   —");
+    latestMetrics = "CPU   —      内存   —";
+    metrics->setText(latestMetrics);
     update();
 }
 
 void QuickPanel::sample(const SystemSample &s)
 {
     auto pct = [](double n) { return n < 0 ? QStringLiteral("—") : QString::number(qRound(n)) + "%"; };
-    metrics->setText(QString("CPU   %1      内存   %2").arg(pct(s.cpu), pct(s.memory)));
+    latestMetrics = QString("CPU   %1      内存   %2").arg(pct(s.cpu), pct(s.memory));
     if (s.cpu >= 0)
     {
         history.append(s.cpu);
         if (history.size() > 30)
             history.removeFirst();
     }
-    if (active)
-        update(0, height() - 56, width(), 56);
+    if (active && isVisible() && !window()->isMinimized())
+    {
+        metrics->setText(latestMetrics);
+        update(width() - 100, height() - 48, 80, 40);
+    }
 }
 
 void QuickPanel::refresh()
 {
     mode->setText(active ? "展开面板" : "快拍模式");
     mode->setIcon(PanelStyle::icon(active ? Glyph::Panel : Glyph::Screenshot, false,
-                                   active ? QColor(Qt::white) : PanelStyle::tokens().link));
+                                   PanelStyle::tokens().link));
     mode->setAccessibleName(mode->text());
     title->refreshIcons();
-    if (active)
-        for (auto *b : title->findChildren<QToolButton *>())
-            if (b->property("deskGlyph").isValid())
-                b->setIcon(PanelStyle::icon(Glyph(b->property("deskGlyph").toInt()), false, Qt::white));
+    metrics->setText(latestMetrics);
     folder->setIcon(PanelStyle::icon(Glyph::Folder));
     update();
 }
@@ -283,13 +286,10 @@ void QuickPanel::setQuick(bool enabled)
     if (enabled)
         expanded = window()->size();
     active = enabled;
-    title->setFixedHeight(enabled ? 60 : 76);
+    title->setFixedHeight(enabled ? 68 : 76);
     title->findChild<QLabel *>("pageTitle")->setVisible(!enabled);
-    title->setStyleSheet(
-        enabled ? QStringLiteral("QFrame#brand {background:transparent;} QLabel#appTitle {color:white;}"
-                                 "QPushButton#quickSwitch {background:rgba(255,255,255,44);color:white;}"
-                                 "QPushButton#quickSwitch:hover,QToolButton:hover {background:rgba(255,255,255,77);}")
-                : QString());
+    title->setStyleSheet(enabled ? QStringLiteral("QFrame#brand{background:transparent;border:0;}"
+                                                  "QFrame#brand QLabel#appTitle{color:palette(text);}") : QString());
     full->setVisible(!enabled);
     quick->setVisible(enabled);
     refresh();
@@ -309,44 +309,25 @@ void QuickPanel::setQuick(bool enabled)
     }
 }
 
-void QuickPanel::paintEvent(QPaintEvent *)
+void QuickPanel::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (active)
+        metrics->setText(latestMetrics);
+}
+
+void QuickPanel::paintEvent(QPaintEvent *event)
 {
     if (!active)
         return;
     QPainter p(this);
-    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    p.setRenderHint(QPainter::Antialiasing);
     const auto &t = PanelStyle::tokens();
-    QPainterPath mask;
-    mask.addRoundedRect(rect(), t.radiusPanel, t.radiusPanel);
-    p.setClipPath(mask);
-    const int h = height() - 166;
-    PanelStyle::drawLandscape(p, PanelStyle::darkTheme(), QRectF(0, 0, width(), h),
-                              QRectF(44, 0, 1812, PanelStyle::landscapeSize.height()));
-    QLinearGradient shade(0, 0, 0, 106);
-    shade.setColorAt(0, QColor(6, 25, 48, 167));
-    shade.setColorAt(1, Qt::transparent);
-    p.fillRect(QRect(0, 0, width(), 106), shade);
-    if (width() < 832)
-    {
-        QLinearGradient lower(0, h - 175, 0, h - 68);
-        lower.setColorAt(0, Qt::transparent);
-        lower.setColorAt(.55, QColor(8, 27, 52, 166));
-        lower.setColorAt(1, Qt::transparent);
-        p.fillRect(0, h - 175, width(), 107, lower);
-    }
-    QLinearGradient fade(0, h - 122, 0, h);
-    fade.setColorAt(0, Qt::transparent);
-    fade.setColorAt(1, QColor(6, 23, 44, 160));
-    p.fillRect(0, h - 122, width(), 122, fade);
-    p.fillRect(0, h, width(), 110, t.surface);
-    p.fillRect(0, h + 110, width(), 56, t.alternateBase);
-    p.fillRect(22, h + 110, width() - 44, 1, t.divider);
-    p.fillRect(width() / 2, 68, 1, qMax(0, h - 86), QColor(255, 255, 255, 70));
-    if (!metrics->isHidden() && history.size() > 1)
+    if (!metrics->isHidden() && history.size() > 1 && event->rect().bottom() >= height() - 48)
     {
         QPolygonF curve;
         for (int i = 0; i < history.size(); ++i)
-            curve.append(QPointF(width() - 86 + i * 63. / (history.size() - 1), height() - 16 - history[i] * .26));
+            curve.append(QPointF(width() - 92 + i * 63. / (history.size() - 1), height() - 16 - history[i] * .26));
         p.setPen(QPen(t.link, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.drawPolyline(curve);
     }
@@ -397,15 +378,18 @@ QMenu *QuickPanel::trayLauncher(std::function<void()> showPanel, std::function<v
             QPainterPath mask;
             mask.addRoundedRect(rect(), 12, 12);
             p.setClipPath(mask);
-            PanelStyle::drawLandscape(p, video, rect(), QRectF(0, 0, 1040, PanelStyle::landscapeSize.height()));
-            p.fillRect(rect(), QColor(5, 20, 45, underMouse() ? 58 : 95));
+            const auto &t = PanelStyle::tokens();
+            QLinearGradient fill(0, height(), width(), 0);
+            fill.setColorAt(0, t.base);
+            fill.setColorAt(1, video ? (PanelStyle::darkTheme() ? QColor("#693644") : QColor("#ffddce")) : t.tintA);
+            p.fillRect(rect(), fill);
             auto f = font();
             f.setBold(true);
             f.setPixelSize(16);
             p.setFont(f);
-            p.setPen(Qt::white);
+            p.setPen(t.text);
             p.drawText(14, 29, accessibleName());
-            PanelStyle::icon(video ? Glyph::Video : Glyph::Screenshot, false, Qt::white)
+            PanelStyle::icon(video ? Glyph::Video : Glyph::Screenshot, false, t.text)
                 .paint(&p, QRect(width() - 37, 12, 22, 22));
             PanelStyle::paintShortcut(p, {14, 70, width() - 24, 21}, source->property("shortcutLabel").toString());
             if (hasFocus())
@@ -470,7 +454,10 @@ QMenu *QuickPanel::trayLauncher(std::function<void()> showPanel, std::function<v
     auto *entry = new QWidgetAction(menu);
     entry->setDefaultWidget(surface);
     menu->addAction(entry);
-    connect(menu, &QMenu::aboutToShow, menu, [surface] {
+    connect(menu, &QMenu::aboutToShow, menu, [surface, menu] {
+        if (menu->property("commandsStyled").toBool())
+            return;
+        menu->setProperty("commandsStyled", true);
         for (auto *b : surface->findChildren<QPushButton *>("trayCommand"))
             b->setIcon(PanelStyle::icon(Glyph(b->property("deskGlyph").toInt())));
         surface->setStyleSheet(

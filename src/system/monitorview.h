@@ -71,8 +71,6 @@ struct Options
     std::array<QColor, Count> inks;
     static Options read(QSettings &s);
     void write(QSettings &s) const;
-    static Options load();
-    void save() const;
 };
 
 struct Colors

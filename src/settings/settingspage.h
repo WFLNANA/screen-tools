@@ -24,6 +24,7 @@ class SettingsPage final : public QObject
     QSet<int> unavailableShortcuts;
     QButtonGroup *themeStyle, *colorMode, *glowMode;
     QComboBox *repeat, *shutdownMode;
+    QComboBox *fontChoice = nullptr;
     QWidget *colorOptions, *glowOptions;
     QSlider *opacity, *backgroundTransparency, *cardTransparency;
     QLabel *opacityLabel, *opacityValue, *backgroundTransparencyValue, *cardTransparencyValue;

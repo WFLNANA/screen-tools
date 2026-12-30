@@ -1,11 +1,6 @@
 export type Tab = 'tool' | 'catalog' | 'versions' | 'history' | 'users';
 export type Channel = 'stable' | 'preview';
 export type Role = 'admin' | 'maintainer';
-export type PluginLaunchMode = 'standalone' | 'host-feature';
-
-export function pluginLaunchLabel(mode?: PluginLaunchMode | null) {
-  return mode === 'host-feature' ? '功能扩展' : '独立启动';
-}
 
 export interface Session {
   user: string | null;
@@ -30,8 +25,6 @@ export interface Plugin {
   name: string;
   description: string;
   category: string;
-  launchMode?: PluginLaunchMode | null;
-  usageHint?: string | null;
   order: number;
   visible: boolean;
   hasIcon: boolean;
@@ -53,8 +46,6 @@ export interface PreviewEntry {
   id: string;
   name: string;
   description: string;
-  launchMode?: PluginLaunchMode | null;
-  usageHint?: string | null;
   versions: string[];
 }
 

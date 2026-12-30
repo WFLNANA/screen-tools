@@ -27,7 +27,6 @@ internal static class AdminApi
         secured.MapGet("/catalog-preview", (ReleaseStore store, string? channel) => Results.Ok(
             store.Preview(Channel(channel)).Plugins.Where(item => item.Versions.Length > 0)
                 .Select(item => new { item.Id, item.Name, item.Description,
-                    item.LaunchMode, item.UsageHint,
                     versions = item.Versions.Select(version => version.Version) })));
         secured.MapPost("/operations/{operation}", Operate);
     }
@@ -80,8 +79,6 @@ internal static class AdminApi
                 var state = store.GetChannel(scope).State;
                 var listings = plugins.Select(item => new { item.Id, item.Name, item.Description, item.Category,
                     item.Order, item.Visible, hasIcon = item.Icon != null, item.IconColor, item.IconBackgroundColor,
-                    launchMode = PluginUsage.Mode(item.Id, item.LaunchMode),
-                    usageHint = PluginUsage.Hint(item.Id, item.UsageHint),
                     latestVersion = state.Plugins.GetValueOrDefault(item.Id)?.Versions.MaxBy(ReleaseIO.Version) });
                 if (tab == "catalog")
                     return Results.Ok(new { plugins = listings });
@@ -158,9 +155,7 @@ internal static class AdminApi
                         store.SavePlugin(new(id, Field(form, "name"), Field(form, "description"), Field(form, "category"),
                             order, Field(form, "visible") == "true",
                             IconColor: form.ContainsKey("iconColor") ? Field(form, "iconColor") : null,
-                            IconBackgroundColor: form.ContainsKey("iconBackgroundColor") ? Field(form, "iconBackgroundColor") : null,
-                            LaunchMode: form.ContainsKey("launchMode") ? Field(form, "launchMode") : null,
-                            UsageHint: form.ContainsKey("usageHint") ? Field(form, "usageHint") : null),
+                            IconBackgroundColor: form.ContainsKey("iconBackgroundColor") ? Field(form, "iconBackgroundColor") : null),
                             image, icon?.Length ?? 0, create: edit.Length == 0);
                     message = "目录草稿已保存。";
                     break;

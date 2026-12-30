@@ -199,7 +199,8 @@ class HoverInstaller final : public QObject
     bool eventFilter(QObject *object, QEvent *event) override
     {
         const auto type = event->type();
-        if (type != QEvent::Show && type != QEvent::FocusIn && type != QEvent::Enter)
+        // Most controls never receive the pointer. Install their tint on first use.
+        if (type != QEvent::FocusIn && type != QEvent::Enter)
             return false;
         auto *w = qobject_cast<QWidget *>(object);
         if (!w || w->property("deskHoverInstalled").toBool())
@@ -216,8 +217,7 @@ class HoverInstaller final : public QObject
             return false;
         w->setProperty("deskHoverInstalled", true);
         auto *layer = new HoverLayer(w, view, menu);
-        if (type != QEvent::Show)
-            layer->eventFilter(w, event);
+        layer->eventFilter(w, event);
         return false;
     }
 };

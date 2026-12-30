@@ -6,7 +6,7 @@
 
 官方源 `https://likeme.cc/desktools/downloads/` 的渠道目录始终从原站读取，检查签名、序号和有效期。带摘要的版本清单、增量对象、插件目录、图标和插件包优先请求 `https://dl.likeme.cc/desktools/downloads/` 下的相同路径。下载或校验失败时从原站重试一次，取消下载不会触发重试。完整安装器在交给浏览器前使用 HEAD 检查 CDN 的状态和大小。自建站默认仅使用原站，可在本地信任配置中指定以斜杠结尾的 HTTPS `cdnOrigin`。
 
-CDN 支持随引导器 2 交付。安装版的更新助手位于版本目录外，原有引导器 1 只会从原站下载。新安装包默认发布 `MinBootstrap=2`，旧版用户需按提示运行一次新版完整安装器，随后可使用 CDN 增量更新。仅希望保留旧助手的兼容发布可显式传 `-MinBootstrap 1`。免安装版请重新获取包含新版助手的包，主程序仍沿用手动替换方式。
+安装版的更新助手位于版本目录外。新安装包默认要求引导器 2。免安装版通过下载完整包手动更新。
 
 ## Windows 构建
 
@@ -36,30 +36,15 @@ dotnet run --project distribution/Agent -- keygen C:\DeskToolsRelease\catalog
   -Version 1.0.0 -ReleaseRepository C:\DeskToolsRelease\repository `
   -ReleaseTrust C:\DeskToolsRelease\release-trust.json `
   -ArtifactKey C:\DeskToolsRelease\artifact.key.pem -NotesFile C:\DeskToolsRelease\notes.txt -Development
-
-./distribution/build-plugins.ps1 -QtRoot C:\Qt\6.8.3\msvc2022_64 -Version 1.2.0 -MinHost 1.0.0 `
-  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem `
-  -NotesFile C:\DeskToolsRelease\plugin-notes.txt
 ```
 
 工具发布包 `DeskTools-<版本>-release.zip` 在后台「工具版本」上传。插件分别上传 `plugins/<ID>/<版本>/manifest.json` 和 `plugin.zip`，并创建同 ID 的插件目录条目。可以在不同的构建中复用同一个发布目录，使相同的更新对象只保存一次。已经验证的版本号对应固定构建，重发改动使用新版本号。
 
-文件快速搜索插件的 ZIP 包包含独立 Qt 运行时。早期的文件快速搜索安装包仍可在新版主程序中校验并打开，由主程序显示同一套搜索窗口。自动索引本地固定磁盘，默认跳过系统目录和常见开发依赖、缓存目录。自定义排除目录随插件数据保留。
-
 ### 内置截图 OCR
 
-便携版和安装版都随主程序分发离线识别引擎。`build.ps1` 默认从仓库根目录下的 `.local-env/ocr-runtime` 读取，也可传入 `-OcrRuntime C:\DeskToolsRelease\ocr-runtime`。构建时只将运行文件、模型和许可材料复制到主程序旁的 `ocr` 目录。已有的 OCR 插件运行目录可直接用作构建输入。
+便携版和安装版都随主程序分发离线识别引擎。`build.ps1` 默认从仓库根目录下的 `.local-env/ocr-runtime` 读取，也可传入 `-OcrRuntime C:\DeskToolsRelease\ocr-runtime`。构建时只将运行文件、模型和许可材料复制到主程序旁的 `ocr` 目录。
 
 将支持 PNG 输入的 Windows x64 Tesseract 的 `tesseract.exe` 和运行所需的 DLL 放在同一个目录，将 `chi_sim.traineddata` 和 `eng.traineddata` 放入其 `tessdata` 子目录，并把引擎、依赖和模型的再分发材料放入 `licenses` 子目录。可使用 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 语言模型。
-
-以下命令仅用于维护旧版客户端的 `screenshot-ocr` 功能扩展。新版客户端只为已安装的旧插件提供卸载入口。
-
-```powershell
-./distribution/build-ocr-plugin.ps1 -RuntimeDirectory C:\DeskToolsRelease\ocr-runtime -Version 1.0.0 -MinHost 1.0.8 `
-  -ReleaseRepository C:\DeskToolsRelease\repository -ArtifactKey C:\DeskToolsRelease\artifact.key.pem
-```
-
-将生成的 `plugins/screenshot-ocr/1.0.0/manifest.json` 和 `plugin.zip` 上传到对应的插件目录条目。
 
 ### 桌面日历插件
 

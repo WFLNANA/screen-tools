@@ -130,8 +130,13 @@ static void checkWidgetStyles()
     o.inks[Monitor::Gpu] = QColor("#ffe682");
     for (int i = 0; i < Monitor::Count; ++i)
         o.items.append(Monitor::Metric(i));
-    o.save();
-    const auto restored = Monitor::Options::load();
+    auto defaults = Monitor::loadLayout();
+    check(defaults.widgets.size() == 1, "one initial widget");
+    defaults.active().options = o;
+    Monitor::saveLayout(defaults);
+    check(!QSettings().contains("monitor/desktop/pos") && !QSettings().contains("monitor/desktop/style"),
+          "only the widget collection is saved");
+    const auto restored = Monitor::loadLayout().active().options;
     const auto c = Monitor::colors(restored);
     check(restored.items == o.items && c.text == o.text && c.surface == o.surface && c.inks[Monitor::Cpu] == o.accent &&
               c.inks[Monitor::Gpu] == o.inks[Monitor::Gpu],
@@ -162,7 +167,7 @@ static void checkWidgetStyles()
     }
     auto previous = Monitor::loadLayout();
     check(previous.widgets.size() == 1 && previous.active().options.items == restored.items,
-          "legacy widget is migrated");
+          "active widget round trip");
     previous.active().options = Monitor::Options{};
     auto offline = previous.active();
     offline.id = "offline-widget";
@@ -188,6 +193,17 @@ int main(int argc, char **argv)
     checkWidgetStyles();
     checkScrollingEdge();
     checkNetworkSampling();
+    {
+        SystemSampler sampler;
+        using Mode = SystemSampler::Mode;
+        const auto base = sampler.read(Mode::Basic);
+        check(base.gpuPending && base.cpuName.isEmpty() && base.uptime < 0, "lightweight startup sampling");
+        check(sampler.read(Mode::Graphics).gpuPending, "first GPU reading needs a baseline");
+        const auto details = sampler.read(Mode::Desktop);
+        check(!details.gpuPending && details.uptime >= 0 && !details.gpuSensorsRequested, "desktop counter demand");
+        const auto idle = sampler.read(Mode::Basic);
+        check(idle.gpuPending && idle.diskRead < 0 && idle.gpuDedicated < 0, "release extended counters");
+    }
     app.setStyle("Fusion");
     QStackedWidget window;
     window.setObjectName("panel");
@@ -301,7 +317,7 @@ int main(int argc, char **argv)
           "window interior and cards block the desktop");
     if (argc > 1)
         surface.save(QString::fromLocal8Bit(argv[1]) + "-light.png");
-    for (auto theme : {PanelStyle::Theme::Qinglan, PanelStyle::Theme::Jigui})
+    for (auto theme : {PanelStyle::Theme::Frost, PanelStyle::Theme::Qinglan, PanelStyle::Theme::Jigui})
     {
         PanelStyle::setTheme(true, theme);
         PanelStyle::setThemeOpacity(theme == PanelStyle::Theme::Qinglan ? 65 : 75);
@@ -347,7 +363,7 @@ int main(int argc, char **argv)
               "independent desktop modes");
         if (i < 3)
             check(desktop->height() == QList<int>{44, 148, 156}.at(i), "original dimensions");
-        check(QSettings().value("monitor/desktop/style").toInt() == i, "mode persisted");
+        check(Monitor::loadLayout().active().style == i, "mode persisted");
         capture(desktop, QString("mode%1").arg(i));
     }
     window.show();
@@ -414,7 +430,7 @@ int main(int argc, char **argv)
     toggle->click();
     expectSensors(true, "showing the widget restarts GPU sensor readings");
     waitFor(100);
-    auto restored = Monitor::Options::load();
+    auto restored = Monitor::loadLayout().active().options;
     check(restored.through && !restored.snap && restored.scale == 125 && restored.opacity == 75 &&
               restored.backgroundOpacity == 88 && restored.palette == 1 && restored.items.first() == Monitor::Gpu &&
               restored.items.last() == Monitor::Read,
@@ -432,7 +448,7 @@ int main(int argc, char **argv)
     auto *unlock = find(page, "解除鼠标穿透");
     check(unlock->isVisible(), "escape for click-through");
     unlock->click();
-    check(!transparent() && !Monitor::Options::load().through && desktop->isVisible() &&
+    check(!transparent() && !Monitor::loadLayout().active().options.through && desktop->isVisible() &&
               !(GetWindowLongPtrW(reinterpret_cast<HWND>(desktop->winId()), GWL_EXSTYLE) & WS_EX_TRANSPARENT),
           "restore native mouse input");
     drag(at);
@@ -445,7 +461,7 @@ int main(int argc, char **argv)
         dialog->reject();
     });
     find(page, "硬件信息")->click();
-    check(Monitor::Options::load().scale == 125 && style->currentIndex() == Monitor::Orbit, "discard edits");
+    check(Monitor::loadLayout().active().options.scale == 125 && style->currentIndex() == Monitor::Orbit, "discard edits");
     QTimer::singleShot(150, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         check(dialog, "open editor again");
@@ -456,7 +472,7 @@ int main(int argc, char **argv)
         find(dialog, "保存设置")->click();
     });
     custom->click();
-    check(Monitor::Options::load().items == QList<Monitor::Metric>{Monitor::Down}, "keep one metric");
+    check(Monitor::loadLayout().active().options.items == QList<Monitor::Metric>{Monitor::Down}, "keep one metric");
     expectSensors(false, "network-only widget releases GPU sensors");
     QTimer::singleShot(180, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
@@ -474,7 +490,7 @@ int main(int argc, char **argv)
         find(dialog, "保存设置")->click();
     });
     custom->click();
-    check(Monitor::Options::load().items.size() == Monitor::Count &&
+    check(Monitor::loadLayout().active().options.items.size() == Monitor::Count &&
               desktop->screen()->availableGeometry().contains(desktop->geometry()),
           "all metrics fit work area");
     QTimer::singleShot(180, [&] {
@@ -490,7 +506,7 @@ int main(int argc, char **argv)
         find(dialog, "保存设置")->click();
     });
     custom->click();
-    check(Monitor::Options::load().scale == 65 && desktop->width() == qRound(440 * .65), "minimum scale");
+    check(Monitor::loadLayout().active().options.scale == 65 && desktop->width() == qRound(440 * .65), "minimum scale");
     capture(desktop, "mini");
     PanelStyle::setTheme(true);
     window.setStyleSheet(PanelStyle::stylesheet());
@@ -634,18 +650,22 @@ int main(int argc, char **argv)
               !saved.arrangements.value(saved.widgets.at(2).screen) &&
               saved.widgets.at(2).screen == Monitor::screenKey(screens.at(screens.size() > 1 ? 1 : 0)),
           "order, screen and independent settings persisted");
+    // On a single monitor the vertical arrangement above also moved the first
+    // tile. Cancel should restore the committed layout, including that move.
+    const QRect committedRect = saved.widgets.first().bounds(Monitor::View{});
+    check(desktop->geometry() == committedRect, "saved arrangement matches live position");
     QTimer::singleShot(150, [&] {
         auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         auto *mode = dialog->findChild<QComboBox *>("monitorStyle");
         mode->setCurrentIndex(Monitor::Strip);
-        check(desktop->height() != initialRect.height(), "style changes before saving");
+        check(desktop->height() != committedRect.height(), "style changes before saving");
         find(dialog, "新增挂件")->click();
         check(tiles().size() == 4, "temporary widget");
         dialog->reject();
     });
     custom->click();
     waitFor(80);
-    check(tiles().size() == 3 && desktop->geometry() == initialRect, "cancel restores layout and appearance");
+    check(tiles().size() == 3 && desktop->geometry() == committedRect, "cancel restores layout and appearance");
     toggle->click();
     check(tiles().isEmpty(), "hide all widgets");
     QTimer::singleShot(100, [&] {

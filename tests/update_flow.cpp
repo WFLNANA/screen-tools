@@ -156,7 +156,8 @@ int main(int argc, char **argv)
         waitFor([&] { return top->isVisible() && top->isEnabled(); }, "new version appears in the toolbar");
         check(top->accessibleName() == "下载更新" && !top->icon().isNull(), "update icon names the download action");
         QApplication::processEvents();
-        check(top->y() >= 0 && top->y() <= 10, "title actions stay near the top of the panel");
+        check(qAbs(top->geometry().center().y() - top->parentWidget()->rect().center().y()) <= 1,
+              "title actions stay vertically centered in the top bar");
         for (const auto *name : {"folderShortcut", "lockWindow", "windowControl", "closeWindow"})
         {
             auto *control = top->parentWidget()->findChild<QToolButton *>(name);

@@ -388,16 +388,14 @@ static void checkSkyline(QWidget *panel)
     require(panel->findChild<QWidget *>("skylinePreview")->width() <= panel->width() - 170,
             "small panel has no horizontal clipping");
     QTemporaryDir isolated;
-    QSettings old(isolated.filePath("old.ini"), QSettings::IniFormat);
-    old.setValue("skyline/enabled", false);
-    old.setValue("skyline/order", QStringList{"color", "plugins", "missing", "color", "long"});
-    Skyline migrated(old);
-    require(!migrated.options().enabled && migrated.options().wait == 0 &&
-                migrated.options().cardScale == 100 && migrated.options().textSize == 14 && migrated.options().topDistance == Skyline::Options::automaticTopDistance &&
-                migrated.options().order == Skyline::Order{Skyline::Action::Color, Skyline::Action::Long},
-            "migrate old settings, drop invalid and duplicate tools");
-    bar->pointerPosition = [] { return QCursor::pos(); };
-    printf("PASS: skyline on %lld screen(s), drag, settings, edges, delays, fullscreen, trial, themes, migration\n",
+    QSettings custom(isolated.filePath("custom.ini"), QSettings::IniFormat);
+    custom.setValue("skyline/enabled", false);
+    custom.setValue("skyline/order", QStringList{"color", "missing", "color", "long"});
+    Skyline filtered(custom);
+    require(!filtered.options().enabled && filtered.options().wait == Skyline::Options{}.wait &&
+                filtered.options().order == Skyline::Order{Skyline::Action::Color, Skyline::Action::Long},
+            "ignore invalid and duplicate tools while preserving defaults");
+    printf("PASS: skyline on %lld screen(s), drag, settings, edges, delays, fullscreen, trial, themes, defaults\n",
            static_cast<long long>(QApplication::screens().size()));
 }
 
@@ -423,8 +421,10 @@ int main(int argc, char **argv)
         QSettings().setValue("monitor/enabled", !args.contains("--no-monitor"));
     }
     const auto preview = qEnvironmentVariable("DESKTOOLS_WORKSPACE_PREVIEWS");
-    QSettings().setValue("ui/lastPage", 5); // A retired page must fall back to screenshots.
+    QSettings().setValue("ui/page", 999);
     QSettings().setValue("keys/capture", "Ctrl+Shift+F8");
+    if (!preview.isEmpty())
+        QSettings().setValue("keys/record", "Ctrl+Shift+F9");
     QSettings().setValue("output", "C:/Users/Public/Videos/简助手");
     QTimer::singleShot(600, [&] {
         QWidget *panel = nullptr;
@@ -448,7 +448,7 @@ int main(int argc, char **argv)
         }
         require(panel && panel->isVisible(), "panel opens");
         require(!panel->findChild<QWidget *>("skylinePreview"), "quick mode defers the skyline settings editor");
-        require(QSettings().value("ui/lastPage").toInt() == 0, "unknown saved page falls back to screenshots");
+        require(QSettings().value("ui/page").toInt() == 0, "unknown saved page falls back to screenshots");
         if (args.contains("--skyline"))
         {
             checkSkyline(panel);
@@ -512,6 +512,21 @@ int main(int argc, char **argv)
             require(visible == expected, "visible quick tool count");
         };
         checkQuickTools(7);
+        require(PanelStyle::theme() == PanelStyle::Theme::Frost, "fresh profile starts with frost");
+        auto checkOptions = [&] {
+            QList<QRect> targets;
+            for (auto *option : panel->findChildren<QPushButton *>("quickOption"))
+            {
+                const QRect box(option->mapTo(panel, QPoint()), option->size());
+                require(option->isVisible() && panel->childAt(box.center()) == option,
+                        "secondary quick actions receive the click");
+                for (auto previous : targets)
+                    require(!box.intersects(previous), "quick action bounds do not overlap");
+                targets.append(box);
+            }
+            require(targets.size() == 5, "all secondary actions are present");
+        };
+        checkOptions();
         if (args.contains("--settings"))
         {
             press("设置");
@@ -572,8 +587,11 @@ int main(int argc, char **argv)
         if (!preview.isEmpty())
             tray->grab().save(QDir(preview).filePath("tray.png"));
         tray->hide();
-        for (auto *button : panel->findChildren<QAbstractButton *>())
-            require(button->text() != "插件中心", "retired tool absent from launchers");
+        QStringList pages;
+        for (auto *button : panel->findChildren<QPushButton *>("navItem"))
+            pages.append(button->text());
+        require(pages == QStringList{"截图", "录屏", "晾衣绳", "工具箱", "备忘录", "健康助手", "系统信息", "设置"},
+                "navigation contains the eight supported pages");
         press("展开面板");
         save("capture");
         auto findTabs = [&](const QString &name) {
@@ -606,6 +624,17 @@ int main(int argc, char **argv)
             require(panel->findChild<QLabel *>("pageTitle")->text() == b->text(), "page selected");
             if (!preview.isEmpty() && b->text() == "系统信息")
                 settle(22000);
+            if (b->text() == "工具箱")
+            {
+                int tools = 0;
+                for (auto *action : panel->findChildren<QPushButton *>("workspaceAction"))
+                    if (action->isVisible())
+                    {
+                        require(action->height() == 108, "tool action keeps its icon and caption visible");
+                        ++tools;
+                    }
+                require(tools == 2, "both toolbox actions shown");
+            }
             save(b->text());
         }
         auto *settings = findTabs("设置分区");
@@ -636,6 +665,7 @@ int main(int argc, char **argv)
         settle();
         save("small-quick");
         checkQuickTools(7);
+        checkOptions();
         QCheckBox *monitor = nullptr;
         for (auto *box : panel->findChildren<QCheckBox *>())
             if (box->accessibleName() == "启用系统信息")

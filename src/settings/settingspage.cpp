@@ -1,5 +1,5 @@
 #include "settingspage.h"
-#include "ui/actionscene.h"
+#include "ui/glass.h"
 #include "ui/panelstyle.h"
 #include <QFontDatabase>
 #include <optional>
@@ -82,43 +82,36 @@ class AppearanceOption final : public QRadioButton
         QPainterPath clip;
         clip.addRoundedRect(box,9,9);
         p.setClipPath(clip);
-        if (jigui || *previewTheme == PanelStyle::Theme::Qinglan)
+        // Show the real rail, panel colour and accents without decoding banner images.
+        if (t.frosted)
         {
-            static const QPixmap orbit = QPixmap::fromImage(
-                QImage(":/themes/jigui-banner.png").scaledToWidth(580, Qt::SmoothTransformation));
-            const auto art = jigui ? orbit : PanelStyle::landscape(dark, box.size() * devicePixelRatioF());
-            const qreal scale = qMax(box.width() / art.width(), box.height() / art.height());
-            const QSizeF size = art.size() * scale;
-            const qreal x = (size.width() - box.width()) * (jigui ? .95 : .12);
-            p.drawPixmap(QRectF(box.left() - x, box.center().y() - size.height() / 2, size.width(), size.height()),
-                         art, art.rect());
+            const auto &map = PanelStyle::mist(dark);
+            p.drawPixmap(box, map, map.rect());
         }
         else
         {
-            // Keep the sun round even when the window changes aspect ratio.
-            QLinearGradient sky(box.topLeft(), box.bottomLeft());
-            sky.setColorAt(0, dark ? t.frameTop : t.accentFrom.lighter(127));
-            sky.setColorAt(1, dark ? t.accentTo : t.tintA);
-            p.fillRect(box, sky);
-            const QPointF sun(box.left() + box.width() * .69, box.top() + box.height() * .35);
-            const qreal radius = qMin(box.width() * .11, box.height() * .13);
-            p.setPen(Qt::NoPen);
-            p.setBrush(dark ? t.accentFrom.lighter(135) : QColor(Qt::white));
-            p.drawEllipse(sun, radius, radius);
-            p.translate(box.topLeft());
-            p.scale(box.width() / 150, box.height() / 84);
-            for (int i = 0; i < 4; ++i)
-            {
-                QPainterPath ridge;
-                ridge.moveTo(0, 31 + i * 14);
-                ridge.cubicTo(47, 3 + i * 25, 88, 84 - i * 10, 150, 33 + i * 11);
-                ridge.lineTo(150, 84);
-                ridge.lineTo(0, 84);
-                ridge.closeSubpath();
-                p.setOpacity(.35 + .19 * i);
-                p.fillPath(ridge, dark ? t.window : t.accentTo.darker(100 + 9 * i));
-            }
+            QLinearGradient field(box.topLeft(), box.bottomRight());
+            field.setColorAt(0, t.frameTop);
+            field.setColorAt(1, t.tintA);
+            p.fillRect(box, field);
         }
+        p.setPen(Qt::NoPen);
+        const qreal w = box.width(), h = box.height();
+        p.translate(box.topLeft());
+        p.fillRect(QRectF(0, 0, w * .27, h), t.rail);
+        p.setBrush(t.accentFrom);
+        p.drawRoundedRect(QRectF(3, 11, w * .27 - 6, 10), 3, 3);
+        for (int i = 0; i < 3; ++i)
+            p.fillRect(QRectF(5, 29 + 10 * i, w * .13, 2), t.railInk);
+        p.setBrush(t.surface);
+        p.drawRoundedRect(QRectF(w * .34, 39, w * .58, 31), 4, 4);
+        QLinearGradient swatch(w * .34, 10, w * .92, 33);
+        swatch.setColorAt(0, t.frosted ? QColor("#63e3e7") : t.accentFrom);
+        swatch.setColorAt(1, t.accentTo);
+        p.setBrush(swatch);
+        p.drawRoundedRect(QRectF(w * .34, 10, w * .58, 23), 5, 5);
+        p.fillRect(QRectF(w * .39, 47, w * .25, 3), t.link);
+        p.fillRect(QRectF(w * .39, 56, w * .37, 2), t.scrollbar);
         p.restore();
     }
 
@@ -234,11 +227,12 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     appearanceCards = {themes->parentWidget(), appearance->parentWidget(), startupCard->parentWidget()};
     auto *styles = new QGridLayout;
     styles->setContentsMargins(0, 0, 0, 0);
-    styles->setSpacing(PanelStyle::controlGap);
+    styles->setSpacing(6);
     themes->addLayout(styles);
     themeStyle = new QButtonGroup(this);
     int themeIndex = 0;
-    for (const auto &[theme, name] : {std::pair{PanelStyle::Theme::Classic, "经典"},
+    for (const auto &[theme, name] : {std::pair{PanelStyle::Theme::Frost, "冰雾磨砂"},
+                                     std::pair{PanelStyle::Theme::Classic, "经典"},
                                      std::pair{PanelStyle::Theme::Qinglan, "晴岚"},
                                      std::pair{PanelStyle::Theme::Jigui, "极轨"},
                                      std::pair{PanelStyle::Theme::Moyu, "墨玉"},
@@ -251,7 +245,7 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     }
     for (int column = 0; column < themeIndex; ++column)
         styles->setColumnStretch(column, 1);
-    const auto savedTheme = PanelStyle::themeFromKey(cfg.value("ui/themeStyle").toString());
+    const auto savedTheme = PanelStyle::themeFromKey(cfg.value("ui/themeStyle", "frost").toString());
     themeStyle->button(int(savedTheme))->setChecked(true);
 
     auto options = [&](const QString &label, const QStringList &names, QButtonGroup *&group, int selection) {
@@ -284,6 +278,10 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     transparency->setVerticalSpacing(10);
     transparency->setColumnStretch(1, 1);
     appearance->addLayout(transparency);
+    auto *surfaceRefresh = new QTimer(this);
+    surfaceRefresh->setSingleShot(true);
+    surfaceRefresh->setInterval(50);
+    connect(surfaceRefresh, &QTimer::timeout, this, [this] { refreshSurfaces(); });
     auto addTransparency = [&](int row, const QString &name, const char *suffix, QLabel *&valueLabel) {
         auto *label = new QLabel(name);
         auto *slider = new QSlider(Qt::Horizontal);
@@ -299,11 +297,21 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
         transparency->addWidget(label, row, 0);
         transparency->addWidget(slider, row, 1);
         transparency->addWidget(valueLabel, row, 2);
-        connect(slider, &QSlider::valueChanged, this, [this, suffix](int value) {
+        connect(slider, &QSlider::valueChanged, this, [this, slider, suffix, surfaceRefresh](int value) {
             const auto theme = PanelStyle::Theme(themeStyle->checkedId());
             cfg.setValue(themeSetting(theme, suffix), value);
             applyTransparency();
-            refreshSurfaces();
+            // Coalesce pointer moves. Keyboard changes remain synchronous.
+            if (slider->isSliderDown())
+            {
+                if (!surfaceRefresh->isActive())
+                    surfaceRefresh->start();
+            }
+            else
+            {
+                surfaceRefresh->stop();
+                refreshSurfaces();
+            }
         });
         return slider;
     };
@@ -331,18 +339,21 @@ SettingsPage::SettingsPage(QVBoxLayout *layout, QVBoxLayout *healthLayout, QSett
     appearance->addWidget(PanelStyle::sectionDivider());
     auto *fontRow = line(appearance);
     auto *fontLabel = new QLabel("界面字体");
-    auto *fontChoice = PanelStyle::choiceBox();
+    fontChoice = PanelStyle::choiceBox();
     fontLabel->setBuddy(fontChoice);
     fontChoice->setAccessibleName(fontLabel->text());
     fontChoice->setMinimumContentsLength(8);
     fontChoice->setMaximumWidth(280);
     fontChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     fontChoice->addItem("默认字体", QString{});
-    for (const auto &family : QFontDatabase::families())
-        if (!QFontDatabase::isPrivateFamily(family))
-            fontChoice->addItem(family, family);
-    fontChoice->setCurrentIndex(qMax(0, fontChoice->findData(cfg.value(PanelStyle::interfaceFontKey).toString())));
-    connect(fontChoice, &QComboBox::currentIndexChanged, this, [this, fontChoice] {
+    const auto savedFont = cfg.value(PanelStyle::interfaceFontKey).toString();
+    if (!savedFont.isEmpty() && QFontDatabase::hasFamily(savedFont))
+    {
+        fontChoice->addItem(savedFont, savedFont);
+        fontChoice->setCurrentIndex(1);
+    }
+    fontChoice->installEventFilter(this);
+    connect(fontChoice, &QComboBox::currentIndexChanged, this, [this] {
         const auto family = fontChoice->currentData().toString();
         if (family.isEmpty())
             cfg.remove(PanelStyle::interfaceFontKey);
@@ -817,6 +828,19 @@ bool SettingsPage::captureRegisteredShortcut(int action)
 }
 bool SettingsPage::eventFilter(QObject *target, QEvent *event)
 {
+    if (target == fontChoice && event->type() == QEvent::Show)
+    {
+        // Listing all installed fonts is unnecessary on tray and quick launches.
+        fontChoice->removeEventFilter(this);
+        const auto selected = fontChoice->currentData().toString();
+        QSignalBlocker block(fontChoice);
+        fontChoice->clear();
+        fontChoice->addItem("默认字体", QString{});
+        for (const auto &family : QFontDatabase::families())
+            if (!QFontDatabase::isPrivateFamily(family))
+                fontChoice->addItem(family, family);
+        fontChoice->setCurrentIndex(qMax(0, fontChoice->findData(selected)));
+    }
     if (listening < 0 || target != editors[listening])
         return false;
     if (event->type() == QEvent::FocusOut || event->type() == QEvent::Hide)

@@ -35,7 +35,7 @@ int main(int argc, char **argv)
         for (const auto &preset : recordResolutions)
             require(preset.encodedSize(source4kPlus) == (preset.limit.isEmpty() ? source4kPlus : preset.limit),
                     "resolution preset bounds");
-        require(recordResolution("unknown").encodedSize(source4kPlus) == QSize(1920, 1080), "legacy resolution");
+        require(recordResolution("unknown").encodedSize(source4kPlus) == QSize(1920, 1080), "unknown resolution falls back to 1080p");
         require(recordResolution("720p").encodedSize({1001, 601}) == QSize(1002, 602), "pad odd native dimensions");
         require(recordResolution("720p").encodedSize({900, 1600}) == QSize(406, 720), "portrait aspect ratio");
         QString dir = QString::fromLocal8Bit(argv[1]);

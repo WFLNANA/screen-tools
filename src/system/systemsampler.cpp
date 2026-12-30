@@ -174,27 +174,68 @@ struct SystemSampler::Data
     PDH_HCOUNTER engines = nullptr, allProcessors = nullptr;
     PDH_HCOUNTER cpuClock = nullptr, diskRead = nullptr, diskWrite = nullptr, diskIdle = nullptr;
     PDH_HCOUNTER dedicated = nullptr, shared = nullptr;
-    SystemSample hardware = machine();
+    SystemSample hardware;
+    bool detailsActive = false, hardwareLoaded = false;
     std::unique_ptr<NvidiaSensors> sensors;
     QByteArray buffer;
     quint64 previousIdle = 0, previousTotal = 0;
     QHash<quint64, Bytes> interfaces;
     QElapsedTimer elapsed;
-    bool first = true;
+    const bool multipleGroups = GetActiveProcessorGroupCount() > 1;
+    bool first = true, graphicsActive = false, queryAttempted = false;
 
-    Data()
+    void setGraphics(bool enabled)
     {
-        if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS)
+        // The GPU wildcard enumerates engines for every process. Quick mode and
+        // the default taskbar only need GetSystemTimes, memory and network data.
+        if (!queryAttempted && (enabled || multipleGroups))
         {
-            if (GetActiveProcessorGroupCount() > 1)
+            queryAttempted = true;
+            if (PdhOpenQueryW(nullptr, 0, &query) == ERROR_SUCCESS && multipleGroups)
                 PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\% Processor Time", 0, &allProcessors);
+        }
+        if (enabled == graphicsActive)
+            return;
+        graphicsActive = enabled;
+        if (enabled && query)
             PdhAddEnglishCounterW(query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &engines);
+        else if (engines)
+        {
+            PdhRemoveCounter(engines);
+            engines = nullptr;
+            buffer = {};
+        }
+    }
+
+    void setDetails(bool enabled)
+    {
+        if (detailsActive == enabled)
+            return;
+        detailsActive = enabled;
+        if (enabled && !hardwareLoaded)
+        {
+            hardware = machine();
+            hardwareLoaded = true;
+        }
+        if (!query)
+            return;
+        if (enabled)
+        {
             PdhAddEnglishCounterW(query, L"\\Processor Information(_Total)\\Processor Frequency", 0, &cpuClock);
             PdhAddEnglishCounterW(query, L"\\PhysicalDisk(_Total)\\Disk Read Bytes/sec", 0, &diskRead);
             PdhAddEnglishCounterW(query, L"\\PhysicalDisk(_Total)\\Disk Write Bytes/sec", 0, &diskWrite);
             PdhAddEnglishCounterW(query, L"\\PhysicalDisk(_Total)\\% Idle Time", 0, &diskIdle);
             PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Dedicated Usage", 0, &dedicated);
             PdhAddEnglishCounterW(query, L"\\GPU Adapter Memory(*)\\Shared Usage", 0, &shared);
+        }
+        else
+        {
+            for (auto *slot : {&cpuClock, &diskRead, &diskWrite, &diskIdle, &dedicated, &shared})
+                if (*slot)
+                {
+                    PdhRemoveCounter(*slot);
+                    *slot = nullptr;
+                }
         }
     }
     ~Data()
@@ -226,15 +267,15 @@ struct SystemSampler::Data
             const auto &item = items()[i];
             if (item.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA && item.FmtValue.CStatus != PDH_CSTATUS_NEW_DATA)
                 continue;
-            visit(QString::fromWCharArray(item.szName), item.FmtValue.doubleValue);
+            visit(QStringView(item.szName), item.FmtValue.doubleValue);
         }
     }
 
     double adapterTotal(PDH_HCOUNTER counter)
     {
         double sum = -1;
-        counters(counter, [&](const QString &name, double bytes) {
-            if (name.startsWith("luid_", Qt::CaseInsensitive))
+        counters(counter, [&](QStringView name, double bytes) {
+            if (name.startsWith(u"luid_", Qt::CaseInsensitive))
                 sum = std::max(0., sum) + bytes;
         });
         return sum;
@@ -243,20 +284,21 @@ struct SystemSampler::Data
     void gpuUsage(SystemSample &s)
     {
         // Combine processes per physical engine before taking each maximum.
-        QHash<QString, double> totals;
-        counters(engines, [&](const QString &name, double value) {
-            const auto luid = name.indexOf("_luid_"), type = name.indexOf("_engtype_");
+        // All views refer to this call's PDH buffer and expire before its next use.
+        QHash<QStringView, double> totals;
+        counters(engines, [&](QStringView name, double value) {
+            const auto luid = name.indexOf(u"_luid_"), type = name.indexOf(u"_engtype_");
             if (luid < 0 || type <= luid)
                 return;
             auto &engine = totals[name.mid(luid, type - luid)];
             engine = std::min(100., engine + value);
             s.gpu = std::max(s.gpu, engine);
             const auto kind = name.mid(type + 9);
-            if (kind.startsWith("3D"))
+            if (kind.startsWith(u"3D"))
                 s.gpu3d = std::max(s.gpu3d, engine);
-            if (kind.startsWith("VideoEncode"))
+            if (kind.startsWith(u"VideoEncode"))
                 s.gpuEncode = std::max(s.gpuEncode, engine);
-            if (kind.startsWith("VideoDecode"))
+            if (kind.startsWith(u"VideoDecode"))
                 s.gpuDecode = std::max(s.gpuDecode, engine);
         });
     }
@@ -285,7 +327,8 @@ struct SystemSampler::Data
             if (row.OperStatus != IfOperStatusUp || !row.InterfaceAndOperStatusFlags.HardwareInterface ||
                 row.InterfaceAndOperStatusFlags.FilterInterface)
                 continue;
-            adapters << QString::fromWCharArray(row.Description);
+            if (detailsActive)
+                adapters << QString::fromWCharArray(row.Description);
             const auto id = row.InterfaceLuid.Value;
             next.insert(id, {row.InOctets, row.OutOctets});
             const auto old = interfaces.constFind(id);
@@ -312,13 +355,19 @@ SystemSampler::SystemSampler() : d(std::make_unique<Data>())
 }
 SystemSampler::~SystemSampler() = default;
 
-SystemSample SystemSampler::read(bool gpuSensors)
+SystemSample SystemSampler::read(Mode mode)
 {
-    SystemSample sample = d->hardware;
+    const bool details = mode >= Mode::Desktop;
+    const bool graphicsPrimed = d->graphicsActive;
+    d->setGraphics(mode >= Mode::Graphics);
+    const bool primed = d->detailsActive;
+    d->setDetails(details);
+    SystemSample sample = details ? d->hardware : SystemSample{};
     sample.warmingUp = d->first;
+    sample.gpuPending = !graphicsPrimed || !d->graphicsActive;
     FILETIME idle, kernel, user;
     const bool collected = d->query && PdhCollectQueryData(d->query) == ERROR_SUCCESS;
-    if (GetActiveProcessorGroupCount() > 1)
+    if (d->multipleGroups)
     {
         PDH_FMT_COUNTERVALUE usage{};
         if (!d->first && collected && d->allProcessors &&
@@ -343,14 +392,15 @@ SystemSample SystemSampler::read(bool gpuSensors)
         sample.memory = 100.0 * sample.usedBytes / sample.totalBytes;
     }
     d->network(sample);
-    if (collected)
+    if (collected && !sample.gpuPending)
+        d->gpuUsage(sample);
+    if (collected && details)
     {
         sample.cpuMHz = counterValue(d->cpuClock);
         sample.gpuDedicated = d->adapterTotal(d->dedicated);
         sample.gpuShared = d->adapterTotal(d->shared);
-        if (!d->first)
+        if (primed)
         {
-            d->gpuUsage(sample);
             sample.diskRead = counterValue(d->diskRead);
             sample.diskWrite = counterValue(d->diskWrite);
             const double idleTime = counterValue(d->diskIdle);
@@ -359,7 +409,7 @@ SystemSample SystemSampler::read(bool gpuSensors)
         }
     }
     // GPU utilization and memory come from PDH. Only the optional hardware readings need NVML.
-    if (gpuSensors)
+    if (mode == Mode::Sensors)
     {
         if (!d->sensors)
             d->sensors = std::make_unique<NvidiaSensors>();
@@ -367,6 +417,9 @@ SystemSample SystemSampler::read(bool gpuSensors)
     }
     else
         d->sensors.reset();
+    d->first = false;
+    if (!details)
+        return sample;
     sample.uptime = GetTickCount64() / 1000.;
     SYSTEM_POWER_STATUS power{};
     if (GetSystemPowerStatus(&power))
@@ -383,6 +436,5 @@ SystemSample SystemSampler::read(bool gpuSensors)
         sample.driveTotal = double(total.QuadPart);
         sample.driveFree = double(free.QuadPart);
     }
-    d->first = false;
     return sample;
 }

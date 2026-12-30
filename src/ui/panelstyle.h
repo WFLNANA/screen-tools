@@ -4,7 +4,7 @@
 
 namespace PanelStyle
 {
-enum class Theme { Classic, Qinglan, Jigui, Moyu, Chenxi };
+enum class Theme { Classic, Qinglan, Jigui, Moyu, Chenxi, Frost, Count };
 
 // Every theme shares one component anatomy: the same radii, the same state rules and the same
 // interaction model. A theme only supplies colours, so switching themes never changes layout.
@@ -40,10 +40,10 @@ struct ThemeTokens
     QColor selectionInk, selectionRecordingInk, selectionShadow, overlayEdge, overlayBorder;
     QColor overlayBadge, overlayBadgeInk, cursorShadow;
     // Geometry shared by every theme
-    int radiusCard = 14, radiusControl = 8, radiusChip = 6, radiusNav = 9, radiusMenu = 10;
+    int radiusCard = 17, radiusControl = 9, radiusChip = 6, radiusNav = 11, radiusMenu = 10;
     int radiusPanel = 18, radiusPopup = 12;
     // Component behaviour shared by every theme
-    bool bannerArtwork = false;
+    bool frosted = false;
 };
 
 const ThemeTokens &tokens();
@@ -74,8 +74,7 @@ enum class Glyph
     Activity,
     Device,
     Network,
-    Search,
-    Rename,
+    Edit,
     TextScan,
     Download,
     Check,
@@ -95,7 +94,6 @@ enum class Glyph
     Key,
     Identity,
     BankCard,
-    MemberCard,
     Copy,
     Delete,
     Add,

@@ -74,7 +74,7 @@ a{color:var(--accent)}
     <li><code>src/app/mainwindow.cpp</code>（1486 行）— 窗口外壳、侧栏、截图录屏 / 健康助手页面装配、录制状态机</li>
     <li><code>src/ui/panelstyle.cpp</code>（1424 行）/ <code>panelstyle.h</code> — 调色板、间距令牌、卡片 / 开关 / 按钮样式、<code>AdaptiveRow</code> 断点、<code>CardShadow</code> 动效</li>
     <li><code>src/ui/motion.cpp</code>（233 行）— 全局 hover 染色层</li>
-    <li><code>src/settings/settingspage.cpp</code>、<code>src/system/systeminfopage.cpp</code>、<code>src/network/networkpage.cpp</code>、<code>src/plugins/releasepage.cpp</code>、<code>src/app/toolbox.cpp</code> — 其余页面结构</li>
+    <li><code>src/settings/settingspage.cpp</code>、<code>src/system/systeminfopage.cpp</code>、<code>src/network/networkpage.cpp</code>、<code>src/app/toolbox.cpp</code> — 其余页面结构</li>
   </ul>
 </div>
 
@@ -87,7 +87,6 @@ a{color:var(--accent)}
     <tr><td>健康助手</td><td><code>mainwindow.cpp:1113-1208</code></td><td>双卡：防蓝光（开关 / 5 档强度 / 开启模式 / 时间行 / 恢复原色）+ 豆沙绿（文档底色预览 / 全屏暂停）</td><td>硬编码间距 <code>3</code> / <code>7</code> / <code>10</code> 破坏间距体系；自定义时段的时间行显隐无过渡；强度档位按钮 12px 字号偏小。</td></tr>
     <tr><td>系统信息</td><td><code>systeminfopage.cpp</code></td><td>设备状态（内存 / CPU / GPU 三指标 + 采样周期 + 暂停采样）→ 资源趋势 → 当前网速</td><td>34px 大数字与 14px 单位混排未做等宽，刷新时宽度抖动；「每 2 秒更新」与「暂停采样」同排，主次不清。</td></tr>
     <tr><td>网络</td><td><code>networkpage.cpp</code></td><td><code>sectionTabs</code> 切换「网络修复 / DNS 选优」+ 结果表格</td><td>表格单元格 <code>padding:2px 6px</code> 偏紧，与卡片 16px 内边距的呼吸感不一致；表格无斑马纹，长列表扫读困难。</td></tr>
-    <tr><td>插件中心</td><td><code>releasepage.cpp</code></td><td>搜索 + 刷新 + 插件卡片网格 + 右侧详情抽屉 + 版本更新面板</td><td>卡片按可用宽度自动分列（AGENTS.md 已明确要求），是全项目最成熟的响应式实现；可作为其他页面的断点参考。</td></tr>
     <tr><td>设置</td><td><code>settingspage.cpp</code></td><td>外观（经典 / 晴岚 / 极轨 + 主题色 + 边框不透明度）→ 快捷键 → 定时关机 → 版本更新</td><td>主题预览缩略图 80px 高，是全项目唯一有「所见即所得」预览的区域；其余设置项为纯表单，缺少分组说明。</td></tr>
     <tr><td>Admin 发布后台（Web）</td><td><code>distribution/Admin/ClientApp</code></td><td>已验证版本 / 目录 / 审计 / 账号，React + 自定义 CSS</td><td>与桌面端无共享设计令牌，配色与圆角自成一套；若长期并存，建议抽一份共用色板。</td></tr>
   </tbody>
@@ -205,7 +204,7 @@ a{color:var(--accent)}
 
 <h3>2.7 交互反馈</h3>
 <div class="card">
-  <p><b>现状实现</b>：hover → <code>CardShadow</code> 动画（spread 6→9、下沉 2→3、alpha ×2，时长 40–180ms OutCubic）+ 工具卡描边变 <code>palette(link)</code>；press → 整块背景变 <code>midlight</code>；全局 <code>HoverLayer</code> 提供 155ms hover 染色，但<b>显式排除工具卡与插件卡</b>（<code>motion.cpp:43</code>）；焦点 → QSS 全局 <code>outline:0</code>，仅极轨给 <code>toolCard:focus</code> 描边；状态 → <code>recordingUI()</code> 每秒刷新，计时以空格拼接到状态文本；通知 → <code>notifications.attachTo(titleBar)</code>。</p>
+  <p><b>现状实现</b>：hover → <code>CardShadow</code> 动画（spread 6→9、下沉 2→3、alpha ×2，时长 40–180ms OutCubic）+ 工具卡描边变 <code>palette(link)</code>；press → 整块背景变 <code>midlight</code>；全局 <code>HoverLayer</code> 提供 155ms hover 染色，但<b>显式排除工具卡</b>（<code>motion.cpp:43</code>）；焦点 → QSS 全局 <code>outline:0</code>，仅极轨给 <code>toolCard:focus</code> 描边；状态 → <code>recordingUI()</code> 每秒刷新，计时以空格拼接到状态文本；通知 → <code>notifications.attachTo(titleBar)</code>。</p>
   <ul>
     <li><span class="bad">主操作缺少「可按下」暗示</span>——工具卡既没有 hover 染色，也没有位移或缩放，反馈只有描边变色 + 阴影加深。</li>
     <li><span class="bad">按压无回弹</span>——press 整块换色，没有 scale / 位移，缺少物理感。</li>
@@ -276,14 +275,13 @@ a{color:var(--accent)}
 <div class="card">
   <ol>
     <li><b>第一批（低风险，纯样式）</b>：P0-2 焦点环、P0-3 禁用态、P0-4 计时等宽、P1-7 描边阴影、P1-8 开关、P1-12 圆角。全部可在 <code>themeStylesheet()</code> / <code>stylesheet()</code> 追加覆盖规则完成，不动布局代码。</li>
-    <li><b>第二批（结构）</b>：P0-1 页头、P0-5 断点统一、P1-6 分组与图标 tile。断点统一会影响所有 <code>adaptiveRow</code> 调用点（截图录屏、健康助手、插件中心等），需逐页回归。</li>
+    <li><b>第二批（结构）</b>：P0-1 页头、P0-5 断点统一、P1-6 分组与图标 tile。断点统一会影响所有 <code>adaptiveRow</code> 调用点（截图录屏、健康助手等），需逐页回归。</li>
     <li><b>第三批（打磨）</b>：P2 全部。动效需遵循 <code>motionEnabled()</code>，在系统关闭动画时不得残留过渡。</li>
   </ol>
   <div class="note">
     <b>需要提前决策的两点：</b>
     <ul style="margin:6px 0 0">
       <li>极轨主题当前卡片圆角为 10px，与新令牌（16px）冲突——是统一为 16，还是把「极轨更硬朗」作为正式主题差异保留？</li>
-      <li>主题横幅的两张位图资源（<code>qinglan-banner.png</code> / <code>jigui-banner.png</code>）在改为信息型页头后是否保留为可选装饰？若保留，需明确它与页头的信息分工，避免再次出现「标题与状态分离」。</li>
     </ul>
   </div>
 </div>
@@ -296,7 +294,7 @@ a{color:var(--accent)}
     <li>录制中 / 已暂停 / 计划中三态下主卡禁用但仍可见，状态胶囊与计时文本位置不抖动。</li>
     <li>窗口宽度 648 / 760 / 908 / 1180 四档下布局符合预期：内容区 ≥700px 双列，&lt;700px 单列，切换一次到位。</li>
     <li>系统关闭「动画效果」时无残留过渡；<code>CardShadow</code> 与 hover 反馈均降级为即时切换。</li>
-    <li>其余 6 个页面在公共样式调整后无回归（重点：插件中心卡片分列、网络表格、设置页主题预览）。</li>
+    <li>其余页面在公共样式调整后无回归（重点：网络表格、设置页主题预览）。</li>
   </ul>
 </div>
 

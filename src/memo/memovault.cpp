@@ -19,13 +19,11 @@ namespace Memo
 namespace
 {
 const Template templates[]{
-    {"account", "账号密码", {{"platform", "平台"}, {"site", "网站"}}},
+    {"account", "账号密码", {}},
     {"identity", "身份证", {{"holder", "姓名", Mask::Hidden}, {"number", "身份证号", Mask::Tail},
                             {"expiry", "有效期", Mask::Hidden}}},
     {"bank", "银行卡", {{"platform", "银行"}, {"holder", "持卡人", Mask::Hidden},
                         {"number", "卡号", Mask::Tail}, {"expiry", "有效期", Mask::Hidden}}},
-    {"member", "会员卡", {{"platform", "商家"}, {"number", "会员卡号", Mask::Tail},
-                          {"level", "会员等级"}, {"expiry", "有效期"}}},
 };
 constexpr qsizetype maxFileSize = 8 * 1024 * 1024;
 constexpr int vaultVersion = 2;
@@ -48,7 +46,7 @@ QJsonObject serialize(const Record &record)
     return entry;
 }
 
-bool deserialize(const QJsonValue &value, int version, Record &record)
+bool deserialize(const QJsonValue &value, Record &record)
 {
     const auto object = value.toObject();
     record.id = QUuid(object.value("id").toString());
@@ -74,18 +72,12 @@ bool deserialize(const QJsonValue &value, int version, Record &record)
                 return false;
             record.fields.insert(key, entry.toString());
         }
+        // Never rewrite a record if doing so would silently discard an unknown value.
+        for (auto it = fields.constBegin(); it != fields.constEnd(); ++it)
+            if (!record.fields.contains(it.key()) && it.value() != QJsonValue(QStringLiteral("")))
+                return false;
         if (record.type != Type::Account)
             return true;
-        if (version == 1)
-        {
-            const auto login = fields.value("login");
-            const auto password = fields.value("password");
-            if (!login.isString() || !password.isString())
-                return false;
-            if (!login.toString().isEmpty() || !password.toString().isEmpty())
-                record.credentials.append({login.toString(), password.toString()});
-            return true;
-        }
         const auto credentials = object.value("credentials");
         if (!credentials.isArray())
             return false;
@@ -180,9 +172,9 @@ bool Vault::open(QString &error, bool emptyOnly)
     const auto view = QByteArray::fromRawData(reinterpret_cast<char *>(plaintext.pbData), plaintext.cbData);
     const auto root = QJsonDocument::fromJson(view).object();
     const int version = root.value("version").toInt();
-    if ((version != 1 && version != vaultVersion) || !root.value("records").isArray())
+    if (version != vaultVersion || !root.value("records").isArray())
     {
-        error = "备忘录格式无法识别，请使用兼容版本打开原文件。";
+        error = "不支持此备忘录格式，原文件已保留。";
         return false;
     }
     const auto entries = root.value("records").toArray();
@@ -193,7 +185,7 @@ bool Vault::open(QString &error, bool emptyOnly)
     for (const auto &value : entries)
     {
         Record entry;
-        if (!deserialize(value, version, entry) || ids.contains(entry.id))
+        if (!deserialize(value, entry) || ids.contains(entry.id))
         {
             error = "备忘录中有无法读取的记录，原文件已保留。";
             return false;

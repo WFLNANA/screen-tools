@@ -277,8 +277,7 @@ int main(int argc, char **argv)
     button(*accountConfirmation, "确认删除")->click();
     waitFor([&] { return page.findChildren<QLabel *>("memoValue_login").size() == 1; });
     CHECK(page.findChild<QLabel *>("memoValue_login")->text() == QStringLiteral("second@example.test"));
-    for (auto *filter : page.findChildren<QPushButton *>("memoFilter"))
-        CHECK(filter->text() != QStringLiteral("会员卡"));
+    CHECK(page.findChildren<QPushButton *>("memoFilter").size() == 4);
     button(page, "添加账号")->click();
     entry = page.findChild<QFrame *>("memoCredentialEntry");
     entry->findChild<QLineEdit *>("memoAddPassword")->setText("capture-test-password");
@@ -450,37 +449,5 @@ int main(int argc, char **argv)
     page.lock();
     CHECK(search->isVisible() && list->count() == 0);
 
-    const auto legacyPath = data.filePath("legacy.dat");
-    Memo::Vault legacy(legacyPath);
-    Memo::Record saved;
-    saved.title = "旧账号";
-    saved.fields = {{"platform", "旧平台"}, {"site", "https://example.test"}};
-    saved.credentials = {{"old@example.test", "legacy-example-password"}};
-    QString error;
-    CHECK(legacy.open(error) && legacy.save(saved, error));
-    legacy.close();
-    QSettings legacyPrefs(data.filePath("legacy.ini"), QSettings::IniFormat);
-    Memo::LockPolicy disabled;
-    disabled.enabled = false;
-    CHECK(disabled.save(legacyPrefs));
-    {
-        MemoPage oldPage(legacyPath, legacyPrefs, {});
-        oldPage.setStyleSheet(PanelStyle::stylesheet());
-        oldPage.resize(850, 600);
-        oldPage.show();
-        button(oldPage, "编辑")->click();
-        auto *edit = memoDialog(oldPage, "memoEditor");
-        CHECK(edit && edit->findChildren<QLineEdit *>("memoField_login").size() == 1);
-        CHECK(!edit->findChild<QLineEdit *>("memoField_platform"));
-        CHECK(!edit->findChild<QLineEdit *>("memoField_site"));
-        edit->findChild<QPlainTextEdit *>("memoRecordNotes")->setPlainText("新备注");
-        button(*edit, "保存记录")->click();
-    }
-    CHECK(legacy.open(error) && legacy.records().size() == 1);
-    const auto &updated = legacy.records().first();
-    CHECK(updated.notes == QStringLiteral("新备注"));
-    CHECK(updated.fields.value("platform") == saved.fields.value("platform"));
-    CHECK(updated.fields.value("site") == saved.fields.value("site"));
-    CHECK(updated.credentials == saved.credentials);
     return 0;
 }

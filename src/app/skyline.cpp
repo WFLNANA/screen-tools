@@ -55,7 +55,6 @@ QImage Skyline::artwork(Action action)
 Skyline::Skyline(QSettings &settings) : Skyline(Mode::Desktop, nullptr)
 {
     cfg = &settings;
-    const bool legacy = cfg->contains("ui/lastPage") || cfg->contains(orderKey) || cfg->contains("skyline/enabled");
     cfg->beginGroup("skyline");
     auto number = [&](QString key, int value, int low, int high) {
         bool ok = false;
@@ -68,9 +67,7 @@ Skyline::Skyline(QSettings &settings) : Skyline(Mode::Desktop, nullptr)
     opt.zoom = cfg->value("zoom", true).toBool();
     opt.edge = Edge(number("edge", 0, 0, 2));
     opt.effect = Effect(number("effect", 0, 0, 3));
-    opt.wait = number("wait", legacy ? 0 : opt.wait, 0, 1500);
-    if (!cfg->contains("wait"))
-        cfg->setValue("wait", opt.wait);
+    opt.wait = number("wait", opt.wait, 0, 1500);
     opt.hideDelay = number("hide", opt.hideDelay, 0, 3000);
     opt.size = number("size", opt.size, Options::minSize, Options::maxSize);
     opt.cardScale = number("cardScale", opt.cardScale, Options::minCardScale, Options::maxCardScale);
@@ -301,6 +298,18 @@ void Skyline::poll()
                               : QRect();
     const auto d = distance(pos - bounds.topLeft(), bounds.size());
     const bool edge = bounds.contains(pos) && d >= 0 && d < edgeHeight;
+    // Outside the trigger strip a hidden launcher needs no keyboard,
+    // recording, popup or foreground-window checks. Back off away from the edge.
+    const bool resting = !isVisible() && !edge;
+    const int interval = resting && d > 96 ? 85 : 40;
+    if (watcher.interval() != interval)
+        watcher.setInterval(interval);
+    if (resting)
+    {
+        armed = true;
+        pending.clear();
+        return;
+    }
     const bool down = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000;
     if (!edge || pending != s || down)
         pending.clear();
@@ -512,7 +521,7 @@ qreal Skyline::target(int i) const
 void Skyline::advance()
 {
     const auto fraction = motion ? 1 - std::pow(.72, std::clamp<qint64>(frameTime.restart(), 6, 40) / 16.67) : 1.;
-    bool moving = motion && sinceOpen.elapsed() < 600;
+    bool moving = motion && opt.effect == Effect::Swing && sinceOpen.elapsed() < 600;
     for (int i = 0; i < shown.size(); ++i)
     {
         auto &tag = tags[int(shown[i])];
@@ -660,9 +669,9 @@ void Skyline::paintTag(QPainter &p, Action a, int slot)
     }
     else
     {
-        fill.setColorAt(0, Qt::white);
-        fill.setColorAt(.6, QColor("#f7fafe"));
-        fill.setColorAt(1, QColor("#eaf0fa"));
+        const auto &t = PanelStyle::tokens();
+        fill.setColorAt(0, t.base);
+        fill.setColorAt(1, t.alternateBase);
     }
     p.setBrush(fill);
     p.setPen(QPen(QColor(255, 255, 255, hero ? 130 : 210), .85));
@@ -694,7 +703,7 @@ void Skyline::paintTag(QPainter &p, Action a, int slot)
     if (opt.labels)
     {
         p.setFont(labelFont);
-        p.setPen(hero ? QColor(Qt::white) : QColor("#222b3d"));
+        p.setPen(hero ? QColor(Qt::white) : PanelStyle::tokens().text);
         p.drawText(QRectF(face.left(), iconBox.bottom() + labelGap, w, labelHeight), Qt::AlignCenter, label(a));
     }
     if (vertical())

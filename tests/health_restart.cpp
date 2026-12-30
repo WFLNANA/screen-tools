@@ -121,11 +121,11 @@ int main(int argc, char **argv)
     }
 
     QTimer::singleShot(0, &app, [&] {
-        panelControl<QComboBox>("定时截图默认方式")->setCurrentIndex(1);
+        panelControl<QTabBar>("定时截图默认方式")->setCurrentIndex(0);
         panelControl<QSpinBox>("延时时间")->setValue(17);
         panelControl<QSpinBox>("截图间隔")->setValue(3);
         panelControl<QSpinBox>("截图次数")->setValue(8);
-        panelControl<QComboBox>("全屏截图范围")->setCurrentIndex(1);
+        panelControl<QTabBar>("全屏截图范围")->setCurrentIndex(1);
         panelControl<QComboBox>("录制分辨率")->setCurrentIndex(0);
         confirmRecordingAudio();
         panelControl<QComboBox>("全屏录制范围")->setCurrentIndex(1);
@@ -149,7 +149,7 @@ int main(int argc, char **argv)
         check(timed.mode == TimedScreenshotOptions::Delayed && timed.delaySeconds == 17 &&
                   timed.intervalSeconds == 3 && timed.count == 8,
               "screenshot timing preferences persist and feed the next capture");
-        check(panelControl<QComboBox>("全屏截图范围")->currentIndex() == 1 &&
+        check(panelControl<QTabBar>("全屏截图范围")->currentIndex() == 1 &&
                   panelControl<QComboBox>("全屏录制范围")->currentIndex() == 1 &&
                   panelControl<QComboBox>("录制分辨率")->currentIndex() == 0,
               "full-screen scopes and recording resolution survive a restart");

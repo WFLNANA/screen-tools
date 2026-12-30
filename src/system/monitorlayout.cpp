@@ -229,15 +229,7 @@ Layout loadLayout()
     {
         WidgetSpec w;
         w.name = "挂件 1";
-        w.style = qBound(0, s.value("style", 1).toInt(), int(styleNames.size() - 1));
-        w.options = Options::read(s);
         w.screen = screenKey(QGuiApplication::primaryScreen());
-        if (s.contains("pos"))
-        {
-            const QPoint pos = s.value("pos").toPoint();
-            if (auto *target = QGuiApplication::screenAt(pos))
-                w.locate(target, QRect(pos, View{}.extent(w.options, w.style) * (w.options.scale / 100.)));
-        }
         layout.widgets.append(w);
     }
     return layout;
@@ -248,11 +240,6 @@ void saveLayout(const Layout &layout)
     QSettings s;
     s.beginGroup("monitor/desktop");
     write(s, layout);
-    // Keep the last selected widget readable by single-widget releases.
-    auto &w = layout.active();
-    w.options.write(s);
-    s.setValue("style", w.style);
-    s.setValue("pos", w.bounds(View{}).topLeft());
 }
 
 Profiles loadProfiles()

@@ -70,25 +70,25 @@ int main(int argc, char **argv)
     CHECK(file.readAll() == "invalid data");
     file.close();
 
-    QByteArray legacy = R"({"version":1,"records":[{"id":"7a022199-4e8d-40bc-912b-715122678578","type":"account","title":"旧账号","notes":"旧备注","fields":{"platform":"演示平台","login":"old@example.test","password":"legacy-example-password","site":"example.test"},"updated":"2026-12-08T08:00:00.000Z"}]})";
-    DATA_BLOB input{DWORD(legacy.size()), reinterpret_cast<BYTE *>(legacy.data())}, encrypted{};
-    CHECK(CryptProtectData(&input, L"Jian Assistant Memo v1", nullptr, nullptr, nullptr,
-                           CRYPTPROTECT_UI_FORBIDDEN, &encrypted));
-    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    CHECK(file.write(reinterpret_cast<const char *>(encrypted.pbData), encrypted.cbData) == encrypted.cbData);
-    LocalFree(encrypted.pbData);
-    file.close();
-    CHECK(vault.open(error));
-    auto migrated = vault.records().first();
-    CHECK(migrated.credentials.size() == 1);
-    CHECK(migrated.credentials.first().login == QStringLiteral("old@example.test"));
-    CHECK(migrated.credentials.first().password == QStringLiteral("legacy-example-password"));
-    CHECK(migrated.fields.value("platform") == QStringLiteral("演示平台"));
-    CHECK(migrated.notes == QStringLiteral("旧备注"));
-    migrated.credentials.append(record.credentials.first());
-    CHECK(vault.save(migrated, error));
-    vault.close();
-    CHECK(vault.open(error));
-    CHECK(vault.records().first().credentials == migrated.credentials);
+    auto rejectWithoutChanges = [&](QByteArray unsupported) {
+        DATA_BLOB input{DWORD(unsupported.size()), reinterpret_cast<BYTE *>(unsupported.data())}, encrypted{};
+        CHECK(CryptProtectData(&input, L"Unsupported test data", nullptr, nullptr, nullptr,
+                               CRYPTPROTECT_UI_FORBIDDEN, &encrypted));
+        const QByteArray original(reinterpret_cast<char *>(encrypted.pbData), encrypted.cbData);
+        LocalFree(encrypted.pbData);
+        CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        CHECK(file.write(original) == original.size());
+        file.close();
+        CHECK(!vault.open(error));
+        CHECK(!vault.save(record, error));
+        CHECK(file.open(QIODevice::ReadOnly));
+        CHECK(file.readAll() == original);
+        file.close();
+    };
+    rejectWithoutChanges(R"({"version":1,"records":[]})");
+    rejectWithoutChanges(R"({"version":2,"records":[{
+        "id":"7a022199-4e8d-40bc-912b-715122678578","type":"account","title":"记录","notes":"",
+        "fields":{"unknown":"保留值"},"credentials":[],"updated":"2026-12-08T08:00:00.000Z"
+    }]})");
     return 0;
 }

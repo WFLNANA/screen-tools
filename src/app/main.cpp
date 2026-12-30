@@ -67,8 +67,6 @@ void showExistingInstance()
 {
     HWND window = FindWindowW(nullptr, L"简助手");
     if (!window)
-        window = FindWindowW(nullptr, L"屏幕工具");
-    if (!window)
         return;
 
     DWORD processId = 0;

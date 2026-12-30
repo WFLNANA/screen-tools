@@ -20,6 +20,7 @@ class DesktopMetrics final : public QObject
     void unlock();
     bool through() const;
     bool needsGpuSensors() const;
+    bool needsDetails() const { return editing || enabled || preview; }
     const Monitor::Layout &layout() const { return state; }
     std::function<void()> optionsChanged;
     std::function<void(bool)> toggle;

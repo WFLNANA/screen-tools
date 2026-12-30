@@ -17,7 +17,7 @@ struct SystemSample
     QString networkDetail, adapters, cpuName, gpuName, drive, power, sensorName;
     int cores = 0, threads = 0;
     quint64 dedicatedCapacity = 0;
-    bool warmingUp = true, gpuSensorsRequested = false;
+    bool warmingUp = true, gpuPending = false, gpuSensorsRequested = false;
 };
 
 class SystemSampler
@@ -25,7 +25,9 @@ class SystemSampler
   public:
     SystemSampler();
     ~SystemSampler();
-    SystemSample read(bool gpuSensors = true);
+    // Each level includes the readings from the previous level.
+    enum class Mode { Basic, Graphics, Desktop, Sensors };
+    SystemSample read(Mode mode = Mode::Sensors);
 
   private:
     struct Data;

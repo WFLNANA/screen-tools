@@ -9,8 +9,7 @@ namespace DeskTools.Admin;
 
 public sealed record UserAccount(string Name, string Role, string Hash);
 public sealed record PluginEntry(string Id, string Name, string Description, string Category, int Order, bool Visible,
-    Asset? Icon = null, string? IconColor = null, string? IconBackgroundColor = null,
-    string? LaunchMode = null, string? UsageHint = null);
+    Asset? Icon = null, string? IconColor = null, string? IconBackgroundColor = null);
 public sealed record Artifact(string Kind, string Id, string Version, Asset Manifest, string Detail, long Size,
     string? MinHost = null, string? MaxHost = null, string? Notes = null);
 public sealed record Operation(string Time, string User, string Action, string Target, string Result);
@@ -181,15 +180,6 @@ public sealed partial class ReleaseStore
                 throw new InvalidDataException("插件 ID 已存在，请从列表编辑。");
             if (create == false && existing == null)
                 throw new InvalidDataException("要编辑的插件不存在。");
-            if (plugin.LaunchMode is not (null or PluginUsage.Standalone or PluginUsage.HostFeature))
-                throw new InvalidDataException("请选择有效的插件使用方式。");
-            var launchMode = PluginUsage.Mode(plugin.Id, plugin.LaunchMode ?? existing?.LaunchMode);
-            if (plugin.LaunchMode != null && plugin.LaunchMode != launchMode)
-                throw new InvalidDataException("截图 OCR 的使用方式须为功能扩展。");
-            var usageHint = launchMode == PluginUsage.HostFeature
-                ? PluginUsage.Hint(plugin.Id, plugin.UsageHint ?? existing?.UsageHint) : null;
-            if (launchMode == PluginUsage.HostFeature && (usageHint is null || usageHint.Length > 160))
-                throw new InvalidDataException("请填写功能扩展的使用入口，最多 160 字。");
             var iconColor = plugin.IconColor == null ? existing?.IconColor : PluginColor(plugin.IconColor, "图标颜色");
             var iconBackgroundColor = plugin.IconBackgroundColor == null ? existing?.IconBackgroundColor :
                 PluginColor(plugin.IconBackgroundColor, "图标背景色");
@@ -211,8 +201,7 @@ public sealed partial class ReleaseStore
                 ON CONFLICT(id) DO UPDATE SET document=excluded.document
                 """, plugin.Id, JsonSerializer.Serialize(plugin with
                 {
-                    Icon = reference, IconColor = iconColor, IconBackgroundColor = iconBackgroundColor,
-                    LaunchMode = launchMode, UsageHint = usageHint
+                    Icon = reference, IconColor = iconColor, IconBackgroundColor = iconBackgroundColor
                 }));
         }
     }
